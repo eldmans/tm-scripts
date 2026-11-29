@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.38
+// @version      1.4.39
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.38';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.39';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -4280,18 +4280,22 @@ const thumbHtml = previewUrl && !previewUrl.startsWith('data:') ? `
                 ${isVid ? `<video src="${previewUrl}" style="width:100%;height:100%;object-fit:cover;" muted autoplay loop playsinline></video>` : `<img src="${previewUrl}" style="width:100%;height:100%;object-fit:cover;" onerror="this.parentElement.style.display='none'">`}
             </div>
         ` : '';
+const targetFilename = (dupInfo && dupInfo.originalName) || record.filename || '';
 notice.innerHTML = `
-            <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
                 <span style="font-weight:bold; color:#f87171; display:flex; align-items:center; gap:4px;">
                     ⚠️ Уже скачивался
                 </span>
-                <button id="mossad-dup-close" style="background:transparent; border:none; color:#9ca3af; cursor:pointer; font-size:12px; padding:0 4px;">✕</button>
+                <div style="display:flex; align-items:center; gap:4px;">
+                    <button id="mossad-dup-open-folder" title="Открыть папку с файлом (Enter)" style="background:rgba(59,130,246,0.16); border:1px solid rgba(59,130,246,0.45); color:#93c5fd; border-radius:6px; cursor:pointer; font-size:13px; line-height:1; padding:3px 6px; display:inline-flex; align-items:center; justify-content:center;">📂</button>
+                    <button id="mossad-dup-close" style="background:transparent; border:none; color:#9ca3af; cursor:pointer; font-size:12px; padding:0 4px;">✕</button>
+                </div>
             </div>
             <div style="display:flex; gap:8px; align-items:center; margin-top:2px;">
                 ${thumbHtml}
                 <div style="display:flex; flex-direction:column; gap:2px; min-width:0; flex:1;">
-                    <div style="color:#f3f4f6; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:200px;" title="${dupInfo.originalName || record.filename}">
-                        📄 ${dupInfo.originalName || record.filename}
+                    <div style="color:#f3f4f6; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:200px;" title="${targetFilename}">
+                        📄 ${targetFilename}
                     </div>
                     <div style="color:#9ca3af; font-size:10px;">
                         📅 ${dupInfo.originalRecord?.date || record.date || 'ранее'} · Копия #${dupInfo.count} (след. DBL${dupInfo.count})
@@ -4299,16 +4303,68 @@ notice.innerHTML = `
                 </div>
             </div>
             <div id="mossad-dup-timer-txt" style="color:#facc15; font-size:11px; font-weight:bold; margin-top:2px;">
-                ⏱ Нажмите «Скачать» за ${secondsLeft}с для повтора
+                ⏱ Повтор — та же кнопка за ${secondsLeft}с · Enter — 📂
             </div>
         `;
 container.appendChild(notice);
+const revealDownloadedFile = () => {
+const fname = String(targetFilename || '').trim();
+const fallbackCopyAndNotify = () => {
+try { if (fname && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(fname).catch(() => {}); } catch (_) {}
+try { if (typeof GM_openInTab === 'function') GM_openInTab('chrome://downloads/' + (fname ? '?q=' + encodeURIComponent(fname) : ''), { active: true }); } catch (_) {}
+showToast(fname ? `📂 Запустите tools/START_REVEAL_SERVER.bat для выделения файла (имя скопировано)` : `📂 Запустите tools/START_REVEAL_SERVER.bat`, true, 4000);
+};
+if (typeof GM_xmlhttpRequest === 'function') {
+GM_xmlhttpRequest({
+method: 'POST',
+url: 'http://127.0.0.1:5998/api/reveal_file',
+headers: { 'Content-Type': 'application/json' },
+data: JSON.stringify({ filename: fname }),
+timeout: 2000,
+onload: (res) => {
+try {
+const data = JSON.parse(res.responseText || '{}');
+if (res.status >= 200 && res.status < 300 && data.ok) {
+showToast(data.found ? `📂 Открыта папка и выделен: ${fname}` : `📂 Открыта папка загрузок (файл не найден по имени)`, false, 3000);
+return;
+}
+} catch (_) {}
+fallbackCopyAndNotify();
+},
+onerror: fallbackCopyAndNotify,
+ontimeout: fallbackCopyAndNotify
+});
+} else {
+fallbackCopyAndNotify();
+}
+};
+const onDupKeyDown = (e) => {
+if (e.key !== 'Enter' || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+const ae = document.activeElement;
+if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable)) return;
+e.preventDefault();
+e.stopPropagation();
+if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+closeNotice();
+revealDownloadedFile();
+};
+window.addEventListener('keydown', onDupKeyDown, { capture: true });
 const closeNotice = () => {
+window.removeEventListener('keydown', onDupKeyDown, { capture: true });
 if (_dupTimerInterval) clearInterval(_dupTimerInterval);
 _pendingDuplicateConfirm = null;
 if (notice && notice.parentNode) notice.remove();
 };
 notice.querySelector('#mossad-dup-close').onclick = closeNotice;
+const btnOpenFolder = notice.querySelector('#mossad-dup-open-folder');
+if (btnOpenFolder) {
+btnOpenFolder.onclick = (e) => {
+e.preventDefault();
+e.stopPropagation();
+closeNotice();
+revealDownloadedFile();
+};
+}
 const lockedId = record.id || record.hash || lockedMediaUrl || lockedPostUrl || '';
 _pendingDuplicateConfirm = {
 id: lockedId,
@@ -4327,7 +4383,7 @@ if (typeof onConfirmDownload === 'function') onConfirmDownload();
 _dupTimerInterval = setInterval(() => {
 secondsLeft--;
 const timerTxt = notice.querySelector('#mossad-dup-timer-txt');
-if (timerTxt) timerTxt.textContent = `⏱ Нажмите «Скачать» за ${secondsLeft}с для повтора`;
+if (timerTxt) timerTxt.textContent = `⏱ Повтор — та же кнопка за ${secondsLeft}с · Enter — 📂`;
 if (secondsLeft <= 0) {
 closeNotice();
 if (typeof onTimeout === 'function') {
