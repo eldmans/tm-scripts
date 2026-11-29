@@ -193,7 +193,7 @@
         const isDup = Boolean(currentDup && (currentDup.filename || currentDup.rootFilename));
         const rootBase = dupInfo ? dupInfo.rootBase : (isDup ? (currentDup.rootFilename || extractRootFilename(currentDup.filename)) : '');
         const dupNum = dupInfo ? (dupInfo.count || 1) : 1;
-        const dblSuffix = isDup ? ` (${rootBase || 'original'}) DBL${dupNum}` : '';
+        const dblSuffix = isDup ? ` DBL${dupNum}` : '';
         const siteCount = (typeof mossadIncSiteDlCount === 'function') ? mossadIncSiteDlCount('grok.com') : 1;
 
         // Дефолтное имя без включенного шаблона: {conv4}-{id4}-grok~{account}.mp4 (с учетом dblPosition)

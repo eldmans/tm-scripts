@@ -1194,7 +1194,7 @@
 
         // Гарантированная метка дубликата (v1.4.25): если дубликат подтверждён
         if (isDup) {
-            const effectiveDbl = dblSuffix || ` (${vars.oldname || 'original'}) DBL${vars.dupnum || 1}`;
+            const effectiveDbl = dblSuffix || ` DBL${vars.dupnum || 1}`;
             if (!hasDblVar || !/DBL/i.test(base)) {
                 base = (typeof formatDblMark === "function")
                     ? formatDblMark(base, effectiveDbl, vars.oldname, vars.dupnum, config.dblPosition || "end")

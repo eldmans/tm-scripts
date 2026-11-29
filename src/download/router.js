@@ -286,7 +286,7 @@
         const isDup = Boolean(currentDup && (currentDup.filename || currentDup.rootFilename));
         const rootBase = dupInfo ? dupInfo.rootBase : (isDup ? (currentDup.rootFilename || extractRootFilename(currentDup.filename)) : '');
         const dupNum = dupInfo ? (dupInfo.count || 1) : 1;
-        const dblSuffix = isDup ? ` (${rootBase || 'original'}) DBL${dupNum}` : '';
+        const dblSuffix = isDup ? ` DBL${dupNum}` : '';
         const siteCount = (typeof mossadIncSiteDlCount === 'function') ? mossadIncSiteDlCount(rootDomain) : 1;
         
         // v1.3.53: данные для имени — общий mossadFilenameContext (его же использует окно «?»)

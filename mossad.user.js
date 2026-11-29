@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.37
+// @version      1.4.38
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.37';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.38';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -2919,7 +2919,7 @@ base = `${base}-input`;
 }
 }
 if (isDup) {
-const effectiveDbl = dblSuffix || ` (${vars.oldname || 'original'}) DBL${vars.dupnum || 1}`;
+const effectiveDbl = dblSuffix || ` DBL${vars.dupnum || 1}`;
 if (!hasDblVar || !/DBL/i.test(base)) {
 base = (typeof formatDblMark === "function")
 ? formatDblMark(base, effectiveDbl, vars.oldname, vars.dupnum, config.dblPosition || "end")
@@ -6037,7 +6037,7 @@ const dupInfo = currentDup ? (typeof findOriginalRecordInfo === 'function' ? fin
 const isDup = Boolean(currentDup && (currentDup.filename || currentDup.rootFilename));
 const rootBase = dupInfo ? dupInfo.rootBase : (isDup ? (currentDup.rootFilename || extractRootFilename(currentDup.filename)) : '');
 const dupNum = dupInfo ? (dupInfo.count || 1) : 1;
-const dblSuffix = isDup ? ` (${rootBase || 'original'}) DBL${dupNum}` : '';
+const dblSuffix = isDup ? ` DBL${dupNum}` : '';
 const siteCount = (typeof mossadIncSiteDlCount === 'function') ? mossadIncSiteDlCount('grok.com') : 1;
 const defaultPrefix = shortConv4 ? `${shortConv4}-${shortId4 || shortId}` : (shortId || 'media');
 const accSuffix = fctxPre.account ? `~${typeof mossadSafeNamePart === 'function' ? mossadSafeNamePart(fctxPre.account) : fctxPre.account}` : '';
@@ -13013,7 +13013,7 @@ const dupInfo = currentDup ? (typeof findOriginalRecordInfo === 'function' ? fin
 const isDup = Boolean(currentDup && (currentDup.filename || currentDup.rootFilename));
 const rootBase = dupInfo ? dupInfo.rootBase : (isDup ? (currentDup.rootFilename || extractRootFilename(currentDup.filename)) : '');
 const dupNum = dupInfo ? (dupInfo.count || 1) : 1;
-const dblSuffix = isDup ? ` (${rootBase || 'original'}) DBL${dupNum}` : '';
+const dblSuffix = isDup ? ` DBL${dupNum}` : '';
 const siteCount = (typeof mossadIncSiteDlCount === 'function') ? mossadIncSiteDlCount(rootDomain) : 1;
 const fctx = mossadFilenameContext(media);
 const postId = fctx.postId;
@@ -18447,7 +18447,7 @@ modal.innerHTML = `
                 <div id="mossad-search-other-chips" style="display:inline-flex; gap:4px; flex-wrap:wrap;"></div>
               </div>
             </div>
-            <div id="mossad-settings-tabs" style="display:flex; gap:4px; border-bottom:1px solid #374151; margin-bottom:2px; overflow-x:auto;">
+            <div id="mossad-settings-tabs" style="display:flex; gap:4px; border-bottom:1px solid #374151; margin-bottom:2px; overflow-x:auto; flex-shrink:0;">
               <button data-tab="cursite" style="padding:5px 10px;border-radius:6px 6px 0 0;border:1px solid #38bdf8;border-bottom:none;cursor:pointer;font-weight:bold;font-size:13px;line-height:1;color:#38bdf8;" title="🌐 ${rootDomain} — Индивидуальные настройки, папка и заметки для этого сайта">🌐 ${rootDomain}</button>
               <button data-tab="general" style="padding:5px 10px;border-radius:6px 6px 0 0;border:1px solid #374151;border-bottom:none;cursor:pointer;font-weight:bold;font-size:15px;line-height:1;" title="${LH('tabGeneral')}" data-mossad-label="tabGeneral" data-mossad-icon="1">${mossadLabelIcon(LH('tabGeneral'))}</button>
               <button data-tab="hotkeys" style="padding:5px 10px;border-radius:6px 6px 0 0;border:1px solid #374151;border-bottom:none;cursor:pointer;font-weight:bold;font-size:15px;line-height:1;" title="${LH('tabHotkeys')}" data-mossad-label="tabHotkeys" data-mossad-icon="1">${mossadLabelIcon(LH('tabHotkeys'))}</button>
@@ -19242,7 +19242,7 @@ showToast(`↺ Шаблон для ${rootDomain} сброшен к общему`
 }
 if (btnTplHelp) {
 btnTplHelp.onclick = () => {
-if (typeof toggleTemplateHelp === 'function') toggleTemplateHelp();
+if (typeof mossadToggleTplHelp === 'function') mossadToggleTplHelp(btnTplHelp, inTpl);
 };
 }
 const txtNotes = pane.querySelector('#mossad-site-notes');
