@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.47
+// @version      1.4.48
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.47';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.48';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -3849,6 +3849,21 @@ isSupported: () => rootDomain === 'noodlemagazine.com'
 }
 
 // ── src/download/blob.js ──
+function _buildDownloadTargetName(filename) {
+let name = String(filename || 'file');
+const sessTag = (typeof window._mossadSessionTag === 'string') ? window._mossadSessionTag.trim() : '';
+if (sessTag) {
+const safeTag = sessTag.replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim();
+if (safeTag) {
+const dot = name.lastIndexOf('.');
+name = dot > 0 ? `${name.slice(0, dot)}_${safeTag}${name.slice(dot)}` : `${name}_${safeTag}`;
+}
+}
+const sessSub = (typeof window._mossadSessionSubfolder === 'string') ? window._mossadSessionSubfolder.trim() : '';
+const subfolder = sessSub || (typeof mossadGetSiteSubfolder === 'function' ? mossadGetSiteSubfolder() : '') || (config && config.subfolder) || '';
+const cleanSub = subfolder ? subfolder.replace(/^\/+|\/+$/g, '') : '';
+return cleanSub ? `${cleanSub}/${name}` : name;
+}
 function triggerDirectBlobDownload(url, filename, onErrorCallback, postUrl = null, onSuccess = null) {
 if (url && typeof url === 'string' && url.startsWith('blob:')) {
 fetchBlobFallback(url, filename, postUrl, onSuccess);
@@ -3856,8 +3871,7 @@ return;
 }
 if (typeof GM_download === 'function') {
 try {
-const subfolder = (typeof mossadGetSiteSubfolder === 'function' ? mossadGetSiteSubfolder() : '') || (config && config.subfolder) || '';
-const finalName = subfolder ? (subfolder.replace(/^\/+|\/+$/g, '') + '/' + filename) : filename;
+const finalName = _buildDownloadTargetName(filename);
 showToast(`⏳ Скачивание: ${finalName}...`);
 GM_download({
 url: url,
@@ -3978,8 +3992,7 @@ domain: activeDom
 if (typeof mossadRecordSiteDownload === 'function') mossadRecordSiteDownload(activeDom);
 });
 }
-const subfolder = (typeof mossadGetSiteSubfolder === 'function' ? mossadGetSiteSubfolder() : '') || (config && config.subfolder) || '';
-const finalName = subfolder ? (subfolder.replace(/^\/+|\/+$/g, '') + '/' + filename) : filename;
+const finalName = _buildDownloadTargetName(filename);
 const blobUrl = URL.createObjectURL(blob);
 const a = document.createElement('a');
 a.href = blobUrl; a.download = finalName;
@@ -17385,7 +17398,11 @@ safeInitWidget();
 let _pillEl = null;
 let _toggleBtn = null;
 let _statusEl = null;
+let _folderBtn = null;
+let _tagBtn = null;
 let _infoCardEl = null;
+let _editPopoverEl = null;
+let _editMode = null;
 let _lastHref = '';
 let _lastMediaUrl = '';
 let _checkToken = 0;
@@ -17426,6 +17443,26 @@ return { url: m.urls[0], postUrl: m.postUrl || location.href, type: m.type || nu
 } catch (_) {}
 return null;
 }
+function syncSessionButtons() {
+if (!_folderBtn || !_tagBtn) return;
+const show = Boolean(_matchedPrefix && _currentState === 'new');
+_folderBtn.style.display = show ? 'inline-flex' : 'none';
+_tagBtn.style.display = show ? 'inline-flex' : 'none';
+if (!show && _editPopoverEl) {
+_editPopoverEl.style.display = 'none';
+_editMode = null;
+}
+const sub = (typeof window._mossadSessionSubfolder === 'string') ? window._mossadSessionSubfolder.trim() : '';
+_folderBtn.textContent = sub ? `📁 ${sub.length > 14 ? sub.slice(0, 13) + '…' : sub}` : '📁…';
+_folderBtn.style.borderColor = sub ? '#38bdf8' : 'rgba(255,255,255,0.18)';
+_folderBtn.style.color = sub ? '#7dd3fc' : '#cbd5e1';
+_folderBtn.title = sub ? `Подпапка вкладки (до F5): ${sub} — клик изменить` : 'Задать подпапку для этой вкладки (до перезагрузки)';
+const tag = (typeof window._mossadSessionTag === 'string') ? window._mossadSessionTag.trim() : '';
+_tagBtn.textContent = tag ? `🏷 ${tag.length > 14 ? tag.slice(0, 13) + '…' : tag}` : '<tag>…';
+_tagBtn.style.borderColor = tag ? '#a78bfa' : 'rgba(255,255,255,0.18)';
+_tagBtn.style.color = tag ? '#ddd6fe' : '#cbd5e1';
+_tagBtn.title = tag ? `Тег вкладки (до F5): ${tag} — клик изменить` : 'Задать временный тег имени файла (до перезагрузки)';
+}
 function renderPill() {
 if (!_pillEl) return;
 if (!_matchedPrefix) {
@@ -17437,6 +17474,7 @@ _toggleBtn.title = 'Включить слушатель хэша для: ' + (ty
 _toggleBtn.style.color = '#93c5fd';
 _statusEl.style.display = 'none';
 _infoCardEl.style.display = 'none';
+syncSessionButtons();
 return;
 }
 _toggleBtn.textContent = '−';
@@ -17475,6 +17513,7 @@ const delTitle = (_currentRecord && _currentRecord.deletedOnDisk)
 _statusEl.innerHTML = `<span style="background:linear-gradient(135deg,#2563eb,#0ea5e9); color:#ffffff; font-weight:700; font-size:11px; padding:2px 7px; border-radius:9999px; box-shadow:0 0 8px rgba(37,99,235,0.55); display:inline-flex; align-items:center; gap:3px;" title="${delTitle}">↓ Download</span>`;
 _statusEl.style.cursor = 'pointer';
 }
+syncSessionButtons();
 }
 async function evaluateWatchState(force = false) {
 if (typeof mossadMatchWatchPrefix !== 'function') return;
@@ -17598,7 +17637,135 @@ revealFileViaBridge(_currentRecord);
 };
 _pillEl.appendChild(_toggleBtn);
 _pillEl.appendChild(_statusEl);
+const mkMiniBtn = () => {
+const b = document.createElement('button');
+b.type = 'button';
+b.style.cssText = 'display:none; align-items:center; background:rgba(255,255,255,0.07); border:1px solid rgba(255,255,255,0.18); border-radius:9999px; padding:2px 7px; cursor:pointer; font-size:11px; font-weight:600; line-height:1.2; max-width:130px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;';
+b.addEventListener('pointerdown', (e) => e.stopPropagation());
+return b;
+};
+_folderBtn = mkMiniBtn();
+_tagBtn = mkMiniBtn();
+_editPopoverEl = document.createElement('div');
+_editPopoverEl.style.cssText = [
+'display:none',
+'position:absolute',
+'top:calc(100% + 6px)',
+'right:0',
+'min-width:240px',
+'max-width:340px',
+'background:rgba(15,23,42,0.97)',
+'border:1px solid rgba(56,189,248,0.45)',
+'border-radius:8px',
+'padding:8px 10px',
+'box-shadow:0 10px 25px rgba(0,0,0,0.65)',
+'z-index:2147483647',
+'color:#e5e7eb',
+'font-size:11px'
+].join(';');
+_editPopoverEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+const openEditPopover = async (mode) => {
+if (_editMode === mode && _editPopoverEl.style.display === 'block') {
+_editPopoverEl.style.display = 'none';
+_editMode = null;
+return;
+}
+_editMode = mode;
+_infoOpen = false;
+_infoCardEl.style.display = 'none';
+const isFolder = mode === 'folder';
+const curVal = isFolder
+? ((typeof window._mossadSessionSubfolder === 'string') ? window._mossadSessionSubfolder : '')
+: ((typeof window._mossadSessionTag === 'string') ? window._mossadSessionTag : '');
+_editPopoverEl.innerHTML = '';
+const titleEl = document.createElement('div');
+titleEl.style.cssText = 'font-weight:700; color:#93c5fd; margin-bottom:5px;';
+titleEl.textContent = isFolder ? '📁 Подпапка для этой вкладки (до F5):' : '🏷 Временный тег файла (до F5):';
+const row = document.createElement('div');
+row.style.cssText = 'display:flex; gap:4px; align-items:center;';
+const inp = document.createElement('input');
+inp.type = 'text';
+inp.value = curVal;
+inp.placeholder = isFolder ? 'Например: Folder/Sub' : 'Например: best_v1';
+inp.style.cssText = 'flex:1; min-width:0; background:#1f2937; border:1px solid #374151; border-radius:4px; color:#fff; padding:4px 6px; font-size:11px;';
+const saveVal = () => {
+const v = inp.value.trim();
+if (isFolder) window._mossadSessionSubfolder = v;
+else window._mossadSessionTag = v;
+_editPopoverEl.style.display = 'none';
+_editMode = null;
+syncSessionButtons();
+showToast(isFolder
+? (v ? `📁 Подпапка вкладки: ${v}` : '📁 Подпапка вкладки сброшена')
+: (v ? `🏷 Тег вкладки: ${v}` : '🏷 Тег вкладки сброшен'));
+};
+const btnOk = document.createElement('button');
+btnOk.type = 'button';
+btnOk.textContent = 'OK';
+btnOk.style.cssText = 'background:#2563eb; border:none; color:#fff; border-radius:4px; padding:4px 8px; cursor:pointer; font-weight:700; font-size:11px;';
+btnOk.onclick = saveVal;
+const btnClr = document.createElement('button');
+btnClr.type = 'button';
+btnClr.textContent = '×';
+btnClr.title = 'Очистить';
+btnClr.style.cssText = 'background:#7f1d1d; border:none; color:#fecaca; border-radius:4px; padding:4px 7px; cursor:pointer; font-weight:700; font-size:11px;';
+btnClr.onclick = () => { inp.value = ''; saveVal(); };
+inp.onkeydown = (ke) => {
+if (ke.key === 'Enter') { ke.preventDefault(); saveVal(); }
+else if (ke.key === 'Escape') { ke.preventDefault(); _editPopoverEl.style.display = 'none'; _editMode = null; }
+};
+row.appendChild(inp);
+if (isFolder && typeof window.showDirectoryPicker === 'function') {
+const btnPick = document.createElement('button');
+btnPick.type = 'button';
+btnPick.textContent = '📂';
+btnPick.title = 'Выбрать папку';
+btnPick.style.cssText = 'background:#1f2937; border:1px solid #4b5563; color:#fde047; border-radius:4px; padding:3px 6px; cursor:pointer; font-size:11px;';
+btnPick.onclick = async () => {
+try {
+const h = await window.showDirectoryPicker();
+if (h && h.name) {
+inp.value = h.name;
+inp.focus();
+}
+} catch (_) {}
+};
+row.appendChild(btnPick);
+}
+row.appendChild(btnOk);
+row.appendChild(btnClr);
+_editPopoverEl.appendChild(titleEl);
+_editPopoverEl.appendChild(row);
+_editPopoverEl.style.display = 'block';
+setTimeout(() => { inp.focus(); inp.select(); }, 10);
+if (isFolder && navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+try {
+const clip = (await navigator.clipboard.readText() || '').trim();
+if (clip && !clip.includes('\n') && clip.length <= 160 && clip !== inp.value.trim()) {
+const clipHint = document.createElement('div');
+clipHint.style.cssText = 'margin-top:6px; padding-top:5px; border-top:1px solid #374151; display:flex; align-items:center; justify-content:space-between; gap:6px;';
+const clipTxt = document.createElement('span');
+clipTxt.style.cssText = 'color:#9ca3af; font-size:10px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;';
+clipTxt.textContent = clip;
+clipTxt.title = clip;
+const btnUse = document.createElement('button');
+btnUse.type = 'button';
+btnUse.textContent = '📋 Вставить';
+btnUse.style.cssText = 'background:#1f2937; border:1px solid #38bdf8; color:#7dd3fc; border-radius:4px; padding:2px 6px; cursor:pointer; font-size:10px; flex:none;';
+btnUse.onclick = () => { inp.value = clip; inp.focus(); };
+clipHint.appendChild(clipTxt);
+clipHint.appendChild(btnUse);
+_editPopoverEl.appendChild(clipHint);
+}
+} catch (_) {}
+}
+};
+_folderBtn.onclick = (e) => { e.stopPropagation(); openEditPopover('folder'); };
+_tagBtn.onclick = (e) => { e.stopPropagation(); openEditPopover('tag'); };
+_pillEl.appendChild(_folderBtn);
+_pillEl.appendChild(_tagBtn);
 _pillEl.appendChild(_infoCardEl);
+_pillEl.appendChild(_editPopoverEl);
 wrap.appendChild(_pillEl);
 const applyCheckHistoryVisibility = () => {
 const enabled = isCheckHistoryEnabled();

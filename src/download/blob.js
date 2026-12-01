@@ -1,6 +1,22 @@
     // ============================================
     // PINTEREST / DOWNLOAD ENGINE
     // ============================================
+    function _buildDownloadTargetName(filename) {
+        let name = String(filename || 'file');
+        const sessTag = (typeof window._mossadSessionTag === 'string') ? window._mossadSessionTag.trim() : '';
+        if (sessTag) {
+            const safeTag = sessTag.replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim();
+            if (safeTag) {
+                const dot = name.lastIndexOf('.');
+                name = dot > 0 ? `${name.slice(0, dot)}_${safeTag}${name.slice(dot)}` : `${name}_${safeTag}`;
+            }
+        }
+        const sessSub = (typeof window._mossadSessionSubfolder === 'string') ? window._mossadSessionSubfolder.trim() : '';
+        const subfolder = sessSub || (typeof mossadGetSiteSubfolder === 'function' ? mossadGetSiteSubfolder() : '') || (config && config.subfolder) || '';
+        const cleanSub = subfolder ? subfolder.replace(/^\/+|\/+$/g, '') : '';
+        return cleanSub ? `${cleanSub}/${name}` : name;
+    }
+
     function triggerDirectBlobDownload(url, filename, onErrorCallback, postUrl = null, onSuccess = null) {
         // v1.4.19: blob: URL (Telegram Web, Gradio, Hls) читаются напрямую через fetchBlobFallback без падений GM_download
         if (url && typeof url === 'string' && url.startsWith('blob:')) {
@@ -12,8 +28,7 @@
         // 1. Предпочитаем GM_download (без CORS-проблем, скачивает напрямую в Загрузки)
         if (typeof GM_download === 'function') {
             try {
-                const subfolder = (typeof mossadGetSiteSubfolder === 'function' ? mossadGetSiteSubfolder() : '') || (config && config.subfolder) || '';
-                const finalName = subfolder ? (subfolder.replace(/^\/+|\/+$/g, '') + '/' + filename) : filename;
+                const finalName = _buildDownloadTargetName(filename);
                 showToast(`⏳ Скачивание: ${finalName}...`);
                 GM_download({
                     url: url,
@@ -140,8 +155,7 @@
                 if (typeof mossadRecordSiteDownload === 'function') mossadRecordSiteDownload(activeDom);
             });
         }
-        const subfolder = (typeof mossadGetSiteSubfolder === 'function' ? mossadGetSiteSubfolder() : '') || (config && config.subfolder) || '';
-        const finalName = subfolder ? (subfolder.replace(/^\/+|\/+$/g, '') + '/' + filename) : filename;
+        const finalName = _buildDownloadTargetName(filename);
         const blobUrl = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = blobUrl; a.download = finalName;
