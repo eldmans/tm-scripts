@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.52
+// @version      1.4.53
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.52';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.53';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -3550,7 +3550,7 @@ const LABEL_DEFS = [
 ['uiModeLabel', 'UI:', 'подпись переключателя режима интерфейса Grok'],
 ['watchDownload', '↓ Download', 'синяя кнопка скачивания на плашке-слушателе'],
 ['watchFolder', '📁…', 'кнопка временной подпапки на плашке-слушателе'],
-['watchTag', '<tag>…', 'кнопка временного тега на плашке-слушателе'],
+['watchTag', '<tag>', 'кнопка временного тега на плашке-слушателе'],
 ['hfTopAutoDl', '🤖', 'значок селектора HF Авто-DL в верхней полосе'],
 ];
 const LABEL_DEFAULTS = {};
@@ -17635,7 +17635,7 @@ const renderedTag = (rawTag && typeof window.mossadRenderSessionTag === 'functio
 ? window.mossadRenderSessionTag(rawTag).trim()
 : rawTag;
 const tagDisplay = renderedTag || rawTag;
-const defTagLbl = (typeof L === 'function' ? L('watchTag') : '') || '<tag>…';
+const defTagLbl = (typeof L === 'function' ? L('watchTag') : '') || '<tag>';
 _tagBtn.textContent = tagDisplay ? `🏷 ${tagDisplay.length > 14 ? tagDisplay.slice(0, 13) + '…' : tagDisplay}` : defTagLbl;
 _tagBtn.style.borderColor = rawTag ? '#a78bfa' : 'rgba(255,255,255,0.18)';
 _tagBtn.style.color = rawTag ? '#ddd6fe' : '#cbd5e1';
@@ -17843,6 +17843,50 @@ _editPopoverEl.style.cssText = [
 'font-size:11px'
 ].join(';');
 _editPopoverEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+const GM_HIST_KEYS = {
+folder: 'mossad_global_subfolder_history_v1',
+tag: 'mossad_global_tag_history_v1'
+};
+const loadGlobalList = (modeKey) => {
+try {
+const k = GM_HIST_KEYS[modeKey];
+const raw = (typeof GM_getValue === 'function') ? GM_getValue(k, null) : localStorage.getItem(k);
+const arr = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : [];
+return Array.isArray(arr) ? arr.filter(x => x && typeof x.val === 'string' && x.val.trim()) : [];
+} catch (_) { return []; }
+};
+const saveGlobalList = (modeKey, arr) => {
+try {
+const k = GM_HIST_KEYS[modeKey];
+const json = JSON.stringify(arr.slice(0, 60));
+if (typeof GM_setValue === 'function') GM_setValue(k, json);
+else localStorage.setItem(k, json);
+} catch (_) {}
+};
+const recordGlobalItem = (modeKey, val) => {
+const v = String(val || '').trim();
+if (!v) return;
+const list = loadGlobalList(modeKey);
+const idx = list.findIndex(x => x.val === v);
+if (idx !== -1) {
+list[idx].count = (list[idx].count || 1) + 1;
+list[idx].lastUsed = Date.now();
+} else {
+list.push({ val: v, count: 1, lastUsed: Date.now() });
+}
+saveGlobalList(modeKey, list);
+};
+const removeGlobalItem = (modeKey, val) => {
+const list = loadGlobalList(modeKey).filter(x => x.val !== val);
+saveGlobalList(modeKey, list);
+};
+const splitSortedHistory = (list) => {
+const byFreq = list.slice().sort((a, b) => (b.count || 0) - (a.count || 0) || (b.lastUsed || 0) - (a.lastUsed || 0));
+const top = byFreq.slice(0, 3);
+const topSet = new Set(top.map(x => x.val));
+const rest = list.filter(x => !topSet.has(x.val)).sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0));
+return { top, rest };
+};
 const openEditPopover = async (mode) => {
 if (_editMode === mode && _editPopoverEl.style.display === 'block') {
 _editPopoverEl.style.display = 'none';
@@ -17871,6 +17915,7 @@ const saveVal = () => {
 const v = inp.value.trim();
 if (!isFolder) {
 window._mossadSessionTag = v;
+if (v) recordGlobalItem('tag', v);
 _editPopoverEl.style.display = 'none';
 _editMode = null;
 syncSessionButtons();
@@ -17892,6 +17937,7 @@ return;
 }
 const applyFolder = (msg) => {
 window._mossadSessionSubfolder = norm;
+recordGlobalItem('folder', norm);
 _editPopoverEl.style.display = 'none';
 _editMode = null;
 syncSessionButtons();
@@ -17960,6 +18006,46 @@ row.appendChild(btnOk);
 row.appendChild(btnClr);
 _editPopoverEl.appendChild(titleEl);
 _editPopoverEl.appendChild(row);
+const listBox = document.createElement('div');
+listBox.style.cssText = 'margin-top:6px; max-height:190px; overflow-y:auto; display:flex; flex-direction:column; gap:2px;';
+const renderHistoryList = () => {
+listBox.innerHTML = '';
+const { top, rest } = splitSortedHistory(loadGlobalList(mode));
+if (!top.length && !rest.length) {
+listBox.style.display = 'none';
+return;
+}
+listBox.style.display = 'flex';
+const appendItemRow = (item, isTop) => {
+const r = document.createElement('div');
+r.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:4px; padding:3px 5px; border-radius:4px; cursor:pointer; background:rgba(255,255,255,0.03);';
+r.onmouseenter = () => { r.style.background = 'rgba(56,189,248,0.14)'; };
+r.onmouseleave = () => { r.style.background = 'rgba(255,255,255,0.03)'; };
+const lbl = document.createElement('span');
+lbl.style.cssText = `flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:${isTop ? '#93c5fd' : '#e5e7eb'};`;
+lbl.textContent = item.val;
+lbl.title = `${item.val} (использований: ${item.count || 1})`;
+const del = document.createElement('button');
+del.type = 'button';
+del.textContent = '×';
+del.title = 'Удалить из списка';
+del.style.cssText = 'background:transparent; border:none; color:#6b7280; cursor:pointer; font-size:12px; padding:0 3px; line-height:1;';
+del.onclick = (ev) => { ev.stopPropagation(); removeGlobalItem(mode, item.val); renderHistoryList(); };
+r.onclick = () => { inp.value = item.val; saveVal(); };
+r.appendChild(lbl);
+r.appendChild(del);
+listBox.appendChild(r);
+};
+top.forEach(it => appendItemRow(it, true));
+if (rest.length > 0) {
+const sep = document.createElement('div');
+sep.style.cssText = 'border-top:1px solid #38bdf8; margin:3px 0; opacity:0.65;';
+listBox.appendChild(sep);
+rest.forEach(it => appendItemRow(it, false));
+}
+};
+renderHistoryList();
+_editPopoverEl.appendChild(listBox);
 _editPopoverEl.style.display = 'block';
 setTimeout(() => { inp.focus(); inp.select(); }, 10);
 if (isFolder && navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
