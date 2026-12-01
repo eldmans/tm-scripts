@@ -584,6 +584,7 @@
     }
     // Ранний перехват клавиш слайдера (PageUp / PageDown, ArrowDown / ArrowUp) ДО сайта на window в фазе capture
     window.addEventListener('keydown', function handlePlayerSlideKeys(e) {
+        if (window._mossadPaused) return;
         if (window.capturingFor !== null) return;
         if (_mossadGrokCtlArrow(e)) return; // v1.3.69 / v1.4.2: ↑/↓ в длительности/соотношении композера Grok
 
@@ -701,6 +702,24 @@
 
     window.addEventListener('keydown', function (e) {
         if (window.capturingFor !== null) return;
+        if (window._mossadPaused) {
+            const sp = config.hk && config.hk.slideshowPanel;
+            if (sp && sp.key) {
+                if (hotkeyMatches(e, Object.assign({}, sp, { shift: !sp.shift }))) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    if (typeof window.mossadSetScriptPaused === 'function') window.mossadSetScriptPaused(false);
+                    return;
+                }
+                if (hotkeyMatches(e, sp)) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    if (typeof window.cycleWidgetMenuState === 'function') window.cycleWidgetMenuState();
+                    return;
+                }
+            }
+            return;
+        }
         if (_mossadGrokCtlArrow(e)) return; // v1.3.69
 
         const activeEl = document.activeElement;

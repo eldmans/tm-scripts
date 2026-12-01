@@ -522,6 +522,7 @@
             if (_autoSaveTimer) clearInterval(_autoSaveTimer);
 
             _autoSaveTimer = setInterval(() => {
+                if (window._mossadPaused) return;
                 checkCount++;
                 // v1.4.32: точный селектор статуса (не ловить голый div[data-testid="status-tracker"], который всегда есть в DOM)
                 const isGenerating = Boolean(document.querySelector('.generating, .loading, .progress-bar, div[data-testid="status-tracker"].generating, div[data-testid="status-tracker"] .progress-bar, div[data-testid="status-tracker"] .loading, [aria-busy="true"]'));

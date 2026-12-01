@@ -31,7 +31,7 @@
         }
 
         function syncPollTimer() {
-            const active = isCheckHistoryEnabled() && !isPillsHidden();
+            const active = isCheckHistoryEnabled() && !isPillsHidden() && !window._mossadPaused;
             if (active && !_pollTimer) {
                 _pollTimer = setInterval(() => evaluateWatchState(false), 800);
             } else if (!active && _pollTimer) {
@@ -142,8 +142,8 @@
 
         async function evaluateWatchState(force = false) {
             if (typeof mossadMatchWatchPrefix !== 'function') return;
-            // Если общий виджет скрыт треугольничком — ничего не делаем и не сверяем
-            if (isPillsHidden()) return;
+            // Если общий виджет скрыт треугольничком или скрипт на паузе — ничего не делаем и не сверяем
+            if (isPillsHidden() || window._mossadPaused) return;
 
             const href = location.href;
             const matched = mossadMatchWatchPrefix(href);
@@ -486,6 +486,10 @@
                 if (!ev || !ev.detail || !ev.detail.hidden) evaluateWatchState(true);
             });
             window.addEventListener('mossad:check-history-changed', applyCheckHistoryVisibility);
+            window.addEventListener('mossad:script-paused-changed', (ev) => {
+                syncPollTimer();
+                if (!ev || !ev.detail || !ev.detail.paused) evaluateWatchState(true);
+            });
         }
 
         if (document.body) mountWatchPill();

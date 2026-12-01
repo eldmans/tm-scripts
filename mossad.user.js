@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.50
+// @version      1.4.51
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.50';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.51';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -10503,6 +10503,9 @@ e.stopPropagation();
 toggleGrokPillsCompact();
 });
 document.body.appendChild(_grokPillsWrapEl);
+if (typeof window.mossadBindWidgetMouseControls === 'function') {
+window.mossadBindWidgetMouseControls(_grokPillsWrapEl);
+}
 }
 }
 const pos = (typeof mossadGetPillsPos === 'function') ? mossadGetPillsPos() : config.grokQuotaPos;
@@ -12194,6 +12197,7 @@ let checkCount = 0;
 const maxChecks = 500;
 if (_autoSaveTimer) clearInterval(_autoSaveTimer);
 _autoSaveTimer = setInterval(() => {
+if (window._mossadPaused) return;
 checkCount++;
 const isGenerating = Boolean(document.querySelector('.generating, .loading, .progress-bar, div[data-testid="status-tracker"].generating, div[data-testid="status-tracker"] .progress-bar, div[data-testid="status-tracker"] .loading, [aria-busy="true"]'));
 const curMedia = findMedia({ allowInput: false });
@@ -17194,6 +17198,79 @@ const b = document.body || document.documentElement;
 if (b && !container.isConnected) b.appendChild(container);
 });
 }
+window.mossadSetScriptPaused = function(paused) {
+window._mossadPaused = Boolean(paused);
+if (window._mossadPaused) {
+try { if (typeof slideshowActive !== 'undefined' && slideshowActive && typeof pauseSlideshow === 'function') pauseSlideshow(); } catch (_) {}
+}
+topBar.style.opacity = window._mossadPaused ? '0.6' : '1';
+try { window.dispatchEvent(new CustomEvent('mossad:script-paused-changed', { detail: { paused: window._mossadPaused } })); } catch (_) {}
+showToast(window._mossadPaused ? '⏸ Работа MOSSAD приостановлена (Shift + показ меню — возобновить)' : '▶ Работа MOSSAD возобновлена');
+};
+let _ctxMenuEl = null;
+function closeWidgetContextMenu() {
+if (_ctxMenuEl) { _ctxMenuEl.remove(); _ctxMenuEl = null; }
+}
+function openWidgetContextMenu(x, y) {
+closeWidgetContextMenu();
+const m = document.createElement('div');
+m.id = 'mossad-widget-ctx-menu';
+m.style.cssText = `
+                position:fixed; left:${Math.min((window.innerWidth || 1024) - 220, x)}px; top:${Math.min((window.innerHeight || 768) - 190, y)}px;
+                z-index:2147483647; min-width:205px; background:rgba(15,23,42,0.97);
+                border:1px solid rgba(255,255,255,0.18); border-radius:10px; padding:5px;
+                box-shadow:0 12px 30px rgba(0,0,0,0.7); font-family:system-ui,-apple-system,sans-serif; font-size:12px; color:#e5e7eb;
+            `;
+const paused = Boolean(window._mossadPaused);
+const items = [
+{ icon: '▬', text: 'Полоса', fn: () => { window.widgetState = 'bar'; window.updateWidgetUI(); } },
+{ icon: '☰', text: 'Меню', fn: () => { window.widgetState = 'panel'; window.updateWidgetUI(); } },
+{ icon: '⚙', text: 'Настройки', fn: () => { if (typeof openSettingsWindow === 'function') openSettingsWindow(); } },
+{ icon: paused ? '▶' : '⏸', text: paused ? 'Возобновить работу скрипта' : 'Приостановить работу скрипта', color: paused ? '#34d399' : '#fbbf24', fn: () => window.mossadSetScriptPaused(!paused) },
+{ icon: '✕', text: 'Отключить виджеты', color: '#f87171', fn: () => { window.widgetState = 'hidden'; window.updateWidgetUI(); } }
+];
+for (const it of items) {
+const btn = document.createElement('button');
+btn.type = 'button';
+btn.style.cssText = `display:flex; align-items:center; gap:8px; width:100%; text-align:left; background:transparent; border:none; border-radius:6px; padding:6px 8px; cursor:pointer; font-size:12px; color:${it.color || '#e5e7eb'};`;
+btn.innerHTML = `<span style="width:14px; text-align:center;">${it.icon}</span><span>${it.text}</span>`;
+btn.onmouseenter = () => { btn.style.background = 'rgba(255,255,255,0.08)'; };
+btn.onmouseleave = () => { btn.style.background = 'transparent'; };
+btn.onclick = (ev) => { ev.stopPropagation(); closeWidgetContextMenu(); it.fn(); };
+m.appendChild(btn);
+}
+document.body.appendChild(m);
+_ctxMenuEl = m;
+setTimeout(() => {
+const onOutside = (ev) => {
+if (_ctxMenuEl && !_ctxMenuEl.contains(ev.target)) {
+closeWidgetContextMenu();
+window.removeEventListener('pointerdown', onOutside, true);
+}
+};
+window.addEventListener('pointerdown', onOutside, true);
+}, 0);
+}
+window.mossadBindWidgetMouseControls = function(el) {
+if (!el || el.dataset.mossadMouseBound) return;
+el.dataset.mossadMouseBound = '1';
+el.addEventListener('mousedown', (e) => {
+if (e.button === 1) { e.preventDefault(); }
+});
+el.addEventListener('auxclick', (e) => {
+if (e.button !== 1) return;
+e.preventDefault();
+e.stopPropagation();
+if (typeof window.cycleWidgetMenuState === 'function') window.cycleWidgetMenuState();
+});
+el.addEventListener('contextmenu', (e) => {
+if (e.target && e.target.closest && e.target.closest('#mossad-btn-update, input, textarea, select')) return;
+e.preventDefault();
+e.stopPropagation();
+openWidgetContextMenu(e.clientX, e.clientY);
+});
+};
+window.mossadBindWidgetMouseControls(container);
 window.cycleWidgetMenuState = () => {
 if (window.widgetState === 'hidden' || window.widgetState === 'bar') {
 window.widgetState = 'panel';
@@ -17294,6 +17371,7 @@ window.widgetState = 'bar';
 window.updateWidgetUI();
 }, true);
 window.addEventListener('keydown', (e) => {
+if (window._mossadPaused) return;
 if (window.widgetState !== 'panel' || panel.style.display === 'none') return;
 if (document.getElementById('mossad-hk-modal')) return;
 const fnTpl = panel.querySelector('#mossad-in-fn-tpl');
@@ -17484,7 +17562,7 @@ if (typeof mossadGetPillsHidden === 'function') return mossadGetPillsHidden();
 return sessionStorage.getItem('mossad_grok_pills_hidden') === 'true';
 }
 function syncPollTimer() {
-const active = isCheckHistoryEnabled() && !isPillsHidden();
+const active = isCheckHistoryEnabled() && !isPillsHidden() && !window._mossadPaused;
 if (active && !_pollTimer) {
 _pollTimer = setInterval(() => evaluateWatchState(false), 800);
 } else if (!active && _pollTimer) {
@@ -17588,7 +17666,7 @@ syncSessionButtons();
 }
 async function evaluateWatchState(force = false) {
 if (typeof mossadMatchWatchPrefix !== 'function') return;
-if (isPillsHidden()) return;
+if (isPillsHidden() || window._mossadPaused) return;
 const href = location.href;
 const matched = mossadMatchWatchPrefix(href);
 _matchedPrefix = matched;
@@ -17902,6 +17980,10 @@ syncPollTimer();
 if (!ev || !ev.detail || !ev.detail.hidden) evaluateWatchState(true);
 });
 window.addEventListener('mossad:check-history-changed', applyCheckHistoryVisibility);
+window.addEventListener('mossad:script-paused-changed', (ev) => {
+syncPollTimer();
+if (!ev || !ev.detail || !ev.detail.paused) evaluateWatchState(true);
+});
 }
 if (document.body) mountWatchPill();
 else document.addEventListener('DOMContentLoaded', mountWatchPill, { once: true });
@@ -21642,6 +21724,7 @@ if (!config.promptHotkeysOn || !config.hk) return false;
 return String(config.promptHotkeys || '').split(/[\s,;]+/).some(k => k && config.hk[k] && config.hk[k].key && hotkeyMatches(e, config.hk[k]));
 }
 window.addEventListener('keydown', function handlePlayerSlideKeys(e) {
+if (window._mossadPaused) return;
 if (window.capturingFor !== null) return;
 if (_mossadGrokCtlArrow(e)) return;
 const activeEl = document.activeElement;
@@ -21740,6 +21823,24 @@ playerStepSlide(isNext ? 'next' : 'prev');
 }, true);
 window.addEventListener('keydown', function (e) {
 if (window.capturingFor !== null) return;
+if (window._mossadPaused) {
+const sp = config.hk && config.hk.slideshowPanel;
+if (sp && sp.key) {
+if (hotkeyMatches(e, Object.assign({}, sp, { shift: !sp.shift }))) {
+e.preventDefault();
+e.stopImmediatePropagation();
+if (typeof window.mossadSetScriptPaused === 'function') window.mossadSetScriptPaused(false);
+return;
+}
+if (hotkeyMatches(e, sp)) {
+e.preventDefault();
+e.stopImmediatePropagation();
+if (typeof window.cycleWidgetMenuState === 'function') window.cycleWidgetMenuState();
+return;
+}
+}
+return;
+}
 if (_mossadGrokCtlArrow(e)) return;
 const activeEl = document.activeElement;
 const isEditing = isEditableElement(activeEl);

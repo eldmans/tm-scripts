@@ -438,6 +438,9 @@
                     toggleGrokPillsCompact();
                 });
                 document.body.appendChild(_grokPillsWrapEl);
+                if (typeof window.mossadBindWidgetMouseControls === 'function') {
+                    window.mossadBindWidgetMouseControls(_grokPillsWrapEl);
+                }
             }
         }
         // Положение контейнера (общее для всех контейнеров текущего сайта)
