@@ -55,10 +55,14 @@
             try {
                 localStorage.setItem('mossad_widget_pos', JSON.stringify({ left: '20px', top: topVal, right: 'auto' }));
             } catch(err) {}
-            if (typeof window.snapWatchPillToTopCenter === 'function') {
-                window.snapWatchPillToTopCenter();
+            if (typeof mossadSetPillsPos === 'function') mossadSetPillsPos(null);
+            const pillsWrap = document.getElementById('mossad-grok-pills-wrap');
+            if (pillsWrap) {
+                pillsWrap.style.left = '50%';
+                pillsWrap.style.top = '10px';
+                pillsWrap.style.transform = 'translateX(-50%)';
             }
-            showToast('📍 Виджет привязан к левому верхнему краю');
+            showToast('📍 Виджеты возвращены на место');
         };
 
         window.makeWidgetDraggable = function(handleEl) {
@@ -110,25 +114,30 @@
         `;
         window.makeWidgetDraggable(topBar);
         
-        // Кнопка скрытия/показа овалов (квота и счётчик): ◀ / ▶
-        let _pillsHidden = sessionStorage.getItem('mossad_grok_pills_hidden') === 'true';
+        // Кнопка скрытия/показа овалов (квота, счётчик и слушатель): ◀ / ▶
+        let _pillsHidden = (typeof mossadGetPillsHidden === 'function')
+            ? mossadGetPillsHidden()
+            : (sessionStorage.getItem('mossad_grok_pills_hidden') === 'true');
         const btnTogglePills = document.createElement('button');
         btnTogglePills.id = 'mossad-btn-toggle-pills';
         btnTogglePills.textContent = _pillsHidden ? '▶' : '◀';
-        btnTogglePills.title = 'Скрыть / показать плашки квоты и счётчика';
+        btnTogglePills.title = 'Скрыть / показать верхние плашки (квота, история, слушатель)';
         btnTogglePills.style.cssText = `background: transparent; border: none; color: #6b7280; cursor: pointer; font-size: 10px; padding: 2px 4px; line-height: 1; transition: color 0.2s;`;
         btnTogglePills.onmouseenter = () => { btnTogglePills.style.color = '#38bdf8'; };
         btnTogglePills.onmouseleave = () => { btnTogglePills.style.color = '#6b7280'; };
         btnTogglePills.onclick = (e) => {
             e.stopPropagation();
             _pillsHidden = !_pillsHidden;
-            sessionStorage.setItem('mossad_grok_pills_hidden', _pillsHidden ? 'true' : 'false');
+            if (typeof mossadSetPillsHidden === 'function') mossadSetPillsHidden(_pillsHidden);
+            else sessionStorage.setItem('mossad_grok_pills_hidden', _pillsHidden ? 'true' : 'false');
             btnTogglePills.textContent = _pillsHidden ? '▶' : '◀';
-            const wrap = document.getElementById('mossad-grok-pills-wrap');
-            if (wrap) {
-                wrap.style.display = _pillsHidden ? 'none' : 'inline-flex';
+            if (typeof window.checkMossadPillsWrapVisibility === 'function') {
+                window.checkMossadPillsWrapVisibility();
+            } else {
+                const wrap = document.getElementById('mossad-grok-pills-wrap');
+                if (wrap) wrap.style.display = _pillsHidden ? 'none' : 'inline-flex';
             }
-            showToast(_pillsHidden ? 'Плашки квоты и счётчика скрыты' : 'Плашки квоты и счётчика показаны');
+            showToast(_pillsHidden ? 'Верхние плашки скрыты (слушатель остановлен)' : 'Верхние плашки показаны');
         };
 
         const timerEl = document.createElement('div');

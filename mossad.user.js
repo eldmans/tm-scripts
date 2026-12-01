@@ -1750,6 +1750,52 @@ best = p;
 }
 return best;
 }
+function mossadGetPillsHidden(domain = activeSiteKey) {
+try {
+if (typeof GM_getValue === 'function') {
+const v = GM_getValue('mossad_pills_hidden_' + domain, null);
+if (v !== null && v !== undefined) return v === true || v === 'true';
+}
+} catch (_) {}
+return false;
+}
+function mossadSetPillsHidden(hidden, domain = activeSiteKey) {
+const val = Boolean(hidden);
+try {
+if (typeof GM_setValue === 'function') {
+GM_setValue('mossad_pills_hidden_' + domain, val);
+}
+} catch (_) {}
+try { window.dispatchEvent(new CustomEvent('mossad:pills-visibility-changed', { detail: { hidden: val } })); } catch (_) {}
+return val;
+}
+function mossadGetPillsPos(domain = activeSiteKey) {
+try {
+if (typeof GM_getValue === 'function') {
+const raw = GM_getValue('mossad_pills_pos_' + domain, null);
+if (raw) {
+const p = typeof raw === 'string' ? JSON.parse(raw) : raw;
+if (p && typeof p.left === 'number' && typeof p.top === 'number') return p;
+}
+}
+} catch (_) {}
+return (config && config.grokQuotaPos && typeof config.grokQuotaPos.left === 'number') ? config.grokQuotaPos : null;
+}
+function mossadSetPillsPos(pos, domain = activeSiteKey) {
+const clean = (pos && typeof pos.left === 'number' && typeof pos.top === 'number')
+? { left: Math.round(pos.left), top: Math.round(pos.top) }
+: null;
+try {
+if (typeof GM_setValue === 'function') {
+GM_setValue('mossad_pills_pos_' + domain, clean ? JSON.stringify(clean) : '');
+}
+} catch (_) {}
+if (config) {
+config.grokQuotaPos = clean;
+if (typeof Settings !== 'undefined' && Settings.save) Settings.save();
+}
+return clean;
+}
 function mossadGetSiteNotes(domain = activeSiteKey) {
 try {
 if (typeof GM_getValue === 'function') {
@@ -10265,7 +10311,7 @@ toggleGrokPillsCompact();
 document.body.appendChild(_grokPillsWrapEl);
 }
 }
-const pos = config.grokQuotaPos;
+const pos = (typeof mossadGetPillsPos === 'function') ? mossadGetPillsPos() : config.grokQuotaPos;
 if (pos && typeof pos.left === 'number' && typeof pos.top === 'number') {
 _grokPillsWrapEl.style.left = pos.left + 'px';
 _grokPillsWrapEl.style.top = pos.top + 'px';
@@ -10317,8 +10363,9 @@ window.removeEventListener('pointermove', onPointerMove, true);
 window.removeEventListener('pointerup', onPointerUp, true);
 if (dragThresholdPassed) {
 const rect = wrap.getBoundingClientRect();
-config.grokQuotaPos = { left: Math.round(rect.left), top: Math.round(rect.top) };
-Settings.save();
+const pos = { left: Math.round(rect.left), top: Math.round(rect.top) };
+if (typeof mossadSetPillsPos === 'function') mossadSetPillsPos(pos);
+else { config.grokQuotaPos = pos; Settings.save(); }
 }
 };
 wrap.addEventListener('pointerdown', (e) => {
@@ -10336,14 +10383,20 @@ window.addEventListener('pointerup', onPointerUp, true);
 }
 function _checkGrokPillsWrapVisibility() {
 if (!_grokPillsWrapEl) return;
-if (sessionStorage.getItem('mossad_grok_pills_hidden') === 'true') {
+const hidden = (typeof mossadGetPillsHidden === 'function')
+? mossadGetPillsHidden()
+: (sessionStorage.getItem('mossad_grok_pills_hidden') === 'true');
+if (hidden) {
 _grokPillsWrapEl.style.display = 'none';
 return;
 }
-const quotaVisible = config.grokQuotaEnabled !== false;
-const histVisible = config.grokHistPillEnabled !== false;
-_grokPillsWrapEl.style.display = (quotaVisible || histVisible) ? 'inline-flex' : 'none';
+const watchVisible = Boolean(document.getElementById('mossad-watch-pill'));
+const quotaVisible = rootDomain === 'grok.com' && config.grokQuotaEnabled !== false;
+const histVisible = rootDomain === 'grok.com' && config.grokHistPillEnabled !== false;
+_grokPillsWrapEl.style.display = (quotaVisible || histVisible || watchVisible) ? 'inline-flex' : 'none';
 }
+window.getOrCreateMossadPillsWrap = getOrCreateGrokPillsWrap;
+window.checkMossadPillsWrapVisibility = _checkGrokPillsWrapVisibility;
 function updateGrokQuotaPill() {
 if (rootDomain !== 'grok.com') return;
 const wrap = getOrCreateGrokPillsWrap();
@@ -15853,10 +15906,14 @@ container.style.right = 'auto';
 try {
 localStorage.setItem('mossad_widget_pos', JSON.stringify({ left: '20px', top: topVal, right: 'auto' }));
 } catch(err) {}
-if (typeof window.snapWatchPillToTopCenter === 'function') {
-window.snapWatchPillToTopCenter();
+if (typeof mossadSetPillsPos === 'function') mossadSetPillsPos(null);
+const pillsWrap = document.getElementById('mossad-grok-pills-wrap');
+if (pillsWrap) {
+pillsWrap.style.left = '50%';
+pillsWrap.style.top = '10px';
+pillsWrap.style.transform = 'translateX(-50%)';
 }
-showToast('📍 Виджет привязан к левому верхнему краю');
+showToast('📍 Виджеты возвращены на место');
 };
 window.makeWidgetDraggable = function(handleEl) {
 if (!handleEl) return;
@@ -15901,24 +15958,29 @@ topBar.style.cssText = `
             transition: all 0.3s ease; cursor: grab; pointer-events: auto; width: 100%; box-sizing: border-box;
         `;
 window.makeWidgetDraggable(topBar);
-let _pillsHidden = sessionStorage.getItem('mossad_grok_pills_hidden') === 'true';
+let _pillsHidden = (typeof mossadGetPillsHidden === 'function')
+? mossadGetPillsHidden()
+: (sessionStorage.getItem('mossad_grok_pills_hidden') === 'true');
 const btnTogglePills = document.createElement('button');
 btnTogglePills.id = 'mossad-btn-toggle-pills';
 btnTogglePills.textContent = _pillsHidden ? '▶' : '◀';
-btnTogglePills.title = 'Скрыть / показать плашки квоты и счётчика';
+btnTogglePills.title = 'Скрыть / показать верхние плашки (квота, история, слушатель)';
 btnTogglePills.style.cssText = `background: transparent; border: none; color: #6b7280; cursor: pointer; font-size: 10px; padding: 2px 4px; line-height: 1; transition: color 0.2s;`;
 btnTogglePills.onmouseenter = () => { btnTogglePills.style.color = '#38bdf8'; };
 btnTogglePills.onmouseleave = () => { btnTogglePills.style.color = '#6b7280'; };
 btnTogglePills.onclick = (e) => {
 e.stopPropagation();
 _pillsHidden = !_pillsHidden;
-sessionStorage.setItem('mossad_grok_pills_hidden', _pillsHidden ? 'true' : 'false');
+if (typeof mossadSetPillsHidden === 'function') mossadSetPillsHidden(_pillsHidden);
+else sessionStorage.setItem('mossad_grok_pills_hidden', _pillsHidden ? 'true' : 'false');
 btnTogglePills.textContent = _pillsHidden ? '▶' : '◀';
+if (typeof window.checkMossadPillsWrapVisibility === 'function') {
+window.checkMossadPillsWrapVisibility();
+} else {
 const wrap = document.getElementById('mossad-grok-pills-wrap');
-if (wrap) {
-wrap.style.display = _pillsHidden ? 'none' : 'inline-flex';
+if (wrap) wrap.style.display = _pillsHidden ? 'none' : 'inline-flex';
 }
-showToast(_pillsHidden ? 'Плашки квоты и счётчика скрыты' : 'Плашки квоты и счётчика показаны');
+showToast(_pillsHidden ? 'Верхние плашки скрыты (слушатель остановлен)' : 'Верхние плашки показаны');
 };
 const timerEl = document.createElement('div');
 timerEl.id = 'mossad-timer';
@@ -17021,7 +17083,6 @@ safeInitWidget();
 
 // ── src/ui/watch-pill.js ──
 (() => {
-const PILL_POS_KEY = 'mossad_watch_pill_pos';
 let _pillEl = null;
 let _toggleBtn = null;
 let _statusEl = null;
@@ -17033,41 +17094,10 @@ let _currentState = 'off';
 let _currentRecord = null;
 let _matchedPrefix = null;
 let _infoOpen = false;
-function loadPillPos() {
-try {
-const raw = localStorage.getItem(PILL_POS_KEY) || (typeof GM_getValue === 'function' ? GM_getValue(PILL_POS_KEY, null) : null);
-if (raw) {
-const p = typeof raw === 'string' ? JSON.parse(raw) : raw;
-if (p && typeof p.left === 'number' && typeof p.top === 'number') return p;
+function isPillsHidden() {
+if (typeof mossadGetPillsHidden === 'function') return mossadGetPillsHidden();
+return sessionStorage.getItem('mossad_grok_pills_hidden') === 'true';
 }
-} catch (_) {}
-return null;
-}
-function savePillPos(left, top) {
-const data = JSON.stringify({ left: Math.round(left), top: Math.round(top) });
-try { localStorage.setItem(PILL_POS_KEY, data); } catch (_) {}
-try { if (typeof GM_setValue === 'function') GM_setValue(PILL_POS_KEY, data); } catch (_) {}
-}
-function getDefaultTopCenterPos() {
-const pillsWrap = document.getElementById('mossad-grok-pills-wrap');
-if (pillsWrap && pillsWrap.offsetParent !== null) {
-const r = pillsWrap.getBoundingClientRect();
-if (r.width > 0) {
-const left = Math.min((window.innerWidth || 1024) - 140, Math.round(r.right + 8));
-const top = Math.max(4, Math.round(r.top));
-return { left, top };
-}
-}
-const vw = window.innerWidth || 1024;
-return { left: Math.min(vw - 140, Math.round(vw / 2 + 80)), top: 10 };
-}
-window.snapWatchPillToTopCenter = function() {
-if (!_pillEl) return;
-const pos = getDefaultTopCenterPos();
-_pillEl.style.left = pos.left + 'px';
-_pillEl.style.top = pos.top + 'px';
-savePillPos(pos.left, pos.top);
-};
 function resolveCurrentMediaUrl() {
 try {
 if (rootDomain === 'grok.com' && typeof getGrokMedia === 'function') {
@@ -17126,12 +17156,13 @@ _infoCardEl.style.display = 'none';
 } else {
 _infoOpen = false;
 _infoCardEl.style.display = 'none';
-_statusEl.innerHTML = '<span style="background:linear-gradient(135deg,#2563eb,#0ea5e9); color:#ffffff; font-weight:700; font-size:11px; padding:2px 7px; border-radius:6px; box-shadow:0 0 8px rgba(37,99,235,0.55); display:inline-flex; align-items:center; gap:3px;" title="Файл ещё не скачивался — клик скачает">↓ Download</span>';
+_statusEl.innerHTML = '<span style="background:linear-gradient(135deg,#2563eb,#0ea5e9); color:#ffffff; font-weight:700; font-size:11px; padding:2px 7px; border-radius:9999px; box-shadow:0 0 8px rgba(37,99,235,0.55); display:inline-flex; align-items:center; gap:3px;" title="Файл ещё не скачивался — клик скачает">↓ Download</span>';
 _statusEl.style.cursor = 'pointer';
 }
 }
 async function evaluateWatchState(force = false) {
 if (typeof mossadMatchWatchPrefix !== 'function') return;
+if (isPillsHidden()) return;
 const href = location.href;
 const matched = mossadMatchWatchPrefix(href);
 _matchedPrefix = matched;
@@ -17156,7 +17187,7 @@ return;
 }
 try {
 const rec = await checkFileInHistory(null, mediaUrl, media.postUrl || href, media.type || null);
-if (myToken !== _checkToken) return;
+if (myToken !== _checkToken || isPillsHidden()) return;
 if (rec) {
 _currentState = 'downloaded';
 _currentRecord = rec;
@@ -17172,33 +17203,32 @@ renderPill();
 }
 }
 function mountWatchPill() {
-if (_pillEl || !document.body) return;
+if (_pillEl && _pillEl.isConnected) return;
+const wrap = (typeof window.getOrCreateMossadPillsWrap === 'function')
+? window.getOrCreateMossadPillsWrap()
+: document.body;
+if (!wrap) return;
 _pillEl = document.createElement('div');
 _pillEl.id = 'mossad-watch-pill';
 _pillEl.style.cssText = [
-'position:fixed',
-'z-index:2147483645',
+'position:relative',
 'display:inline-flex',
 'align-items:center',
-'gap:6px',
-'background:rgba(17,24,39,0.86)',
-'backdrop-filter:blur(10px)',
-'-webkit-backdrop-filter:blur(10px)',
-'border:1px solid rgba(255,255,255,0.14)',
-'border-radius:10px',
-'padding:3px 8px',
-'box-shadow:0 6px 20px rgba(0,0,0,0.45)',
-'font-family:system-ui,-apple-system,sans-serif',
-'user-select:none',
-'cursor:grab'
+'gap:5px',
+'padding:3px 9px',
+'background:rgba(17,24,39,0.88)',
+'backdrop-filter:blur(12px)',
+'-webkit-backdrop-filter:blur(12px)',
+'border:1px solid rgba(75,85,99,0.65)',
+'border-radius:9999px',
+'box-shadow:0 4px 16px rgba(0,0,0,0.5)',
+'font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif',
+'user-select:none'
 ].join(';');
-const saved = loadPillPos();
-const pos = saved || getDefaultTopCenterPos();
-_pillEl.style.left = pos.left + 'px';
-_pillEl.style.top = pos.top + 'px';
 _toggleBtn = document.createElement('button');
 _toggleBtn.type = 'button';
-_toggleBtn.style.cssText = 'background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.16); border-radius:6px; width:20px; height:20px; padding:0; cursor:pointer; font-size:14px; font-weight:800; line-height:1; display:inline-flex; align-items:center; justify-content:center;';
+_toggleBtn.style.cssText = 'background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.16); border-radius:9999px; width:20px; height:20px; padding:0; cursor:pointer; font-size:14px; font-weight:800; line-height:1; display:inline-flex; align-items:center; justify-content:center;';
+_toggleBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
 _toggleBtn.onclick = (e) => {
 e.stopPropagation();
 if (_matchedPrefix) {
@@ -17216,6 +17246,7 @@ evaluateWatchState(true);
 };
 _statusEl = document.createElement('span');
 _statusEl.style.cssText = 'display:none; align-items:center;';
+_statusEl.addEventListener('pointerdown', (e) => e.stopPropagation());
 _statusEl.onclick = (e) => {
 e.stopPropagation();
 if (_currentState === 'downloaded' && _currentRecord) {
@@ -17231,7 +17262,7 @@ _infoCardEl.style.cssText = [
 'display:none',
 'position:absolute',
 'top:calc(100% + 6px)',
-'left:0',
+'right:0',
 'min-width:210px',
 'max-width:340px',
 'background:rgba(15,23,42,0.96)',
@@ -17242,6 +17273,7 @@ _infoCardEl.style.cssText = [
 'cursor:pointer',
 'z-index:2147483646'
 ].join(';');
+_infoCardEl.addEventListener('pointerdown', (e) => e.stopPropagation());
 _infoCardEl.onclick = (e) => {
 e.stopPropagation();
 if (_currentRecord && typeof revealFileViaBridge === 'function') {
@@ -17251,45 +17283,18 @@ revealFileViaBridge(_currentRecord);
 _pillEl.appendChild(_toggleBtn);
 _pillEl.appendChild(_statusEl);
 _pillEl.appendChild(_infoCardEl);
-document.body.appendChild(_pillEl);
-_pillEl.addEventListener('mousedown', (e) => {
-if (e.target.closest('button') || _infoCardEl.contains(e.target)) return;
-const startX = e.clientX;
-const startY = e.clientY;
-const rect = _pillEl.getBoundingClientRect();
-const shiftX = startX - rect.left;
-const shiftY = startY - rect.top;
-let moved = false;
-const onMove = (me) => {
-if (!moved && (Math.abs(me.clientX - startX) > 4 || Math.abs(me.clientY - startY) > 4)) {
-moved = true;
-_pillEl.style.cursor = 'grabbing';
+wrap.appendChild(_pillEl);
+if (typeof window.checkMossadPillsWrapVisibility === 'function') {
+window.checkMossadPillsWrapVisibility();
 }
-if (!moved) return;
-const vw = window.innerWidth || 1024;
-const vh = window.innerHeight || 768;
-const nx = Math.max(4, Math.min(vw - rect.width - 4, me.clientX - shiftX));
-const ny = Math.max(4, Math.min(vh - rect.height - 4, me.clientY - shiftY));
-_pillEl.style.left = nx + 'px';
-_pillEl.style.top = ny + 'px';
-};
-const onUp = () => {
-_pillEl.style.cursor = 'grab';
-document.removeEventListener('mousemove', onMove);
-document.removeEventListener('mouseup', onUp);
-if (moved) {
-const r = _pillEl.getBoundingClientRect();
-savePillPos(r.left, r.top);
-}
-};
-document.addEventListener('mousemove', onMove);
-document.addEventListener('mouseup', onUp);
-});
 evaluateWatchState(true);
 window.addEventListener('popstate', () => setTimeout(() => evaluateWatchState(true), 250));
 window.addEventListener('hashchange', () => setTimeout(() => evaluateWatchState(true), 250));
 window.addEventListener('mossad:watch-prefixes-changed', () => evaluateWatchState(true));
 window.addEventListener('mossad:history-updated', () => evaluateWatchState(true));
+window.addEventListener('mossad:pills-visibility-changed', (ev) => {
+if (!ev || !ev.detail || !ev.detail.hidden) evaluateWatchState(true);
+});
 setInterval(() => evaluateWatchState(false), 800);
 }
 if (document.body) mountWatchPill();

@@ -803,6 +803,56 @@
         return best;
     }
 
+    function mossadGetPillsHidden(domain = activeSiteKey) {
+        try {
+            if (typeof GM_getValue === 'function') {
+                const v = GM_getValue('mossad_pills_hidden_' + domain, null);
+                if (v !== null && v !== undefined) return v === true || v === 'true';
+            }
+        } catch (_) {}
+        return false;
+    }
+
+    function mossadSetPillsHidden(hidden, domain = activeSiteKey) {
+        const val = Boolean(hidden);
+        try {
+            if (typeof GM_setValue === 'function') {
+                GM_setValue('mossad_pills_hidden_' + domain, val);
+            }
+        } catch (_) {}
+        try { window.dispatchEvent(new CustomEvent('mossad:pills-visibility-changed', { detail: { hidden: val } })); } catch (_) {}
+        return val;
+    }
+
+    function mossadGetPillsPos(domain = activeSiteKey) {
+        try {
+            if (typeof GM_getValue === 'function') {
+                const raw = GM_getValue('mossad_pills_pos_' + domain, null);
+                if (raw) {
+                    const p = typeof raw === 'string' ? JSON.parse(raw) : raw;
+                    if (p && typeof p.left === 'number' && typeof p.top === 'number') return p;
+                }
+            }
+        } catch (_) {}
+        return (config && config.grokQuotaPos && typeof config.grokQuotaPos.left === 'number') ? config.grokQuotaPos : null;
+    }
+
+    function mossadSetPillsPos(pos, domain = activeSiteKey) {
+        const clean = (pos && typeof pos.left === 'number' && typeof pos.top === 'number')
+            ? { left: Math.round(pos.left), top: Math.round(pos.top) }
+            : null;
+        try {
+            if (typeof GM_setValue === 'function') {
+                GM_setValue('mossad_pills_pos_' + domain, clean ? JSON.stringify(clean) : '');
+            }
+        } catch (_) {}
+        if (config) {
+            config.grokQuotaPos = clean;
+            if (typeof Settings !== 'undefined' && Settings.save) Settings.save();
+        }
+        return clean;
+    }
+
     function mossadGetSiteNotes(domain = activeSiteKey) {
         try {
             if (typeof GM_getValue === 'function') {

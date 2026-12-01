@@ -440,8 +440,8 @@
                 document.body.appendChild(_grokPillsWrapEl);
             }
         }
-        // Положение контейнера (сохраняется в config.grokQuotaPos)
-        const pos = config.grokQuotaPos;
+        // Положение контейнера (общее для всех контейнеров текущего сайта)
+        const pos = (typeof mossadGetPillsPos === 'function') ? mossadGetPillsPos() : config.grokQuotaPos;
         if (pos && typeof pos.left === 'number' && typeof pos.top === 'number') {
             _grokPillsWrapEl.style.left = pos.left + 'px';
             _grokPillsWrapEl.style.top = pos.top + 'px';
@@ -502,8 +502,9 @@
 
             if (dragThresholdPassed) {
                 const rect = wrap.getBoundingClientRect();
-                config.grokQuotaPos = { left: Math.round(rect.left), top: Math.round(rect.top) };
-                Settings.save();
+                const pos = { left: Math.round(rect.left), top: Math.round(rect.top) };
+                if (typeof mossadSetPillsPos === 'function') mossadSetPillsPos(pos);
+                else { config.grokQuotaPos = pos; Settings.save(); }
             }
         };
 
@@ -523,14 +524,20 @@
 
     function _checkGrokPillsWrapVisibility() {
         if (!_grokPillsWrapEl) return;
-        if (sessionStorage.getItem('mossad_grok_pills_hidden') === 'true') {
+        const hidden = (typeof mossadGetPillsHidden === 'function')
+            ? mossadGetPillsHidden()
+            : (sessionStorage.getItem('mossad_grok_pills_hidden') === 'true');
+        if (hidden) {
             _grokPillsWrapEl.style.display = 'none';
             return;
         }
-        const quotaVisible = config.grokQuotaEnabled !== false;
-        const histVisible = config.grokHistPillEnabled !== false;
-        _grokPillsWrapEl.style.display = (quotaVisible || histVisible) ? 'inline-flex' : 'none';
+        const watchVisible = Boolean(document.getElementById('mossad-watch-pill'));
+        const quotaVisible = rootDomain === 'grok.com' && config.grokQuotaEnabled !== false;
+        const histVisible = rootDomain === 'grok.com' && config.grokHistPillEnabled !== false;
+        _grokPillsWrapEl.style.display = (quotaVisible || histVisible || watchVisible) ? 'inline-flex' : 'none';
     }
+    window.getOrCreateMossadPillsWrap = getOrCreateGrokPillsWrap;
+    window.checkMossadPillsWrapVisibility = _checkGrokPillsWrapVisibility;
 
     // ── Рендер плашки квоты на странице ──
     function updateGrokQuotaPill() {
