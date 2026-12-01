@@ -908,6 +908,15 @@
                   ` : ''}
                 </div>
 
+                <div style="margin-top:8px; background:#111827; border:1px solid #374151; border-radius:6px; padding:8px; display:flex; flex-direction:column; gap:6px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <span style="font-size:12px; font-weight:bold; color:#38bdf8;">👁 Отслеживаемые разделы (префиксы URL):</span>
+                    <button id="mossad-watch-prefix-add" type="button" style="background:#1e3a8a; border:1px solid #3b82f6; color:#dbeafe; border-radius:4px; padding:2px 8px; cursor:pointer; font-size:11px; font-weight:bold;" title="Добавить префикс URL для автопроверки хэша">+ Добавить</button>
+                  </div>
+                  <div style="font-size:10px; color:#9ca3af;">Любая страница, начинающаяся с префикса, включает фоновый слушатель хэша и статус скачивания.</div>
+                  <div id="mossad-watch-prefixes-list" style="display:flex; flex-direction:column; gap:4px;"></div>
+                </div>
+
                 <div style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08);display:flex;justify-content:space-between;align-items:center;">
                   <span style="font-size:11px;color:#9ca3af;">Сброс настроек сайта:</span>
                   <button id="mossad-btn-reset-cursite-all" type="button" style="background:#1f2937;border:1px solid #f87171;color:#f87171;border-radius:4px;padding:3px 8px;cursor:pointer;font-size:11px;font-weight:bold;" title="Сбросить все индивидуальные настройки и клавиши этого сайта">↺ Сбросить настройки сайта</button>
@@ -1709,6 +1718,65 @@
                     const g = modal.querySelector('#mossad-gen-float-tab-switch');
                     if (g) g.checked = e.target.checked;
                     showToast(e.target.checked ? '📺 Плавающее окно при смене вкладки: ВКЛ' : '📺 Авто-окно при смене вкладки: ВЫКЛ');
+                };
+            }
+
+            const watchListEl = pane.querySelector('#mossad-watch-prefixes-list');
+            const watchAddBtn = pane.querySelector('#mossad-watch-prefix-add');
+            const renderWatchPrefixes = () => {
+                if (!watchListEl || typeof mossadGetWatchPrefixes !== 'function') return;
+                const list = mossadGetWatchPrefixes();
+                watchListEl.innerHTML = '';
+                if (!list.length) {
+                    watchListEl.innerHTML = '<div style="font-size:11px; color:#6b7280; padding:2px 0;">Пока нет отслеживаемых разделов. Нажмите «+» на плавающей плашке или «+ Добавить».</div>';
+                    return;
+                }
+                list.forEach((prefix, idx) => {
+                    const row = document.createElement('div');
+                    row.style.cssText = 'display:flex; gap:4px; align-items:center;';
+                    const inp = document.createElement('input');
+                    inp.type = 'text';
+                    inp.value = prefix;
+                    inp.style.cssText = 'flex:1; min-width:0; background:#1f2937; border:1px solid #374151; border-radius:4px; color:#e5e7eb; padding:3px 6px; font-size:11px; font-family:ui-monospace,Consolas,monospace;';
+                    inp.onchange = () => {
+                        const cur = mossadGetWatchPrefixes();
+                        const val = inp.value.trim();
+                        if (!val) cur.splice(idx, 1);
+                        else cur[idx] = val;
+                        mossadSetWatchPrefixes(cur);
+                        renderWatchPrefixes();
+                    };
+                    const del = document.createElement('button');
+                    del.type = 'button';
+                    del.textContent = '×';
+                    del.title = 'Удалить префикс';
+                    del.style.cssText = 'background:#7f1d1d; border:1px solid #ef4444; color:#fecaca; border-radius:4px; width:22px; height:22px; cursor:pointer; font-size:13px; line-height:1; flex:none;';
+                    del.onclick = () => {
+                        const cur = mossadGetWatchPrefixes();
+                        cur.splice(idx, 1);
+                        mossadSetWatchPrefixes(cur);
+                        renderWatchPrefixes();
+                    };
+                    row.appendChild(inp);
+                    row.appendChild(del);
+                    watchListEl.appendChild(row);
+                });
+            };
+            if (watchListEl) {
+                renderWatchPrefixes();
+                window.addEventListener('mossad:watch-prefixes-changed', renderWatchPrefixes);
+            }
+            if (watchAddBtn) {
+                watchAddBtn.onclick = () => {
+                    if (typeof mossadGetWatchPrefixes !== 'function') return;
+                    const cur = mossadGetWatchPrefixes();
+                    const def = typeof mossadDefaultPrefixFromUrl === 'function' ? mossadDefaultPrefixFromUrl() : location.origin + '/';
+                    if (!cur.includes(def)) cur.push(def);
+                    else cur.push(location.origin + '/');
+                    mossadSetWatchPrefixes(cur);
+                    renderWatchPrefixes();
+                    const inputs = watchListEl ? watchListEl.querySelectorAll('input') : [];
+                    if (inputs.length) inputs[inputs.length - 1].focus();
                 };
             }
 

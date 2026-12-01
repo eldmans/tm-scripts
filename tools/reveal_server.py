@@ -1,16 +1,33 @@
 #!/usr/bin/env python3
 """
-Локальный хелпер для MOSSAD: открывает Проводник Windows и выделяет скачанный файл.
-Слушает http://127.0.0.1:5998 (без внешних зависимостей, только stdlib).
+Унифицированный локальный мост MOSSAD (v1):
+- Подключается в read-only режиме к единой базе медиатеки (media_library.db) через MediaLibraryAdapter.
+- Если файл перенесён/переименован — находит его по (size_bytes + fast_hash_64k) или имени.
+- Слушает http://127.0.0.1:5998 (без внешних зависимостей, только stdlib).
 """
+import hashlib
 import json
 import os
+import sqlite3
 import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HOST = "127.0.0.1"
 PORT = 5998
+API_VERSION = 1
+FAST_HASH_BYTES = 65536
+DEFAULT_MEDIA_DB = Path(os.environ.get("MOSSAD_MEDIA_DB", r"C:\Library\AI_Media_Library\media_library.db"))
+
+
+def compute_fast_hash_64k(file_path: Path) -> str:
+    """Считает SHA-256 первых 64 КБ файла (совпадает с resolveMediaMeta в MOSSAD)."""
+    try:
+        with open(file_path, "rb") as f:
+            chunk = f.read(FAST_HASH_BYTES)
+        return hashlib.sha256(chunk).hexdigest()
+    except Exception:
+        return ""
 
 
 def get_downloads_dir() -> Path:
@@ -30,48 +47,171 @@ def get_downloads_dir() -> Path:
     return Path.home() / "Downloads"
 
 
-def find_downloaded_file(downloads_dir: Path, filename: str) -> Path | None:
-    """Ищет файл по имени в Downloads и подпапках (до глубины 4)."""
-    if not filename:
-        return None
-    clean_name = Path(filename).name
-    direct = downloads_dir / clean_name
-    if direct.is_file():
-        return direct
+class MediaLibraryAdapter:
+    """Изолированный read-only адаптер к единой БД медиатеки (media_library.db)."""
 
-    # Рекурсивный поиск в подпапках (например, если настроена подпапка сайта)
+    def __init__(self, db_path: Path = DEFAULT_MEDIA_DB):
+        self.db_path = db_path
+
+    def is_available(self) -> bool:
+        return self.db_path.is_file()
+
+    def _connect(self) -> sqlite3.Connection | None:
+        if not self.is_available():
+            return None
+        try:
+            return sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True, timeout=2.0)
+        except Exception:
+            return None
+
+    def _get_columns(self, conn: sqlite3.Connection) -> set[str]:
+        try:
+            return {r[1] for r in conn.execute("PRAGMA table_info(media_files)")}
+        except Exception:
+            return set()
+
+    def find_match(self, *, filename: str = "", hashes: list[str] | None = None, sizes: list[int] | None = None) -> dict | None:
+        conn = self._connect()
+        if not conn:
+            return None
+        try:
+            cols = self._get_columns(conn)
+            if not {"full_path", "filename"}.issubset(cols):
+                return None
+
+            not_deleted = "AND COALESCE(is_deleted, 0) = 0" if "is_deleted" in cols else ""
+            date_col = "created_at" if "created_at" in cols else ("indexed_at" if "indexed_at" in cols else "''")
+            size_col = "size_bytes" if "size_bytes" in cols else "0"
+
+            clean_hashes = [h.lower() for h in (hashes or []) if h]
+            clean_sizes = [int(s) for s in (sizes or []) if s and int(s) > 0]
+
+            # 1. Быстрый поиск по точному размеру + сверка 64 КБ хэша на диске
+            if clean_sizes and "size_bytes" in cols:
+                placeholders = ",".join("?" for _ in clean_sizes)
+                sql = (
+                    f"SELECT full_path, filename, {size_col}, {date_col} "
+                    f"FROM media_files WHERE size_bytes IN ({placeholders}) {not_deleted} LIMIT 50"
+                )
+                for full_path, fname, sz, dt in conn.execute(sql, clean_sizes):
+                    p = Path(full_path)
+                    if not p.is_file():
+                        continue
+                    if not clean_hashes or compute_fast_hash_64k(p) in clean_hashes:
+                        return {
+                            "full_path": str(p),
+                            "filename": fname or p.name,
+                            "size_bytes": sz or 0,
+                            "date": str(dt or ""),
+                        }
+
+            # 2. Фоллбек по имени файла в библиотеке
+            if filename:
+                clean_name = Path(filename).name
+                sql = (
+                    f"SELECT full_path, filename, {size_col}, {date_col} "
+                    f"FROM media_files WHERE filename = ? {not_deleted} LIMIT 10"
+                )
+                for full_path, fname, sz, dt in conn.execute(sql, (clean_name,)):
+                    p = Path(full_path)
+                    if p.is_file():
+                        return {
+                            "full_path": str(p),
+                            "filename": fname or p.name,
+                            "size_bytes": sz or 0,
+                            "date": str(dt or ""),
+                        }
+        except Exception:
+            return None
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        return None
+
+
+ADAPTER = MediaLibraryAdapter()
+
+
+def find_in_downloads(downloads_dir: Path, filename: str = "", hashes: list[str] | None = None, sizes: list[int] | None = None) -> Path | None:
+    """Ищет файл в Downloads (до глубины 4) по имени, а затем по размеру + 64 КБ хэшу."""
+    if not downloads_dir.is_dir():
+        return None
     max_depth = 4
     base_parts = len(downloads_dir.parts)
-    for root, dirs, files in os.walk(downloads_dir):
-        depth = len(Path(root).parts) - base_parts
-        if depth >= max_depth:
-            dirs[:] = []
-        if clean_name in files:
-            return Path(root) / clean_name
 
-    # Мягкий поиск по началу имени (если расширение/суффикс чуть отличается)
-    stem = Path(clean_name).stem.lower()
-    if len(stem) >= 6:
+    if filename:
+        clean_name = Path(filename).name
+        direct = downloads_dir / clean_name
+        if direct.is_file():
+            return direct
         for root, dirs, files in os.walk(downloads_dir):
-            depth = len(Path(root).parts) - base_parts
-            if depth >= max_depth:
+            if len(Path(root).parts) - base_parts >= max_depth:
+                dirs[:] = []
+            if clean_name in files:
+                return Path(root) / clean_name
+
+    clean_hashes = [h.lower() for h in (hashes or []) if h]
+    clean_sizes = {int(s) for s in (sizes or []) if s and int(s) > 0}
+    if clean_sizes:
+        for root, dirs, files in os.walk(downloads_dir):
+            if len(Path(root).parts) - base_parts >= max_depth:
                 dirs[:] = []
             for f in files:
-                if f.lower().startswith(stem):
-                    return Path(root) / f
+                fp = Path(root) / f
+                try:
+                    if fp.stat().st_size in clean_sizes:
+                        if not clean_hashes or compute_fast_hash_64k(fp) in clean_hashes:
+                            return fp
+                except OSError:
+                    continue
     return None
 
 
-def reveal_in_explorer(filename: str) -> dict:
+def resolve_media_record(payload: dict) -> tuple[str | None, dict | None]:
+    explicit_path = str(payload.get("path") or "").strip()
+    if explicit_path:
+        ep = Path(explicit_path)
+        if ep.is_file():
+            return "explicit", {
+                "full_path": str(ep),
+                "filename": ep.name,
+                "size_bytes": ep.stat().st_size,
+                "date": "",
+            }
+
+    filename = str(payload.get("filename") or "").strip()
+    hashes = [str(payload.get("hash") or "").strip(), str(payload.get("diskHash") or "").strip()]
+    sizes = [payload.get("size") or 0, payload.get("diskSize") or 0]
+
+    rec = ADAPTER.find_match(filename=filename, hashes=hashes, sizes=sizes)
+    if rec:
+        return "media_library", rec
+
+    dl_file = find_in_downloads(get_downloads_dir(), filename=filename, hashes=hashes, sizes=sizes)
+    if dl_file and dl_file.is_file():
+        return "downloads", {
+            "full_path": str(dl_file),
+            "filename": dl_file.name,
+            "size_bytes": dl_file.stat().st_size,
+            "date": "",
+        }
+    return None, None
+
+
+def reveal_in_explorer(payload: dict) -> dict:
+    source, rec = resolve_media_record(payload)
+    if rec and rec.get("full_path"):
+        found = Path(rec["full_path"])
+        if found.exists():
+            if os.name == "nt":
+                subprocess.Popen(["explorer", "/select,", str(found)])
+            return {"ok": True, "found": True, "source": source, "path": str(found)}
     downloads_dir = get_downloads_dir()
-    found = find_downloaded_file(downloads_dir, filename)
-    if found and found.exists():
-        if os.name == "nt":
-            subprocess.Popen(["explorer", "/select,", str(found)])
-        return {"ok": True, "found": True, "path": str(found)}
     if os.name == "nt" and downloads_dir.exists():
         subprocess.Popen(["explorer", str(downloads_dir)])
-    return {"ok": True, "found": False, "path": str(downloads_dir)}
+    return {"ok": True, "found": False, "source": None, "path": str(downloads_dir)}
 
 
 class RevealHandler(BaseHTTPRequestHandler):
@@ -91,21 +231,38 @@ class RevealHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/api/ping":
-            self._send_json(200, {"ok": True, "service": "mossad-reveal"})
+            self._send_json(200, {
+                "ok": True,
+                "version": API_VERSION,
+                "service": "mossad-reveal",
+                "db_available": ADAPTER.is_available(),
+            })
         else:
             self._send_json(404, {"ok": False, "error": "not_found"})
 
     def do_POST(self):
-        if self.path != "/api/reveal_file":
-            self._send_json(404, {"ok": False, "error": "not_found"})
-            return
         try:
             length = int(self.headers.get("Content-Length", "0") or 0)
             raw = self.rfile.read(length) if length > 0 else b"{}"
             payload = json.loads(raw.decode("utf-8") or "{}")
-            filename = str(payload.get("filename") or "").strip()
-            res = reveal_in_explorer(filename)
-            self._send_json(200, res)
+        except Exception as exc:
+            self._send_json(400, {"ok": False, "error": str(exc)})
+            return
+
+        try:
+            if self.path == "/api/reveal_file":
+                self._send_json(200, reveal_in_explorer(payload))
+            elif self.path == "/api/check_media":
+                source, rec = resolve_media_record(payload)
+                self._send_json(200, {
+                    "ok": True,
+                    "version": API_VERSION,
+                    "found": bool(rec),
+                    "source": source,
+                    "record": rec,
+                })
+            else:
+                self._send_json(404, {"ok": False, "error": "not_found"})
         except Exception as exc:
             self._send_json(500, {"ok": False, "error": str(exc)})
 
@@ -115,5 +272,5 @@ class RevealHandler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     server = ThreadingHTTPServer((HOST, PORT), RevealHandler)
-    print(f"[MOSSAD Reveal] Listening on http://{HOST}:{PORT}")
+    print(f"[MOSSAD Reveal v{API_VERSION}] Listening on http://{HOST}:{PORT} (DB: {ADAPTER.is_available()})")
     server.serve_forever()

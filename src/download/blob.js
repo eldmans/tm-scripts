@@ -23,9 +23,10 @@
                         const siteCount = (typeof mossadGetSiteDlCount === 'function') ? mossadGetSiteDlCount() : 0;
                         showToast(siteCount ? `✅ Сохранено! [№${siteCount} на ${rootDomain}]` : '✅ Сохранено!');
                         if (onSuccess) { try { onSuccess(); } catch (e) {} }
-                        const doSave = (hashVal = '') => {
+                        const doSave = (hashVal = '', sizeVal = 0) => {
                             saveFileToHistory({
                                 hash: hashVal,
+                                size: sizeVal,
                                 filename,
                                 rootFilename: extractRootFilename(filename),
                                 url: url || location.href,
@@ -34,10 +35,12 @@
                             });
                             if (typeof mossadRecordSiteDownload === 'function') mossadRecordSiteDownload(rootDomain);
                         };
-                        if (typeof resolveMediaHash === 'function') {
-                            resolveMediaHash(url).then(h => doSave(h || '')).catch(() => doSave(''));
+                        if (typeof resolveMediaMeta === 'function') {
+                            resolveMediaMeta(url).then(m => doSave((m && m.hash) || '', (m && m.size) || 0)).catch(() => doSave('', 0));
+                        } else if (typeof resolveMediaHash === 'function') {
+                            resolveMediaHash(url).then(h => doSave(h || '', 0)).catch(() => doSave('', 0));
                         } else {
-                            doSave('');
+                            doSave('', 0);
                         }
                     },
                     onerror: (err) => {
@@ -114,18 +117,24 @@
     function saveBlobToDisk(blob, filename, directUrl = null, postUrl = null, rawBlobForHash = null) {
         const activeDom = (typeof canonicalDomain !== 'undefined' ? canonicalDomain : rootDomain);
         if (typeof computeSHA256 === 'function' && typeof saveFileToHistory === 'function') {
-            // v1.4.34 / v1.4.36: Унификация Fast-Hash среза до 64 КБ (65536 байт).
-            // При наличии rawBlobForHash (до инъекции метаданных) хеш 100% совпадает с resolveMediaHash(url).
+            // Унификация Fast-Hash среза до 64 КБ (65536 байт).
+            // Сохраняем и сырой hash (для сверки с сетью), и diskHash/diskSize (после инъекции метаданных — для поиска на диске).
             const hashSrc = rawBlobForHash || blob;
-            const sliceBlob = hashSrc.slice(0, 65536);
-            computeSHA256(sliceBlob).then(hash => {
+            const rawSlice = hashSrc.slice(0, 65536);
+            const hasEnriched = Boolean(rawBlobForHash && rawBlobForHash !== blob);
+            Promise.all([
+                computeSHA256(rawSlice),
+                hasEnriched ? computeSHA256(blob.slice(0, 65536)) : Promise.resolve('')
+            ]).then(([hash, diskHash]) => {
                 saveFileToHistory({
                     hash,
+                    diskHash: diskHash || '',
+                    diskSize: blob.size,
                     filename,
                     rootFilename: extractRootFilename(filename),
                     url: directUrl || location.href,
                     postUrl: postUrl || location.href,
-                    size: blob.size,
+                    size: hashSrc.size,
                     domain: activeDom
                 });
                 if (typeof mossadRecordSiteDownload === 'function') mossadRecordSiteDownload(activeDom);

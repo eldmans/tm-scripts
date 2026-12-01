@@ -732,6 +732,62 @@
         return clean;
     }
 
+    function mossadGetWatchPrefixes(domain = activeSiteKey) {
+        try {
+            if (typeof GM_getValue === 'function') {
+                const raw = GM_getValue('mossad_watch_prefixes_' + domain, null);
+                if (raw) {
+                    const arr = (typeof raw === 'string' ? JSON.parse(raw) : raw);
+                    if (Array.isArray(arr)) return arr.map(s => String(s || '').trim()).filter(Boolean);
+                }
+            }
+        } catch (_) {}
+        return [];
+    }
+
+    function mossadSetWatchPrefixes(list, domain = activeSiteKey) {
+        const clean = [];
+        const seen = new Set();
+        for (const item of (Array.isArray(list) ? list : [])) {
+            const s = String(item || '').trim();
+            if (s && !seen.has(s)) {
+                seen.add(s);
+                clean.push(s);
+            }
+        }
+        try {
+            if (typeof GM_setValue === 'function') {
+                GM_setValue('mossad_watch_prefixes_' + domain, JSON.stringify(clean));
+            }
+        } catch (_) {}
+        try { window.dispatchEvent(new CustomEvent('mossad:watch-prefixes-changed')); } catch (_) {}
+        return clean;
+    }
+
+    function mossadDefaultPrefixFromUrl(href = location.href) {
+        try {
+            const u = new URL(href);
+            let p = u.pathname || '/';
+            if (p.length > 1 && p.endsWith('/')) p = p.slice(0, -1);
+            const idx = p.lastIndexOf('/');
+            const basePath = idx > 0 ? p.slice(0, idx + 1) : '/';
+            return u.origin + basePath;
+        } catch (_) {
+            return String(href || '').split('?')[0];
+        }
+    }
+
+    function mossadMatchWatchPrefix(href = location.href, domain = activeSiteKey) {
+        const list = mossadGetWatchPrefixes(domain);
+        let best = null;
+        for (const p of list) {
+            if (href.startsWith(p) && (!best || p.length > best.length)) {
+                best = p;
+            }
+        }
+        return best;
+    }
+
     function mossadGetSiteNotes(domain = activeSiteKey) {
         try {
             if (typeof GM_getValue === 'function') {

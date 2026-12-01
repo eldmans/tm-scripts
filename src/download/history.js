@@ -56,31 +56,43 @@
     }
     window.isPostUrlSpecific = isPostUrlSpecific;
 
-    async function resolveMediaHash(mediaUrl) {
-        if (!mediaUrl || typeof mediaUrl !== 'string') return null;
+    const _sessionMediaMetaCache = new Map(); // url -> { hash, size }
+
+    function _parseTotalSizeFromHeaders(headersStr, fallbackLen) {
         try {
-            // v1.4.16: Fast-Hash — срез 64 КБ (bytes=0-65535) содержит moov/ftyp MP4 и заголовки фото,
-            // вычисляется мгновенно (<100 мс) без выкачивания 1 МБ трафика
-            if (mediaUrl.startsWith('data:')) {
+            const hs = String(headersStr || '');
+            const cr = hs.match(/content-range\s*:\s*bytes\s+\d+-\d+\/(\d+)/i);
+            if (cr && cr[1]) return parseInt(cr[1], 10) || 0;
+            const cl = hs.match(/content-length\s*:\s*(\d+)/i);
+            if (cl && cl[1]) return parseInt(cl[1], 10) || 0;
+        } catch (_) {}
+        return fallbackLen || 0;
+    }
+
+    async function resolveMediaMeta(mediaUrl) {
+        if (!mediaUrl || typeof mediaUrl !== 'string') return { hash: null, size: 0 };
+        if (_sessionMediaMetaCache.has(mediaUrl)) {
+            return _sessionMediaMetaCache.get(mediaUrl);
+        }
+        try {
+            // Fast-Hash — срез 64 КБ (bytes=0-65535) + точный размер
+            if (mediaUrl.startsWith('data:') || mediaUrl.startsWith('blob:')) {
                 const res = await fetch(mediaUrl);
-                const blob = await res.blob();
-                return await computeSHA256(blob.slice(0, 65536));
-            }
-            if (mediaUrl.startsWith('blob:')) {
-                const res = await fetch(mediaUrl);
-                if (res.ok) {
+                if (res.ok || mediaUrl.startsWith('data:')) {
                     const blob = await res.blob();
-                    return await computeSHA256(blob.slice(0, 65536));
+                    const hash = await computeSHA256(blob.slice(0, 65536));
+                    const meta = { hash, size: blob.size || 0 };
+                    if (hash) _sessionMediaMetaCache.set(mediaUrl, meta);
+                    return meta;
                 }
             }
-            // Кросс-доменные CDN ссылки через GM_xmlhttpRequest со срезом 64 КБ
             if (/^https?:\/\//i.test(mediaUrl)) {
-                return new Promise((resolve) => {
-                    if (typeof GM_xmlhttpRequest !== 'function') return resolve(null);
+                return await new Promise((resolve) => {
+                    if (typeof GM_xmlhttpRequest !== 'function') return resolve({ hash: null, size: 0 });
                     let settled = false;
                     const timer = setTimeout(() => {
-                        if (!settled) { settled = true; resolve(null); }
-                    }, 2200);
+                        if (!settled) { settled = true; resolve({ hash: null, size: 0 }); }
+                    }, 6000);
 
                     GM_xmlhttpRequest({
                         method: 'GET',
@@ -95,25 +107,34 @@
                                 try {
                                     const sliceBlob = res.response.slice(0, 65536);
                                     const hash = await computeSHA256(sliceBlob);
-                                    resolve(hash);
+                                    const size = _parseTotalSizeFromHeaders(res.responseHeaders, res.status === 200 ? res.response.size : 0);
+                                    const meta = { hash, size };
+                                    if (hash) _sessionMediaMetaCache.set(mediaUrl, meta);
+                                    resolve(meta);
                                 } catch (_) {
-                                    resolve(null);
+                                    resolve({ hash: null, size: 0 });
                                 }
                             } else {
-                                resolve(null);
+                                resolve({ hash: null, size: 0 });
                             }
                         },
                         onerror: () => {
-                            if (!settled) { settled = true; clearTimeout(timer); resolve(null); }
+                            if (!settled) { settled = true; clearTimeout(timer); resolve({ hash: null, size: 0 }); }
                         },
                         ontimeout: () => {
-                            if (!settled) { settled = true; clearTimeout(timer); resolve(null); }
+                            if (!settled) { settled = true; clearTimeout(timer); resolve({ hash: null, size: 0 }); }
                         }
                     });
                 });
             }
         } catch (e) {}
-        return null;
+        return { hash: null, size: 0 };
+    }
+    window.resolveMediaMeta = resolveMediaMeta;
+
+    async function resolveMediaHash(mediaUrl) {
+        const meta = await resolveMediaMeta(mediaUrl);
+        return meta ? meta.hash : null;
     }
     window.resolveMediaHash = resolveMediaHash;
 
@@ -184,6 +205,11 @@
                 _photoHashes.add(record.hash);
             }
         }
+        if (record.diskHash && record.diskHash !== record.hash) {
+            _cachedHashes.set(record.diskHash, record);
+            if (isVid) _videoHashes.add(record.diskHash);
+            else _photoHashes.add(record.diskHash);
+        }
         // v1.4.32: На Hugging Face Spaces URL временных файлов часто переиспользуются (/file=/tmp/gradio/image.png)
         // Для HF Spaces индексируем в кеше ТОЛЬКО по хешу, не по generic URL
         const isHfDomain = (d) => d && (d.includes('huggingface') || d.includes('hf.space'));
@@ -203,7 +229,61 @@
      * Предзагрузка всей базы в память при старте (занимает ~1-2 МБ ОЗУ на 18 000 записей)
      */
     const GM_HISTORY_KEY = 'mossad_recent_history_v1';
+    const GM_HASH_INDEX_KEY = 'mossad_hash_index_v1';
+    const GM_HASH_INDEX_LIMIT = 20000;
+
+    function _loadGmHashIndex() {
+        if (typeof GM_getValue !== 'function') return;
+        try {
+            const raw = GM_getValue(GM_HASH_INDEX_KEY, null);
+            if (!raw) return;
+            const obj = (typeof raw === 'string' ? JSON.parse(raw) : raw);
+            if (!obj || typeof obj !== 'object') return;
+            for (const [h, v] of Object.entries(obj)) {
+                if (!h || !Array.isArray(v)) continue;
+                // [date, filename, size, diskHash, diskSize, domain, type]
+                addRecordToMemoryCache({
+                    id: h,
+                    hash: h,
+                    date: v[0] || '',
+                    filename: v[1] || 'unknown',
+                    rootFilename: extractRootFilename(v[1] || ''),
+                    size: v[2] || 0,
+                    diskHash: v[3] || '',
+                    diskSize: v[4] || 0,
+                    domain: v[5] || '',
+                    type: v[6] || (/\.(mp4|webm|mov|mkv)$/i.test(v[1] || '') ? 'video' : 'photo')
+                });
+            }
+        } catch (_) {}
+    }
+
+    function _saveToGmHashIndex(record) {
+        if (typeof GM_getValue !== 'function' || typeof GM_setValue !== 'function') return;
+        if (!record || !record.hash) return;
+        try {
+            const raw = GM_getValue(GM_HASH_INDEX_KEY, null);
+            const obj = (raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : {}) || {};
+            obj[record.hash] = [
+                record.date || '',
+                record.filename || '',
+                record.size || 0,
+                record.diskHash || '',
+                record.diskSize || 0,
+                record.domain || '',
+                record.type || 'photo'
+            ];
+            const keys = Object.keys(obj);
+            if (keys.length > GM_HASH_INDEX_LIMIT) {
+                const excess = keys.length - GM_HASH_INDEX_LIMIT;
+                for (let i = 0; i < excess; i++) delete obj[keys[i]];
+            }
+            GM_setValue(GM_HASH_INDEX_KEY, JSON.stringify(obj));
+        } catch (_) {}
+    }
+
     function loadGmRecentHistory() {
+        _loadGmHashIndex();
         if (typeof GM_getValue !== 'function') return;
         try {
             const raw = GM_getValue(GM_HISTORY_KEY, null);
@@ -306,7 +386,59 @@
      * @param {string|null} mediaType - 'video' | 'photo' | null
      * @returns {Promise<Object|null>} Возвращает запись из базы или null.
      */
+    let _bridgeDeadUntil = 0;
+
+    async function checkMediaOnBridge({ hash, diskHash, size, diskSize, filename } = {}) {
+        if (typeof GM_xmlhttpRequest !== 'function') return null;
+        if (Date.now() < _bridgeDeadUntil) return null;
+        if (!hash && !diskHash && !filename) return null;
+        return await new Promise((resolve) => {
+            let settled = false;
+            const timer = setTimeout(() => {
+                if (!settled) { settled = true; _bridgeDeadUntil = Date.now() + 30000; resolve(null); }
+            }, 800);
+            GM_xmlhttpRequest({
+                method: 'POST',
+                url: 'http://127.0.0.1:5998/api/check_media',
+                headers: { 'Content-Type': 'application/json' },
+                data: JSON.stringify({ hash: hash || '', diskHash: diskHash || '', size: size || 0, diskSize: diskSize || 0, filename: filename || '' }),
+                timeout: 800,
+                onload: (res) => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    try {
+                        const data = JSON.parse(res.responseText || '{}');
+                        if (res.status >= 200 && res.status < 300 && data.ok && data.found && data.record) {
+                            const r = data.record;
+                            const rec = {
+                                id: hash || r.full_path || String(Date.now()),
+                                hash: hash || '',
+                                filename: r.filename || filename || 'unknown',
+                                path: r.full_path || '',
+                                size: r.size_bytes || size || 0,
+                                date: r.date || '',
+                                domain: r.source || 'library'
+                            };
+                            if (hash) addRecordToMemoryCache(rec);
+                            return resolve(rec);
+                        }
+                    } catch (_) {}
+                    resolve(null);
+                },
+                onerror: () => {
+                    if (!settled) { settled = true; clearTimeout(timer); _bridgeDeadUntil = Date.now() + 30000; resolve(null); }
+                },
+                ontimeout: () => {
+                    if (!settled) { settled = true; clearTimeout(timer); _bridgeDeadUntil = Date.now() + 30000; resolve(null); }
+                }
+            });
+        });
+    }
+    window.checkMediaOnBridge = checkMediaOnBridge;
+
     async function checkFileInHistory(hash, mediaUrl, postUrl, mediaType = null) {
+        let resolvedSize = 0;
         // 1. МГНОВЕННАЯ ПРОВЕРКА В ПАМЯТИ (O(1), 0 миллисекунд)
         if (hash) {
             if (mediaType === 'video' && _videoHashes.has(hash)) return _cachedHashes.get(hash);
@@ -324,17 +456,24 @@
             if (cpu && _cachedCleanUrls.has(cpu)) return _cachedCleanUrls.get(cpu);
         }
 
-        // 2. Если по URL не найден, вычисляем хеш (blob или кросс-доменный срез 1 МБ)
+        // 2. Если по URL не найден, вычисляем хеш и размер (blob или кросс-доменный срез 64 КБ)
         if (!hash && mediaUrl) {
             try {
-                const h = await resolveMediaHash(mediaUrl);
-                if (h) {
-                    hash = h;
+                const meta = await resolveMediaMeta(mediaUrl);
+                if (meta && meta.hash) {
+                    hash = meta.hash;
+                    resolvedSize = meta.size || 0;
                     if (mediaType === 'video' && _videoHashes.has(hash)) return _cachedHashes.get(hash);
                     if (mediaType === 'photo' && _photoHashes.has(hash)) return _cachedHashes.get(hash);
                     if (_cachedHashes.has(hash)) return _cachedHashes.get(hash);
                 }
             } catch (_) {}
+        }
+
+        // 3. Проверка в единой библиотеке через локальный мост (если запущен)
+        if (hash) {
+            const bridgeHit = await checkMediaOnBridge({ hash, size: resolvedSize });
+            if (bridgeHit) return bridgeHit;
         }
 
         // Если кеш уже прогрет и совпадений нет — гарантированно новый файл!
@@ -394,7 +533,7 @@
     /**
      * Сохранение информации о скачанном файле в IndexedDB и in-memory кеш.
      */
-    async function saveFileToHistory({ hash, filename, url, postUrl, path, size, type, rootFilename }) {
+    async function saveFileToHistory({ hash, diskHash, diskSize, filename, url, postUrl, path, size, type, rootFilename }) {
         try {
             const db = await getDownloadDB();
             const now = new Date();
@@ -406,6 +545,8 @@
             const record = {
                 id: hash || `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
                 hash: hash || '',
+                diskHash: diskHash || '',
+                diskSize: diskSize || 0,
                 filename: filename || 'unknown',
                 rootFilename: cleanRoot,
                 type: isVid ? 'video' : 'photo',
@@ -417,7 +558,10 @@
                 domain: (typeof canonicalDomain !== 'undefined' ? canonicalDomain : rootDomain)
             };
 
-            // Добавляем в быстрый кеш
+            // Добавляем в быстрый кеш и постоянный GM-индекс хэшей
+            addRecordToMemoryCache(record);
+            _saveToGmHashIndex(record);
+            try { window.dispatchEvent(new CustomEvent('mossad:history-updated', { detail: record })); } catch (_) {}
             addRecordToMemoryCache(record);
 
             // v1.4.34: Синхронизация последних скачиваний в GM-хранилище для кросс-доменных iframe спейсов (*.hf.space <-> huggingface.co)
@@ -456,6 +600,52 @@
             return false;
         }
     }
+
+    function revealFileViaBridge(recordOrName) {
+        const rec = (typeof recordOrName === 'string') ? { filename: recordOrName } : (recordOrName || {});
+        const fname = String(rec.filename || '').trim();
+        const copyText = String(rec.path || fname || '').trim();
+        try { if (copyText && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(copyText).catch(() => {}); } catch (_) {}
+
+        const fallbackNotify = () => {
+            try { if (typeof GM_openInTab === 'function') GM_openInTab('chrome://downloads/' + (fname ? '?q=' + encodeURIComponent(fname) : ''), { active: true }); } catch (_) {}
+            showToast(copyText ? `📋 Скопировано: ${copyText} (мост 5998 не запущен)` : `📂 Запустите tools/START_REVEAL_SERVER.bat`, true, 3500);
+        };
+        if (typeof GM_xmlhttpRequest === 'function') {
+            GM_xmlhttpRequest({
+                method: 'POST',
+                url: 'http://127.0.0.1:5998/api/reveal_file',
+                headers: { 'Content-Type': 'application/json' },
+                data: JSON.stringify({
+                    filename: fname,
+                    hash: rec.hash || '',
+                    diskHash: rec.diskHash || '',
+                    size: rec.size || 0,
+                    diskSize: rec.diskSize || 0,
+                    path: rec.path || ''
+                }),
+                timeout: 2500,
+                onload: (res) => {
+                    try {
+                        const data = JSON.parse(res.responseText || '{}');
+                        if (res.status >= 200 && res.status < 300 && data.ok) {
+                            if (data.path) {
+                                try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(data.path).catch(() => {}); } catch (_) {}
+                            }
+                            showToast(data.found ? `📂 Открыто: ${data.path || fname}` : `📂 Папка загрузок (файл не найден, имя скопировано)`, false, 3000);
+                            return;
+                        }
+                    } catch (_) {}
+                    fallbackNotify();
+                },
+                onerror: fallbackNotify,
+                ontimeout: fallbackNotify
+            });
+        } else {
+            fallbackNotify();
+        }
+    }
+    window.revealFileViaBridge = revealFileViaBridge;
 
     /**
      * Показывает компактное Glassmorphic-уведомление справа под виджетом
@@ -538,37 +728,7 @@
 
         container.appendChild(notice);
 
-        const revealDownloadedFile = () => {
-            const fname = String(targetFilename || '').trim();
-            const fallbackCopyAndNotify = () => {
-                try { if (fname && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(fname).catch(() => {}); } catch (_) {}
-                try { if (typeof GM_openInTab === 'function') GM_openInTab('chrome://downloads/' + (fname ? '?q=' + encodeURIComponent(fname) : ''), { active: true }); } catch (_) {}
-                showToast(fname ? `📂 Запустите tools/START_REVEAL_SERVER.bat для выделения файла (имя скопировано)` : `📂 Запустите tools/START_REVEAL_SERVER.bat`, true, 4000);
-            };
-            if (typeof GM_xmlhttpRequest === 'function') {
-                GM_xmlhttpRequest({
-                    method: 'POST',
-                    url: 'http://127.0.0.1:5998/api/reveal_file',
-                    headers: { 'Content-Type': 'application/json' },
-                    data: JSON.stringify({ filename: fname }),
-                    timeout: 2000,
-                    onload: (res) => {
-                        try {
-                            const data = JSON.parse(res.responseText || '{}');
-                            if (res.status >= 200 && res.status < 300 && data.ok) {
-                                showToast(data.found ? `📂 Открыта папка и выделен: ${fname}` : `📂 Открыта папка загрузок (файл не найден по имени)`, false, 3000);
-                                return;
-                            }
-                        } catch (_) {}
-                        fallbackCopyAndNotify();
-                    },
-                    onerror: fallbackCopyAndNotify,
-                    ontimeout: fallbackCopyAndNotify
-                });
-            } else {
-                fallbackCopyAndNotify();
-            }
-        };
+        const revealDownloadedFile = () => revealFileViaBridge({ ...record, filename: targetFilename });
 
         const onDupKeyDown = (e) => {
             if (e.key !== 'Enter' || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;

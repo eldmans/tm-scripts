@@ -55,6 +55,9 @@
             try {
                 localStorage.setItem('mossad_widget_pos', JSON.stringify({ left: '20px', top: topVal, right: 'auto' }));
             } catch(err) {}
+            if (typeof window.snapWatchPillToTopCenter === 'function') {
+                window.snapWatchPillToTopCenter();
+            }
             showToast('📍 Виджет привязан к левому верхнему краю');
         };
 

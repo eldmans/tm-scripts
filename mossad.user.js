@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.39
+// @version      1.4.40
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.39';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.40';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -1684,6 +1684,58 @@ GM_setValue('mossad_subfolder_' + domain, clean);
 if (config) config.subfolder = clean;
 if (typeof Settings !== 'undefined' && Settings.save) Settings.save();
 return clean;
+}
+function mossadGetWatchPrefixes(domain = activeSiteKey) {
+try {
+if (typeof GM_getValue === 'function') {
+const raw = GM_getValue('mossad_watch_prefixes_' + domain, null);
+if (raw) {
+const arr = (typeof raw === 'string' ? JSON.parse(raw) : raw);
+if (Array.isArray(arr)) return arr.map(s => String(s || '').trim()).filter(Boolean);
+}
+}
+} catch (_) {}
+return [];
+}
+function mossadSetWatchPrefixes(list, domain = activeSiteKey) {
+const clean = [];
+const seen = new Set();
+for (const item of (Array.isArray(list) ? list : [])) {
+const s = String(item || '').trim();
+if (s && !seen.has(s)) {
+seen.add(s);
+clean.push(s);
+}
+}
+try {
+if (typeof GM_setValue === 'function') {
+GM_setValue('mossad_watch_prefixes_' + domain, JSON.stringify(clean));
+}
+} catch (_) {}
+try { window.dispatchEvent(new CustomEvent('mossad:watch-prefixes-changed')); } catch (_) {}
+return clean;
+}
+function mossadDefaultPrefixFromUrl(href = location.href) {
+try {
+const u = new URL(href);
+let p = u.pathname || '/';
+if (p.length > 1 && p.endsWith('/')) p = p.slice(0, -1);
+const idx = p.lastIndexOf('/');
+const basePath = idx > 0 ? p.slice(0, idx + 1) : '/';
+return u.origin + basePath;
+} catch (_) {
+return String(href || '').split('?')[0];
+}
+}
+function mossadMatchWatchPrefix(href = location.href, domain = activeSiteKey) {
+const list = mossadGetWatchPrefixes(domain);
+let best = null;
+for (const p of list) {
+if (href.startsWith(p) && (!best || p.length > best.length)) {
+best = p;
+}
+}
+return best;
 }
 function mossadGetSiteNotes(domain = activeSiteKey) {
 try {
@@ -3749,9 +3801,10 @@ onload: () => {
 const siteCount = (typeof mossadGetSiteDlCount === 'function') ? mossadGetSiteDlCount() : 0;
 showToast(siteCount ? `✅ Сохранено! [№${siteCount} на ${rootDomain}]` : '✅ Сохранено!');
 if (onSuccess) { try { onSuccess(); } catch (e) {} }
-const doSave = (hashVal = '') => {
+const doSave = (hashVal = '', sizeVal = 0) => {
 saveFileToHistory({
 hash: hashVal,
+size: sizeVal,
 filename,
 rootFilename: extractRootFilename(filename),
 url: url || location.href,
@@ -3760,10 +3813,12 @@ domain: rootDomain
 });
 if (typeof mossadRecordSiteDownload === 'function') mossadRecordSiteDownload(rootDomain);
 };
-if (typeof resolveMediaHash === 'function') {
-resolveMediaHash(url).then(h => doSave(h || '')).catch(() => doSave(''));
+if (typeof resolveMediaMeta === 'function') {
+resolveMediaMeta(url).then(m => doSave((m && m.hash) || '', (m && m.size) || 0)).catch(() => doSave('', 0));
+} else if (typeof resolveMediaHash === 'function') {
+resolveMediaHash(url).then(h => doSave(h || '', 0)).catch(() => doSave('', 0));
 } else {
-doSave('');
+doSave('', 0);
 }
 },
 onerror: (err) => {
@@ -3837,15 +3892,21 @@ function saveBlobToDisk(blob, filename, directUrl = null, postUrl = null, rawBlo
 const activeDom = (typeof canonicalDomain !== 'undefined' ? canonicalDomain : rootDomain);
 if (typeof computeSHA256 === 'function' && typeof saveFileToHistory === 'function') {
 const hashSrc = rawBlobForHash || blob;
-const sliceBlob = hashSrc.slice(0, 65536);
-computeSHA256(sliceBlob).then(hash => {
+const rawSlice = hashSrc.slice(0, 65536);
+const hasEnriched = Boolean(rawBlobForHash && rawBlobForHash !== blob);
+Promise.all([
+computeSHA256(rawSlice),
+hasEnriched ? computeSHA256(blob.slice(0, 65536)) : Promise.resolve('')
+]).then(([hash, diskHash]) => {
 saveFileToHistory({
 hash,
+diskHash: diskHash || '',
+diskSize: blob.size,
 filename,
 rootFilename: extractRootFilename(filename),
 url: directUrl || location.href,
 postUrl: postUrl || location.href,
-size: blob.size,
+size: hashSrc.size,
 domain: activeDom
 });
 if (typeof mossadRecordSiteDownload === 'function') mossadRecordSiteDownload(activeDom);
@@ -3914,28 +3975,40 @@ return false;
 }
 }
 window.isPostUrlSpecific = isPostUrlSpecific;
-async function resolveMediaHash(mediaUrl) {
-if (!mediaUrl || typeof mediaUrl !== 'string') return null;
+const _sessionMediaMetaCache = new Map();
+function _parseTotalSizeFromHeaders(headersStr, fallbackLen) {
 try {
-if (mediaUrl.startsWith('data:')) {
-const res = await fetch(mediaUrl);
-const blob = await res.blob();
-return await computeSHA256(blob.slice(0, 65536));
+const hs = String(headersStr || '');
+const cr = hs.match(/content-range\s*:\s*bytes\s+\d+-\d+\/(\d+)/i);
+if (cr && cr[1]) return parseInt(cr[1], 10) || 0;
+const cl = hs.match(/content-length\s*:\s*(\d+)/i);
+if (cl && cl[1]) return parseInt(cl[1], 10) || 0;
+} catch (_) {}
+return fallbackLen || 0;
 }
-if (mediaUrl.startsWith('blob:')) {
+async function resolveMediaMeta(mediaUrl) {
+if (!mediaUrl || typeof mediaUrl !== 'string') return { hash: null, size: 0 };
+if (_sessionMediaMetaCache.has(mediaUrl)) {
+return _sessionMediaMetaCache.get(mediaUrl);
+}
+try {
+if (mediaUrl.startsWith('data:') || mediaUrl.startsWith('blob:')) {
 const res = await fetch(mediaUrl);
-if (res.ok) {
+if (res.ok || mediaUrl.startsWith('data:')) {
 const blob = await res.blob();
-return await computeSHA256(blob.slice(0, 65536));
+const hash = await computeSHA256(blob.slice(0, 65536));
+const meta = { hash, size: blob.size || 0 };
+if (hash) _sessionMediaMetaCache.set(mediaUrl, meta);
+return meta;
 }
 }
 if (/^https?:\/\//i.test(mediaUrl)) {
-return new Promise((resolve) => {
-if (typeof GM_xmlhttpRequest !== 'function') return resolve(null);
+return await new Promise((resolve) => {
+if (typeof GM_xmlhttpRequest !== 'function') return resolve({ hash: null, size: 0 });
 let settled = false;
 const timer = setTimeout(() => {
-if (!settled) { settled = true; resolve(null); }
-}, 2200);
+if (!settled) { settled = true; resolve({ hash: null, size: 0 }); }
+}, 6000);
 GM_xmlhttpRequest({
 method: 'GET',
 url: mediaUrl,
@@ -3949,25 +4022,33 @@ if ((res.status === 200 || res.status === 206) && res.response) {
 try {
 const sliceBlob = res.response.slice(0, 65536);
 const hash = await computeSHA256(sliceBlob);
-resolve(hash);
+const size = _parseTotalSizeFromHeaders(res.responseHeaders, res.status === 200 ? res.response.size : 0);
+const meta = { hash, size };
+if (hash) _sessionMediaMetaCache.set(mediaUrl, meta);
+resolve(meta);
 } catch (_) {
-resolve(null);
+resolve({ hash: null, size: 0 });
 }
 } else {
-resolve(null);
+resolve({ hash: null, size: 0 });
 }
 },
 onerror: () => {
-if (!settled) { settled = true; clearTimeout(timer); resolve(null); }
+if (!settled) { settled = true; clearTimeout(timer); resolve({ hash: null, size: 0 }); }
 },
 ontimeout: () => {
-if (!settled) { settled = true; clearTimeout(timer); resolve(null); }
+if (!settled) { settled = true; clearTimeout(timer); resolve({ hash: null, size: 0 }); }
 }
 });
 });
 }
 } catch (e) {}
-return null;
+return { hash: null, size: 0 };
+}
+window.resolveMediaMeta = resolveMediaMeta;
+async function resolveMediaHash(mediaUrl) {
+const meta = await resolveMediaMeta(mediaUrl);
+return meta ? meta.hash : null;
 }
 window.resolveMediaHash = resolveMediaHash;
 function findOriginalRecordInfo(matchRecord) {
@@ -4021,6 +4102,11 @@ _videoHashes.add(record.hash);
 _photoHashes.add(record.hash);
 }
 }
+if (record.diskHash && record.diskHash !== record.hash) {
+_cachedHashes.set(record.diskHash, record);
+if (isVid) _videoHashes.add(record.diskHash);
+else _photoHashes.add(record.diskHash);
+}
 const isHfDomain = (d) => d && (d.includes('huggingface') || d.includes('hf.space'));
 if (record.url && !isHfDomain(record.domain)) {
 _cachedUrls.set(record.url, record);
@@ -4034,7 +4120,57 @@ if (cpu) _cachedCleanUrls.set(cpu, record);
 }
 }
 const GM_HISTORY_KEY = 'mossad_recent_history_v1';
+const GM_HASH_INDEX_KEY = 'mossad_hash_index_v1';
+const GM_HASH_INDEX_LIMIT = 20000;
+function _loadGmHashIndex() {
+if (typeof GM_getValue !== 'function') return;
+try {
+const raw = GM_getValue(GM_HASH_INDEX_KEY, null);
+if (!raw) return;
+const obj = (typeof raw === 'string' ? JSON.parse(raw) : raw);
+if (!obj || typeof obj !== 'object') return;
+for (const [h, v] of Object.entries(obj)) {
+if (!h || !Array.isArray(v)) continue;
+addRecordToMemoryCache({
+id: h,
+hash: h,
+date: v[0] || '',
+filename: v[1] || 'unknown',
+rootFilename: extractRootFilename(v[1] || ''),
+size: v[2] || 0,
+diskHash: v[3] || '',
+diskSize: v[4] || 0,
+domain: v[5] || '',
+type: v[6] || (/\.(mp4|webm|mov|mkv)$/i.test(v[1] || '') ? 'video' : 'photo')
+});
+}
+} catch (_) {}
+}
+function _saveToGmHashIndex(record) {
+if (typeof GM_getValue !== 'function' || typeof GM_setValue !== 'function') return;
+if (!record || !record.hash) return;
+try {
+const raw = GM_getValue(GM_HASH_INDEX_KEY, null);
+const obj = (raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : {}) || {};
+obj[record.hash] = [
+record.date || '',
+record.filename || '',
+record.size || 0,
+record.diskHash || '',
+record.diskSize || 0,
+record.domain || '',
+record.type || 'photo'
+];
+const keys = Object.keys(obj);
+if (keys.length > GM_HASH_INDEX_LIMIT) {
+const excess = keys.length - GM_HASH_INDEX_LIMIT;
+for (let i = 0; i < excess; i++) delete obj[keys[i]];
+}
+GM_setValue(GM_HASH_INDEX_KEY, JSON.stringify(obj));
+} catch (_) {}
+}
 function loadGmRecentHistory() {
+_loadGmHashIndex();
 if (typeof GM_getValue !== 'function') return;
 try {
 const raw = GM_getValue(GM_HISTORY_KEY, null);
@@ -4116,7 +4252,57 @@ console.error('[MOSSAD DB] Ошибка вычисления SHA-256:', e);
 return null;
 }
 }
+let _bridgeDeadUntil = 0;
+async function checkMediaOnBridge({ hash, diskHash, size, diskSize, filename } = {}) {
+if (typeof GM_xmlhttpRequest !== 'function') return null;
+if (Date.now() < _bridgeDeadUntil) return null;
+if (!hash && !diskHash && !filename) return null;
+return await new Promise((resolve) => {
+let settled = false;
+const timer = setTimeout(() => {
+if (!settled) { settled = true; _bridgeDeadUntil = Date.now() + 30000; resolve(null); }
+}, 800);
+GM_xmlhttpRequest({
+method: 'POST',
+url: 'http://127.0.0.1:5998/api/check_media',
+headers: { 'Content-Type': 'application/json' },
+data: JSON.stringify({ hash: hash || '', diskHash: diskHash || '', size: size || 0, diskSize: diskSize || 0, filename: filename || '' }),
+timeout: 800,
+onload: (res) => {
+if (settled) return;
+settled = true;
+clearTimeout(timer);
+try {
+const data = JSON.parse(res.responseText || '{}');
+if (res.status >= 200 && res.status < 300 && data.ok && data.found && data.record) {
+const r = data.record;
+const rec = {
+id: hash || r.full_path || String(Date.now()),
+hash: hash || '',
+filename: r.filename || filename || 'unknown',
+path: r.full_path || '',
+size: r.size_bytes || size || 0,
+date: r.date || '',
+domain: r.source || 'library'
+};
+if (hash) addRecordToMemoryCache(rec);
+return resolve(rec);
+}
+} catch (_) {}
+resolve(null);
+},
+onerror: () => {
+if (!settled) { settled = true; clearTimeout(timer); _bridgeDeadUntil = Date.now() + 30000; resolve(null); }
+},
+ontimeout: () => {
+if (!settled) { settled = true; clearTimeout(timer); _bridgeDeadUntil = Date.now() + 30000; resolve(null); }
+}
+});
+});
+}
+window.checkMediaOnBridge = checkMediaOnBridge;
 async function checkFileInHistory(hash, mediaUrl, postUrl, mediaType = null) {
+let resolvedSize = 0;
 if (hash) {
 if (mediaType === 'video' && _videoHashes.has(hash)) return _cachedHashes.get(hash);
 if (mediaType === 'photo' && _photoHashes.has(hash)) return _cachedHashes.get(hash);
@@ -4134,14 +4320,19 @@ if (cpu && _cachedCleanUrls.has(cpu)) return _cachedCleanUrls.get(cpu);
 }
 if (!hash && mediaUrl) {
 try {
-const h = await resolveMediaHash(mediaUrl);
-if (h) {
-hash = h;
+const meta = await resolveMediaMeta(mediaUrl);
+if (meta && meta.hash) {
+hash = meta.hash;
+resolvedSize = meta.size || 0;
 if (mediaType === 'video' && _videoHashes.has(hash)) return _cachedHashes.get(hash);
 if (mediaType === 'photo' && _photoHashes.has(hash)) return _cachedHashes.get(hash);
 if (_cachedHashes.has(hash)) return _cachedHashes.get(hash);
 }
 } catch (_) {}
+}
+if (hash) {
+const bridgeHit = await checkMediaOnBridge({ hash, size: resolvedSize });
+if (bridgeHit) return bridgeHit;
 }
 if (_isCacheLoaded) {
 return null;
@@ -4191,7 +4382,7 @@ console.warn('[MOSSAD DB] Ошибка проверки истории:', e);
 return null;
 }
 }
-async function saveFileToHistory({ hash, filename, url, postUrl, path, size, type, rootFilename }) {
+async function saveFileToHistory({ hash, diskHash, diskSize, filename, url, postUrl, path, size, type, rootFilename }) {
 try {
 const db = await getDownloadDB();
 const now = new Date();
@@ -4202,6 +4393,8 @@ const cleanRoot = rootFilename || (extractRootFilename(filename));
 const record = {
 id: hash || `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
 hash: hash || '',
+diskHash: diskHash || '',
+diskSize: diskSize || 0,
 filename: filename || 'unknown',
 rootFilename: cleanRoot,
 type: isVid ? 'video' : 'photo',
@@ -4212,6 +4405,9 @@ size: size || 0,
 date: dateStr,
 domain: (typeof canonicalDomain !== 'undefined' ? canonicalDomain : rootDomain)
 };
+addRecordToMemoryCache(record);
+_saveToGmHashIndex(record);
+try { window.dispatchEvent(new CustomEvent('mossad:history-updated', { detail: record })); } catch (_) {}
 addRecordToMemoryCache(record);
 if (typeof GM_getValue === 'function' && typeof GM_setValue === 'function') {
 try {
@@ -4247,6 +4443,50 @@ console.error('[MOSSAD DB] Ошибка сохранения в IndexedDB:', e);
 return false;
 }
 }
+function revealFileViaBridge(recordOrName) {
+const rec = (typeof recordOrName === 'string') ? { filename: recordOrName } : (recordOrName || {});
+const fname = String(rec.filename || '').trim();
+const copyText = String(rec.path || fname || '').trim();
+try { if (copyText && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(copyText).catch(() => {}); } catch (_) {}
+const fallbackNotify = () => {
+try { if (typeof GM_openInTab === 'function') GM_openInTab('chrome://downloads/' + (fname ? '?q=' + encodeURIComponent(fname) : ''), { active: true }); } catch (_) {}
+showToast(copyText ? `📋 Скопировано: ${copyText} (мост 5998 не запущен)` : `📂 Запустите tools/START_REVEAL_SERVER.bat`, true, 3500);
+};
+if (typeof GM_xmlhttpRequest === 'function') {
+GM_xmlhttpRequest({
+method: 'POST',
+url: 'http://127.0.0.1:5998/api/reveal_file',
+headers: { 'Content-Type': 'application/json' },
+data: JSON.stringify({
+filename: fname,
+hash: rec.hash || '',
+diskHash: rec.diskHash || '',
+size: rec.size || 0,
+diskSize: rec.diskSize || 0,
+path: rec.path || ''
+}),
+timeout: 2500,
+onload: (res) => {
+try {
+const data = JSON.parse(res.responseText || '{}');
+if (res.status >= 200 && res.status < 300 && data.ok) {
+if (data.path) {
+try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(data.path).catch(() => {}); } catch (_) {}
+}
+showToast(data.found ? `📂 Открыто: ${data.path || fname}` : `📂 Папка загрузок (файл не найден, имя скопировано)`, false, 3000);
+return;
+}
+} catch (_) {}
+fallbackNotify();
+},
+onerror: fallbackNotify,
+ontimeout: fallbackNotify
+});
+} else {
+fallbackNotify();
+}
+}
+window.revealFileViaBridge = revealFileViaBridge;
 function showDuplicateDownloadNotice(record, onConfirmDownload, lockedPostUrl, lockedMediaUrl, onTimeout) {
 try { mossadBeep('dup'); } catch (e) {}
 if (config.allowDuplicates) {
@@ -4307,37 +4547,7 @@ notice.innerHTML = `
             </div>
         `;
 container.appendChild(notice);
-const revealDownloadedFile = () => {
-const fname = String(targetFilename || '').trim();
-const fallbackCopyAndNotify = () => {
-try { if (fname && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(fname).catch(() => {}); } catch (_) {}
-try { if (typeof GM_openInTab === 'function') GM_openInTab('chrome://downloads/' + (fname ? '?q=' + encodeURIComponent(fname) : ''), { active: true }); } catch (_) {}
-showToast(fname ? `📂 Запустите tools/START_REVEAL_SERVER.bat для выделения файла (имя скопировано)` : `📂 Запустите tools/START_REVEAL_SERVER.bat`, true, 4000);
-};
-if (typeof GM_xmlhttpRequest === 'function') {
-GM_xmlhttpRequest({
-method: 'POST',
-url: 'http://127.0.0.1:5998/api/reveal_file',
-headers: { 'Content-Type': 'application/json' },
-data: JSON.stringify({ filename: fname }),
-timeout: 2000,
-onload: (res) => {
-try {
-const data = JSON.parse(res.responseText || '{}');
-if (res.status >= 200 && res.status < 300 && data.ok) {
-showToast(data.found ? `📂 Открыта папка и выделен: ${fname}` : `📂 Открыта папка загрузок (файл не найден по имени)`, false, 3000);
-return;
-}
-} catch (_) {}
-fallbackCopyAndNotify();
-},
-onerror: fallbackCopyAndNotify,
-ontimeout: fallbackCopyAndNotify
-});
-} else {
-fallbackCopyAndNotify();
-}
-};
+const revealDownloadedFile = () => revealFileViaBridge({ ...record, filename: targetFilename });
 const onDupKeyDown = (e) => {
 if (e.key !== 'Enter' || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
 const ae = document.activeElement;
@@ -15602,6 +15812,9 @@ container.style.right = 'auto';
 try {
 localStorage.setItem('mossad_widget_pos', JSON.stringify({ left: '20px', top: topVal, right: 'auto' }));
 } catch(err) {}
+if (typeof window.snapWatchPillToTopCenter === 'function') {
+window.snapWatchPillToTopCenter();
+}
 showToast('📍 Виджет привязан к левому верхнему краю');
 };
 window.makeWidgetDraggable = function(handleEl) {
@@ -16758,6 +16971,283 @@ document.addEventListener('DOMContentLoaded', safeInitWidget);
 } else {
 safeInitWidget();
 }
+
+// ── src/ui/watch-pill.js ──
+(() => {
+const PILL_POS_KEY = 'mossad_watch_pill_pos';
+let _pillEl = null;
+let _toggleBtn = null;
+let _statusEl = null;
+let _infoCardEl = null;
+let _lastHref = '';
+let _lastMediaUrl = '';
+let _checkToken = 0;
+let _currentState = 'off';
+let _currentRecord = null;
+let _matchedPrefix = null;
+let _infoOpen = false;
+function loadPillPos() {
+try {
+const raw = localStorage.getItem(PILL_POS_KEY) || (typeof GM_getValue === 'function' ? GM_getValue(PILL_POS_KEY, null) : null);
+if (raw) {
+const p = typeof raw === 'string' ? JSON.parse(raw) : raw;
+if (p && typeof p.left === 'number' && typeof p.top === 'number') return p;
+}
+} catch (_) {}
+return null;
+}
+function savePillPos(left, top) {
+const data = JSON.stringify({ left: Math.round(left), top: Math.round(top) });
+try { localStorage.setItem(PILL_POS_KEY, data); } catch (_) {}
+try { if (typeof GM_setValue === 'function') GM_setValue(PILL_POS_KEY, data); } catch (_) {}
+}
+function getDefaultTopCenterPos() {
+const pillsWrap = document.getElementById('mossad-grok-pills-wrap');
+if (pillsWrap && pillsWrap.offsetParent !== null) {
+const r = pillsWrap.getBoundingClientRect();
+if (r.width > 0) {
+const left = Math.min((window.innerWidth || 1024) - 140, Math.round(r.right + 8));
+const top = Math.max(4, Math.round(r.top));
+return { left, top };
+}
+}
+const vw = window.innerWidth || 1024;
+return { left: Math.min(vw - 140, Math.round(vw / 2 + 80)), top: 10 };
+}
+window.snapWatchPillToTopCenter = function() {
+if (!_pillEl) return;
+const pos = getDefaultTopCenterPos();
+_pillEl.style.left = pos.left + 'px';
+_pillEl.style.top = pos.top + 'px';
+savePillPos(pos.left, pos.top);
+};
+function resolveCurrentMediaUrl() {
+try {
+if (rootDomain === 'grok.com' && typeof getGrokMedia === 'function') {
+const gm = getGrokMedia();
+if (gm && gm.url) return { url: gm.url, postUrl: location.href, type: gm.type || 'photo' };
+}
+if (typeof findMediaForDownload === 'function') {
+const m = findMediaForDownload();
+if (m && m.urls && m.urls.length) {
+return { url: m.urls[0], postUrl: m.postUrl || location.href, type: m.type || null };
+}
+}
+} catch (_) {}
+return null;
+}
+function renderPill() {
+if (!_pillEl) return;
+if (!_matchedPrefix) {
+_currentState = 'off';
+_currentRecord = null;
+_infoOpen = false;
+_toggleBtn.textContent = '+';
+_toggleBtn.title = 'Включить слушатель хэша для: ' + (typeof mossadDefaultPrefixFromUrl === 'function' ? mossadDefaultPrefixFromUrl() : location.href);
+_toggleBtn.style.color = '#93c5fd';
+_statusEl.style.display = 'none';
+_infoCardEl.style.display = 'none';
+return;
+}
+_toggleBtn.textContent = '−';
+_toggleBtn.title = 'Убрать слушатель с: ' + _matchedPrefix;
+_toggleBtn.style.color = '#f87171';
+_statusEl.style.display = 'inline-flex';
+if (_currentState === 'loading') {
+_statusEl.innerHTML = '<span style="color:#fbbf24; font-weight:700; font-size:12px;" title="Вычисляется хэш...">?</span>';
+_statusEl.style.cursor = 'default';
+_infoCardEl.style.display = 'none';
+} else if (_currentState === 'downloaded') {
+_statusEl.innerHTML = '<span style="color:#10b981; font-weight:800; font-size:14px; line-height:1;" title="Уже скачивался (клик — дата и имя файла)">✓</span>';
+_statusEl.style.cursor = 'pointer';
+if (_infoOpen && _currentRecord) {
+const dt = _currentRecord.date || 'дата неизвестна';
+const fn = _currentRecord.filename || 'unknown';
+_infoCardEl.textContent = '';
+const d1 = document.createElement('div');
+d1.style.cssText = 'color:#9ca3af; font-size:10px;';
+d1.textContent = dt;
+const d2 = document.createElement('div');
+d2.style.cssText = 'color:#f3f4f6; font-weight:600; font-size:11px; word-break:break-all; margin-top:2px;';
+d2.textContent = fn;
+_infoCardEl.appendChild(d1);
+_infoCardEl.appendChild(d2);
+_infoCardEl.style.display = 'block';
+} else {
+_infoCardEl.style.display = 'none';
+}
+} else {
+_infoOpen = false;
+_infoCardEl.style.display = 'none';
+_statusEl.innerHTML = '<span style="background:linear-gradient(135deg,#2563eb,#0ea5e9); color:#ffffff; font-weight:700; font-size:11px; padding:2px 7px; border-radius:6px; box-shadow:0 0 8px rgba(37,99,235,0.55); display:inline-flex; align-items:center; gap:3px;" title="Файл ещё не скачивался — клик скачает">↓ Download</span>';
+_statusEl.style.cursor = 'pointer';
+}
+}
+async function evaluateWatchState(force = false) {
+if (typeof mossadMatchWatchPrefix !== 'function') return;
+const href = location.href;
+const matched = mossadMatchWatchPrefix(href);
+_matchedPrefix = matched;
+if (!matched) {
+_lastHref = href;
+_lastMediaUrl = '';
+renderPill();
+return;
+}
+const media = resolveCurrentMediaUrl();
+const mediaUrl = media ? media.url : '';
+if (!force && href === _lastHref && mediaUrl === _lastMediaUrl) return;
+_lastHref = href;
+_lastMediaUrl = mediaUrl;
+const myToken = ++_checkToken;
+_currentState = 'loading';
+_currentRecord = null;
+_infoOpen = false;
+renderPill();
+if (!mediaUrl || typeof checkFileInHistory !== 'function') {
+return;
+}
+try {
+const rec = await checkFileInHistory(null, mediaUrl, media.postUrl || href, media.type || null);
+if (myToken !== _checkToken) return;
+if (rec) {
+_currentState = 'downloaded';
+_currentRecord = rec;
+} else {
+_currentState = 'new';
+_currentRecord = null;
+}
+renderPill();
+} catch (_) {
+if (myToken !== _checkToken) return;
+_currentState = 'loading';
+renderPill();
+}
+}
+function mountWatchPill() {
+if (_pillEl || !document.body) return;
+_pillEl = document.createElement('div');
+_pillEl.id = 'mossad-watch-pill';
+_pillEl.style.cssText = [
+'position:fixed',
+'z-index:2147483645',
+'display:inline-flex',
+'align-items:center',
+'gap:6px',
+'background:rgba(17,24,39,0.86)',
+'backdrop-filter:blur(10px)',
+'-webkit-backdrop-filter:blur(10px)',
+'border:1px solid rgba(255,255,255,0.14)',
+'border-radius:10px',
+'padding:3px 8px',
+'box-shadow:0 6px 20px rgba(0,0,0,0.45)',
+'font-family:system-ui,-apple-system,sans-serif',
+'user-select:none',
+'cursor:grab'
+].join(';');
+const saved = loadPillPos();
+const pos = saved || getDefaultTopCenterPos();
+_pillEl.style.left = pos.left + 'px';
+_pillEl.style.top = pos.top + 'px';
+_toggleBtn = document.createElement('button');
+_toggleBtn.type = 'button';
+_toggleBtn.style.cssText = 'background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.16); border-radius:6px; width:20px; height:20px; padding:0; cursor:pointer; font-size:14px; font-weight:800; line-height:1; display:inline-flex; align-items:center; justify-content:center;';
+_toggleBtn.onclick = (e) => {
+e.stopPropagation();
+if (_matchedPrefix) {
+const cur = mossadGetWatchPrefixes().filter(p => p !== _matchedPrefix);
+mossadSetWatchPrefixes(cur);
+showToast('👁 Слушатель убран: ' + _matchedPrefix);
+} else {
+const def = mossadDefaultPrefixFromUrl(location.href);
+const cur = mossadGetWatchPrefixes();
+cur.push(def);
+mossadSetWatchPrefixes(cur);
+showToast('👁 Слушатель включён: ' + def);
+}
+evaluateWatchState(true);
+};
+_statusEl = document.createElement('span');
+_statusEl.style.cssText = 'display:none; align-items:center;';
+_statusEl.onclick = (e) => {
+e.stopPropagation();
+if (_currentState === 'downloaded' && _currentRecord) {
+_infoOpen = !_infoOpen;
+renderPill();
+} else if (_currentState === 'new' && typeof triggerDownload === 'function') {
+triggerDownload();
+}
+};
+_infoCardEl = document.createElement('div');
+_infoCardEl.title = 'Клик — открыть папку и скопировать имя файла';
+_infoCardEl.style.cssText = [
+'display:none',
+'position:absolute',
+'top:calc(100% + 6px)',
+'left:0',
+'min-width:210px',
+'max-width:340px',
+'background:rgba(15,23,42,0.96)',
+'border:1px solid rgba(16,185,129,0.45)',
+'border-radius:8px',
+'padding:7px 10px',
+'box-shadow:0 10px 25px rgba(0,0,0,0.6)',
+'cursor:pointer',
+'z-index:2147483646'
+].join(';');
+_infoCardEl.onclick = (e) => {
+e.stopPropagation();
+if (_currentRecord && typeof revealFileViaBridge === 'function') {
+revealFileViaBridge(_currentRecord);
+}
+};
+_pillEl.appendChild(_toggleBtn);
+_pillEl.appendChild(_statusEl);
+_pillEl.appendChild(_infoCardEl);
+document.body.appendChild(_pillEl);
+_pillEl.addEventListener('mousedown', (e) => {
+if (e.target.closest('button') || _infoCardEl.contains(e.target)) return;
+const startX = e.clientX;
+const startY = e.clientY;
+const rect = _pillEl.getBoundingClientRect();
+const shiftX = startX - rect.left;
+const shiftY = startY - rect.top;
+let moved = false;
+const onMove = (me) => {
+if (!moved && (Math.abs(me.clientX - startX) > 4 || Math.abs(me.clientY - startY) > 4)) {
+moved = true;
+_pillEl.style.cursor = 'grabbing';
+}
+if (!moved) return;
+const vw = window.innerWidth || 1024;
+const vh = window.innerHeight || 768;
+const nx = Math.max(4, Math.min(vw - rect.width - 4, me.clientX - shiftX));
+const ny = Math.max(4, Math.min(vh - rect.height - 4, me.clientY - shiftY));
+_pillEl.style.left = nx + 'px';
+_pillEl.style.top = ny + 'px';
+};
+const onUp = () => {
+_pillEl.style.cursor = 'grab';
+document.removeEventListener('mousemove', onMove);
+document.removeEventListener('mouseup', onUp);
+if (moved) {
+const r = _pillEl.getBoundingClientRect();
+savePillPos(r.left, r.top);
+}
+};
+document.addEventListener('mousemove', onMove);
+document.addEventListener('mouseup', onUp);
+});
+evaluateWatchState(true);
+window.addEventListener('popstate', () => setTimeout(() => evaluateWatchState(true), 250));
+window.addEventListener('hashchange', () => setTimeout(() => evaluateWatchState(true), 250));
+window.addEventListener('mossad:watch-prefixes-changed', () => evaluateWatchState(true));
+window.addEventListener('mossad:history-updated', () => evaluateWatchState(true));
+setInterval(() => evaluateWatchState(false), 800);
+}
+if (document.body) mountWatchPill();
+else document.addEventListener('DOMContentLoaded', mountWatchPill, { once: true });
+})();
 
 // ── src/ui/todos.js ──
 const TODOS_GM_KEY = 'mossad_todos';
@@ -18615,6 +19105,15 @@ modal.innerHTML = `
                   ` : ''}
                 </div>
 
+                <div style="margin-top:8px; background:#111827; border:1px solid #374151; border-radius:6px; padding:8px; display:flex; flex-direction:column; gap:6px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <span style="font-size:12px; font-weight:bold; color:#38bdf8;">👁 Отслеживаемые разделы (префиксы URL):</span>
+                    <button id="mossad-watch-prefix-add" type="button" style="background:#1e3a8a; border:1px solid #3b82f6; color:#dbeafe; border-radius:4px; padding:2px 8px; cursor:pointer; font-size:11px; font-weight:bold;" title="Добавить префикс URL для автопроверки хэша">+ Добавить</button>
+                  </div>
+                  <div style="font-size:10px; color:#9ca3af;">Любая страница, начинающаяся с префикса, включает фоновый слушатель хэша и статус скачивания.</div>
+                  <div id="mossad-watch-prefixes-list" style="display:flex; flex-direction:column; gap:4px;"></div>
+                </div>
+
                 <div style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.08);display:flex;justify-content:space-between;align-items:center;">
                   <span style="font-size:11px;color:#9ca3af;">Сброс настроек сайта:</span>
                   <button id="mossad-btn-reset-cursite-all" type="button" style="background:#1f2937;border:1px solid #f87171;color:#f87171;border-radius:4px;padding:3px 8px;cursor:pointer;font-size:11px;font-weight:bold;" title="Сбросить все индивидуальные настройки и клавиши этого сайта">↺ Сбросить настройки сайта</button>
@@ -19347,6 +19846,64 @@ Settings.set('floatOnTabSwitch', e.target.checked);
 const g = modal.querySelector('#mossad-gen-float-tab-switch');
 if (g) g.checked = e.target.checked;
 showToast(e.target.checked ? '📺 Плавающее окно при смене вкладки: ВКЛ' : '📺 Авто-окно при смене вкладки: ВЫКЛ');
+};
+}
+const watchListEl = pane.querySelector('#mossad-watch-prefixes-list');
+const watchAddBtn = pane.querySelector('#mossad-watch-prefix-add');
+const renderWatchPrefixes = () => {
+if (!watchListEl || typeof mossadGetWatchPrefixes !== 'function') return;
+const list = mossadGetWatchPrefixes();
+watchListEl.innerHTML = '';
+if (!list.length) {
+watchListEl.innerHTML = '<div style="font-size:11px; color:#6b7280; padding:2px 0;">Пока нет отслеживаемых разделов. Нажмите «+» на плавающей плашке или «+ Добавить».</div>';
+return;
+}
+list.forEach((prefix, idx) => {
+const row = document.createElement('div');
+row.style.cssText = 'display:flex; gap:4px; align-items:center;';
+const inp = document.createElement('input');
+inp.type = 'text';
+inp.value = prefix;
+inp.style.cssText = 'flex:1; min-width:0; background:#1f2937; border:1px solid #374151; border-radius:4px; color:#e5e7eb; padding:3px 6px; font-size:11px; font-family:ui-monospace,Consolas,monospace;';
+inp.onchange = () => {
+const cur = mossadGetWatchPrefixes();
+const val = inp.value.trim();
+if (!val) cur.splice(idx, 1);
+else cur[idx] = val;
+mossadSetWatchPrefixes(cur);
+renderWatchPrefixes();
+};
+const del = document.createElement('button');
+del.type = 'button';
+del.textContent = '×';
+del.title = 'Удалить префикс';
+del.style.cssText = 'background:#7f1d1d; border:1px solid #ef4444; color:#fecaca; border-radius:4px; width:22px; height:22px; cursor:pointer; font-size:13px; line-height:1; flex:none;';
+del.onclick = () => {
+const cur = mossadGetWatchPrefixes();
+cur.splice(idx, 1);
+mossadSetWatchPrefixes(cur);
+renderWatchPrefixes();
+};
+row.appendChild(inp);
+row.appendChild(del);
+watchListEl.appendChild(row);
+});
+};
+if (watchListEl) {
+renderWatchPrefixes();
+window.addEventListener('mossad:watch-prefixes-changed', renderWatchPrefixes);
+}
+if (watchAddBtn) {
+watchAddBtn.onclick = () => {
+if (typeof mossadGetWatchPrefixes !== 'function') return;
+const cur = mossadGetWatchPrefixes();
+const def = typeof mossadDefaultPrefixFromUrl === 'function' ? mossadDefaultPrefixFromUrl() : location.origin + '/';
+if (!cur.includes(def)) cur.push(def);
+else cur.push(location.origin + '/');
+mossadSetWatchPrefixes(cur);
+renderWatchPrefixes();
+const inputs = watchListEl ? watchListEl.querySelectorAll('input') : [];
+if (inputs.length) inputs[inputs.length - 1].focus();
 };
 }
 const btnResetSiteAll = pane.querySelector('#mossad-btn-reset-cursite-all');

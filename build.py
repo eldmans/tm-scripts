@@ -64,6 +64,7 @@ MODULES = [
     "src/engines/related-nav.js",
     "src/ui/tpl-help.js",
     "src/ui/panel.js",
+    "src/ui/watch-pill.js",
     "src/ui/todos.js",
     "src/ui/sites.js",
     "src/ui/wizard.js",
