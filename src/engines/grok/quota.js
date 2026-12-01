@@ -438,9 +438,18 @@
                     toggleGrokPillsCompact();
                 });
                 document.body.appendChild(_grokPillsWrapEl);
-                if (typeof window.mossadBindWidgetMouseControls === 'function') {
-                    window.mossadBindWidgetMouseControls(_grokPillsWrapEl);
-                }
+                const triBtn = document.createElement('button');
+                triBtn.id = 'mossad-pills-menu-tri';
+                triBtn.type = 'button';
+                triBtn.textContent = '▶';
+                triBtn.title = 'Переключить меню MOSSAD (действие slideshowPanel)';
+                triBtn.style.cssText = 'order:999; background:rgba(17,24,39,0.88); border:1px solid rgba(75,85,99,0.65); border-radius:9999px; color:#93c5fd; cursor:pointer; font-size:10px; line-height:1; width:22px; height:22px; padding:0; display:inline-flex; align-items:center; justify-content:center; box-shadow:0 4px 16px rgba(0,0,0,0.5);';
+                triBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+                triBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    if (typeof window.cycleWidgetMenuState === 'function') window.cycleWidgetMenuState();
+                };
+                _grokPillsWrapEl.appendChild(triBtn);
             }
         }
         // Положение контейнера (общее для всех контейнеров текущего сайта)
