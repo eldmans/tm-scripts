@@ -18,8 +18,20 @@ HOST = "127.0.0.1"
 PORT = 5998
 API_VERSION = 1
 FAST_HASH_BYTES = 65536
+SIZE_TOLERANCE_BYTES = 65536
+VIDEO_EXTS = {".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v"}
 DEFAULT_MEDIA_DB = Path(os.environ.get("MOSSAD_MEDIA_DB", r"C:\Library\AI_Media_Library\media_library.db"))
 FAST_HASH_CACHE_FILE = Path(__file__).with_name("fast_hash_cache.json")
+
+
+def _infer_media_type(filename_or_path: str) -> str:
+    return "video" if Path(filename_or_path or "").suffix.lower() in VIDEO_EXTS else "photo"
+
+
+def _sizes_compatible(target_sizes: list[int], cand_size: int) -> bool:
+    if not target_sizes or not cand_size or cand_size <= 0:
+        return True
+    return any(abs(int(s) - int(cand_size)) <= SIZE_TOLERANCE_BYTES for s in target_sizes if s and int(s) > 0)
 
 
 def compute_fast_hash_64k(file_path: Path) -> str:
@@ -160,43 +172,61 @@ class MediaLibraryAdapter:
         except Exception:
             return set()
 
-    def find_match(self, *, filename: str = "", hashes: list[str] | None = None, sizes: list[int] | None = None) -> dict | None:
+    def find_match(self, *, filename: str = "", hashes: list[str] | None = None, sizes: list[int] | None = None, media_type: str = "") -> tuple[dict | None, dict | None]:
+        """Возвращает (alive_record, deleted_record)."""
         clean_hashes = [h.lower() for h in (hashes or []) if h]
-        # 0. Мгновенный O(1) поиск по прогретому fast_hash_64k индексу (работает даже без size_bytes)
+        clean_sizes = [int(s) for s in (sizes or []) if s and int(s) > 0]
+        deleted_candidate = None
+
+        # 0. Мгновенный O(1) поиск по прогретому fast_hash_64k индексу
         if clean_hashes:
             with self._lock:
                 for h in clean_hashes:
                     hit = self._hash_index.get(h)
-                    if hit and Path(hit["full_path"]).is_file():
-                        return hit
+                    if not hit:
+                        continue
+                    if media_type and _infer_media_type(hit["filename"]) != media_type:
+                        continue
+                    if not _sizes_compatible(clean_sizes, hit.get("size_bytes") or 0):
+                        continue
+                    if Path(hit["full_path"]).is_file():
+                        return hit, None
+                    deleted_candidate = hit
 
         conn = self._connect()
         if not conn:
-            return None
+            return None, deleted_candidate
         try:
             cols = self._get_columns(conn)
             if not {"full_path", "filename"}.issubset(cols):
-                return None
+                return None, deleted_candidate
 
-            not_deleted = "AND COALESCE(is_deleted, 0) = 0" if "is_deleted" in cols else ""
+            has_deleted_col = "is_deleted" in cols
             date_col = "created_at" if "created_at" in cols else ("indexed_at" if "indexed_at" in cols else "''")
             size_col = "size_bytes" if "size_bytes" in cols else "0"
-
-            clean_sizes = [int(s) for s in (sizes or []) if s and int(s) > 0]
+            del_col = "COALESCE(is_deleted, 0)" if has_deleted_col else "0"
 
             # 1. Быстрый поиск по точному размеру + сверка 64 КБ хэша на диске
             if clean_sizes and "size_bytes" in cols:
                 placeholders = ",".join("?" for _ in clean_sizes)
                 sql = (
-                    f"SELECT full_path, filename, {size_col}, {date_col} "
-                    f"FROM media_files WHERE size_bytes IN ({placeholders}) {not_deleted} LIMIT 50"
+                    f"SELECT full_path, filename, {size_col}, {date_col}, {del_col} "
+                    f"FROM media_files WHERE size_bytes IN ({placeholders}) LIMIT 50"
                 )
-                for full_path, fname, sz, dt in conn.execute(sql, clean_sizes):
-                    p = Path(full_path)
-                    if not p.is_file():
+                for full_path, fname, sz, dt, is_del in conn.execute(sql, clean_sizes):
+                    if media_type and _infer_media_type(fname or full_path) != media_type:
                         continue
-                    if not clean_hashes or compute_fast_hash_64k(p) in clean_hashes:
-                        return {
+                    p = Path(full_path)
+                    if not is_del and p.is_file():
+                        if not clean_hashes or compute_fast_hash_64k(p) in clean_hashes:
+                            return {
+                                "full_path": str(p),
+                                "filename": fname or p.name,
+                                "size_bytes": sz or 0,
+                                "date": str(dt or ""),
+                            }, None
+                    elif not deleted_candidate:
+                        deleted_candidate = {
                             "full_path": str(p),
                             "filename": fname or p.name,
                             "size_bytes": sz or 0,
@@ -207,26 +237,35 @@ class MediaLibraryAdapter:
             if filename:
                 clean_name = Path(filename).name
                 sql = (
-                    f"SELECT full_path, filename, {size_col}, {date_col} "
-                    f"FROM media_files WHERE filename = ? {not_deleted} LIMIT 10"
+                    f"SELECT full_path, filename, {size_col}, {date_col}, {del_col} "
+                    f"FROM media_files WHERE filename = ? LIMIT 10"
                 )
-                for full_path, fname, sz, dt in conn.execute(sql, (clean_name,)):
+                for full_path, fname, sz, dt, is_del in conn.execute(sql, (clean_name,)):
+                    if not _sizes_compatible(clean_sizes, sz or 0):
+                        continue
                     p = Path(full_path)
-                    if p.is_file():
+                    if not is_del and p.is_file():
                         return {
+                            "full_path": str(p),
+                            "filename": fname or p.name,
+                            "size_bytes": sz or 0,
+                            "date": str(dt or ""),
+                        }, None
+                    elif not deleted_candidate:
+                        deleted_candidate = {
                             "full_path": str(p),
                             "filename": fname or p.name,
                             "size_bytes": sz or 0,
                             "date": str(dt or ""),
                         }
         except Exception:
-            return None
+            return None, deleted_candidate
         finally:
             try:
                 conn.close()
             except Exception:
                 pass
-        return None
+        return None, deleted_candidate
 
 
 ADAPTER = MediaLibraryAdapter()
@@ -267,7 +306,7 @@ def find_in_downloads(downloads_dir: Path, filename: str = "", hashes: list[str]
     return None
 
 
-def resolve_media_record(payload: dict) -> tuple[str | None, dict | None]:
+def resolve_media_record(payload: dict) -> tuple[str | None, dict | None, bool]:
     explicit_path = str(payload.get("path") or "").strip()
     if explicit_path:
         ep = Path(explicit_path)
@@ -277,15 +316,16 @@ def resolve_media_record(payload: dict) -> tuple[str | None, dict | None]:
                 "filename": ep.name,
                 "size_bytes": ep.stat().st_size,
                 "date": "",
-            }
+            }, False
 
     filename = str(payload.get("filename") or "").strip()
     hashes = [str(payload.get("hash") or "").strip(), str(payload.get("diskHash") or "").strip()]
     sizes = [payload.get("size") or 0, payload.get("diskSize") or 0]
+    media_type = str(payload.get("mediaType") or "").strip().lower()
 
-    rec = ADAPTER.find_match(filename=filename, hashes=hashes, sizes=sizes)
+    rec, deleted_rec = ADAPTER.find_match(filename=filename, hashes=hashes, sizes=sizes, media_type=media_type)
     if rec:
-        return "media_library", rec
+        return "media_library", rec, False
 
     dl_file = find_in_downloads(get_downloads_dir(), filename=filename, hashes=hashes, sizes=sizes)
     if dl_file and dl_file.is_file():
@@ -294,12 +334,15 @@ def resolve_media_record(payload: dict) -> tuple[str | None, dict | None]:
             "filename": dl_file.name,
             "size_bytes": dl_file.stat().st_size,
             "date": "",
-        }
-    return None, None
+        }, False
+
+    if deleted_rec:
+        return "media_library_deleted", deleted_rec, True
+    return None, None, False
 
 
 def reveal_in_explorer(payload: dict) -> dict:
-    source, rec = resolve_media_record(payload)
+    source, rec, _ = resolve_media_record(payload)
     if rec and rec.get("full_path"):
         found = Path(rec["full_path"])
         if found.exists():
@@ -351,11 +394,12 @@ class RevealHandler(BaseHTTPRequestHandler):
             if self.path == "/api/reveal_file":
                 self._send_json(200, reveal_in_explorer(payload))
             elif self.path == "/api/check_media":
-                source, rec = resolve_media_record(payload)
+                source, rec, deleted_on_disk = resolve_media_record(payload)
                 self._send_json(200, {
                     "ok": True,
                     "version": API_VERSION,
-                    "found": bool(rec),
+                    "found": bool(rec) and not deleted_on_disk,
+                    "deleted_on_disk": deleted_on_disk,
                     "source": source,
                     "record": rec,
                 })

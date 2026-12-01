@@ -157,7 +157,10 @@
         const lockedMediaUrl = media ? media.url : null;
         if (!bypassDuplicateCheck && !isDuplicateConfirmed(currentPostUrl) && !isDuplicateConfirmed(lockedMediaUrl)) {
             checkFileInHistory(null, lockedMediaUrl, currentPostUrl, currentMediaType).then(record => {
-                if (record) {
+                if (record && record.deletedOnDisk) {
+                    showToast(`🗑 Скачивался (${record.date || 'ранее'}), но удалён с диска — качаю заново`, false, 3500);
+                    triggerGrokDownload(true, null, onDoneCallback);
+                } else if (record) {
                     // v1.4.22: НЕ срывать слайд сразу при обнаружении дубликата!
                     // Даем пользователю 6 секунд на решение. Если не скачал — перелистываем только по таймауту.
                     const onTimeout = () => {

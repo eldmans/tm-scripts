@@ -229,19 +229,26 @@
      * Предзагрузка всей базы в память при старте (занимает ~1-2 МБ ОЗУ на 18 000 записей)
      */
     const GM_HISTORY_KEY = 'mossad_recent_history_v1';
-    const GM_HASH_INDEX_KEY = 'mossad_hash_index_v1';
-    const GM_HASH_INDEX_LIMIT = 20000;
+    const GM_HASH_INDEX_LEGACY_KEY = 'mossad_hash_index_v1';
+    const GM_HASH_INDEX_VIDEO_KEY = 'mossad_hash_index_video_v1';
+    const GM_HASH_INDEX_PHOTO_KEY = 'mossad_hash_index_photo_v1';
+    const GM_HASH_INDEX_LIMIT = 100000;
+    const SIZE_TOLERANCE_BYTES = 65536;
 
-    function _loadGmHashIndex() {
+    function _isSizeCompatible(szA, szB) {
+        if (!szA || szA <= 0 || !szB || szB <= 0) return true;
+        return Math.abs(szA - szB) <= SIZE_TOLERANCE_BYTES;
+    }
+
+    function _loadHashMapFromGmKey(key, forcedType = null) {
         if (typeof GM_getValue !== 'function') return;
         try {
-            const raw = GM_getValue(GM_HASH_INDEX_KEY, null);
+            const raw = GM_getValue(key, null);
             if (!raw) return;
             const obj = (typeof raw === 'string' ? JSON.parse(raw) : raw);
             if (!obj || typeof obj !== 'object') return;
             for (const [h, v] of Object.entries(obj)) {
                 if (!h || !Array.isArray(v)) continue;
-                // [date, filename, size, diskHash, diskSize, domain, type]
                 addRecordToMemoryCache({
                     id: h,
                     hash: h,
@@ -252,67 +259,66 @@
                     diskHash: v[3] || '',
                     diskSize: v[4] || 0,
                     domain: v[5] || '',
-                    type: v[6] || (/\.(mp4|webm|mov|mkv)$/i.test(v[1] || '') ? 'video' : 'photo')
+                    type: forcedType || v[6] || (/\.(mp4|webm|mov|mkv)$/i.test(v[1] || '') ? 'video' : 'photo')
                 });
             }
         } catch (_) {}
     }
 
-    function _saveToGmHashIndex(record) {
-        if (typeof GM_getValue !== 'function' || typeof GM_setValue !== 'function') return;
-        if (!record || !record.hash) return;
-        try {
-            const raw = GM_getValue(GM_HASH_INDEX_KEY, null);
-            const obj = (raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : {}) || {};
-            obj[record.hash] = [
-                record.date || '',
-                record.filename || '',
-                record.size || 0,
-                record.diskHash || '',
-                record.diskSize || 0,
-                record.domain || '',
-                record.type || 'photo'
-            ];
-            const keys = Object.keys(obj);
-            if (keys.length > GM_HASH_INDEX_LIMIT) {
-                const excess = keys.length - GM_HASH_INDEX_LIMIT;
-                for (let i = 0; i < excess; i++) delete obj[keys[i]];
-            }
-            GM_setValue(GM_HASH_INDEX_KEY, JSON.stringify(obj));
-        } catch (_) {}
+    function _loadGmHashIndex() {
+        _loadHashMapFromGmKey(GM_HASH_INDEX_VIDEO_KEY, 'video');
+        _loadHashMapFromGmKey(GM_HASH_INDEX_PHOTO_KEY, 'photo');
+        _loadHashMapFromGmKey(GM_HASH_INDEX_LEGACY_KEY, null);
     }
 
     function _syncRecordsToGmHashIndex(records) {
         if (typeof GM_getValue !== 'function' || typeof GM_setValue !== 'function') return 0;
         if (!Array.isArray(records) || !records.length) return 0;
         try {
-            const raw = GM_getValue(GM_HASH_INDEX_KEY, null);
-            const obj = (raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : {}) || {};
-            let added = 0;
+            const loadObj = (k) => {
+                const raw = GM_getValue(k, null);
+                return (raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : {}) || {};
+            };
+            const vidObj = loadObj(GM_HASH_INDEX_VIDEO_KEY);
+            const phoObj = loadObj(GM_HASH_INDEX_PHOTO_KEY);
+            let addedVid = 0, addedPho = 0;
+
             for (const r of records) {
-                if (!r || !r.hash || obj[r.hash]) continue;
-                obj[r.hash] = [
+                if (!r || !r.hash) continue;
+                const isVid = r.type === 'video' || /\.(mp4|webm|mov|mkv)$/i.test(r.filename || '');
+                const target = isVid ? vidObj : phoObj;
+                if (target[r.hash]) continue;
+                target[r.hash] = [
                     r.date || '',
                     r.filename || '',
                     r.size || 0,
                     r.diskHash || '',
                     r.diskSize || 0,
                     r.domain || '',
-                    r.type || (/\.(mp4|webm|mov|mkv)$/i.test(r.filename || '') ? 'video' : 'photo')
+                    isVid ? 'video' : 'photo'
                 ];
-                added++;
+                if (isVid) addedVid++; else addedPho++;
             }
-            if (!added) return 0;
-            const keys = Object.keys(obj);
-            if (keys.length > GM_HASH_INDEX_LIMIT) {
-                const excess = keys.length - GM_HASH_INDEX_LIMIT;
-                for (let i = 0; i < excess; i++) delete obj[keys[i]];
-            }
-            GM_setValue(GM_HASH_INDEX_KEY, JSON.stringify(obj));
-            return added;
+
+            const saveTrimmed = (k, obj) => {
+                const keys = Object.keys(obj);
+                if (keys.length > GM_HASH_INDEX_LIMIT) {
+                    const excess = keys.length - GM_HASH_INDEX_LIMIT;
+                    for (let i = 0; i < excess; i++) delete obj[keys[i]];
+                }
+                GM_setValue(k, JSON.stringify(obj));
+            };
+            if (addedVid) saveTrimmed(GM_HASH_INDEX_VIDEO_KEY, vidObj);
+            if (addedPho) saveTrimmed(GM_HASH_INDEX_PHOTO_KEY, phoObj);
+            return addedVid + addedPho;
         } catch (_) {
             return 0;
         }
+    }
+
+    function _saveToGmHashIndex(record) {
+        if (!record || !record.hash) return;
+        _syncRecordsToGmHashIndex([record]);
     }
 
     function loadGmRecentHistory() {
@@ -422,7 +428,7 @@
      */
     let _bridgeDeadUntil = 0;
 
-    async function checkMediaOnBridge({ hash, diskHash, size, diskSize, filename } = {}) {
+    async function checkMediaOnBridge({ hash, diskHash, size, diskSize, filename, mediaType } = {}) {
         if (typeof GM_xmlhttpRequest !== 'function') return null;
         if (Date.now() < _bridgeDeadUntil) return null;
         if (!hash && !diskHash && !filename) return null;
@@ -435,7 +441,14 @@
                 method: 'POST',
                 url: 'http://127.0.0.1:5998/api/check_media',
                 headers: { 'Content-Type': 'application/json' },
-                data: JSON.stringify({ hash: hash || '', diskHash: diskHash || '', size: size || 0, diskSize: diskSize || 0, filename: filename || '' }),
+                data: JSON.stringify({
+                    hash: hash || '',
+                    diskHash: diskHash || '',
+                    size: size || 0,
+                    diskSize: diskSize || 0,
+                    filename: filename || '',
+                    mediaType: mediaType || ''
+                }),
                 timeout: 800,
                 onload: (res) => {
                     if (settled) return;
@@ -443,7 +456,7 @@
                     clearTimeout(timer);
                     try {
                         const data = JSON.parse(res.responseText || '{}');
-                        if (res.status >= 200 && res.status < 300 && data.ok && data.found && data.record) {
+                        if (res.status >= 200 && res.status < 300 && data.ok && data.record && (data.found || data.deleted_on_disk)) {
                             const r = data.record;
                             const rec = {
                                 id: hash || r.full_path || String(Date.now()),
@@ -452,9 +465,10 @@
                                 path: r.full_path || '',
                                 size: r.size_bytes || size || 0,
                                 date: r.date || '',
-                                domain: r.source || 'library'
+                                domain: data.source || 'library',
+                                deletedOnDisk: Boolean(data.deleted_on_disk)
                             };
-                            if (hash) addRecordToMemoryCache(rec);
+                            if (hash && !rec.deletedOnDisk) addRecordToMemoryCache(rec);
                             return resolve(rec);
                         }
                     } catch (_) {}
@@ -471,42 +485,72 @@
     }
     window.checkMediaOnBridge = checkMediaOnBridge;
 
+    async function _enrichDeletedStatusIfBridgeAlive(rec, resolvedSize, mediaType) {
+        if (!rec || Date.now() < _bridgeDeadUntil) return rec;
+        const bh = await checkMediaOnBridge({
+            hash: rec.hash || '',
+            diskHash: rec.diskHash || '',
+            size: resolvedSize || rec.size || 0,
+            diskSize: rec.diskSize || 0,
+            filename: rec.filename || '',
+            mediaType: mediaType || rec.type || ''
+        });
+        if (bh && bh.deletedOnDisk) {
+            return { ...rec, deletedOnDisk: true };
+        }
+        return rec;
+    }
+
     async function checkFileInHistory(hash, mediaUrl, postUrl, mediaType = null) {
         let resolvedSize = 0;
+        let memoryMatch = null;
+        const pickHash = (h, sz) => {
+            if (!h) return null;
+            let rec = null;
+            if (mediaType === 'video' && _videoHashes.has(h)) rec = _cachedHashes.get(h);
+            else if (mediaType === 'photo' && _photoHashes.has(h)) rec = _cachedHashes.get(h);
+            else if (!mediaType && _cachedHashes.has(h)) rec = _cachedHashes.get(h);
+            else if (_cachedHashes.has(h) && !mediaType) rec = _cachedHashes.get(h);
+            if (rec && !_isSizeCompatible(sz, rec.size)) return null;
+            return rec;
+        };
+
         // 1. МГНОВЕННАЯ ПРОВЕРКА В ПАМЯТИ (O(1), 0 миллисекунд)
-        if (hash) {
-            if (mediaType === 'video' && _videoHashes.has(hash)) return _cachedHashes.get(hash);
-            if (mediaType === 'photo' && _photoHashes.has(hash)) return _cachedHashes.get(hash);
-            if (!mediaType && _cachedHashes.has(hash)) return _cachedHashes.get(hash);
+        if (hash) memoryMatch = pickHash(hash, 0);
+        if (!memoryMatch && mediaUrl) {
+            if (_cachedUrls.has(mediaUrl)) memoryMatch = _cachedUrls.get(mediaUrl);
+            else {
+                const cu = cleanMediaUrl(mediaUrl);
+                if (cu && _cachedCleanUrls.has(cu)) memoryMatch = _cachedCleanUrls.get(cu);
+            }
         }
-        if (mediaUrl) {
-            if (_cachedUrls.has(mediaUrl)) return _cachedUrls.get(mediaUrl);
-            const cu = cleanMediaUrl(mediaUrl);
-            if (cu && _cachedCleanUrls.has(cu)) return _cachedCleanUrls.get(cu);
-        }
-        if (postUrl && isPostUrlSpecific(postUrl)) {
-            if (_cachedUrls.has(postUrl)) return _cachedUrls.get(postUrl);
-            const cpu = cleanMediaUrl(postUrl);
-            if (cpu && _cachedCleanUrls.has(cpu)) return _cachedCleanUrls.get(cpu);
+        if (!memoryMatch && postUrl && isPostUrlSpecific(postUrl)) {
+            if (_cachedUrls.has(postUrl)) memoryMatch = _cachedUrls.get(postUrl);
+            else {
+                const cpu = cleanMediaUrl(postUrl);
+                if (cpu && _cachedCleanUrls.has(cpu)) memoryMatch = _cachedCleanUrls.get(cpu);
+            }
         }
 
         // 2. Если по URL не найден, вычисляем хеш и размер (blob или кросс-доменный срез 64 КБ)
-        if (!hash && mediaUrl) {
+        if (!memoryMatch && !hash && mediaUrl) {
             try {
                 const meta = await resolveMediaMeta(mediaUrl);
                 if (meta && meta.hash) {
                     hash = meta.hash;
                     resolvedSize = meta.size || 0;
-                    if (mediaType === 'video' && _videoHashes.has(hash)) return _cachedHashes.get(hash);
-                    if (mediaType === 'photo' && _photoHashes.has(hash)) return _cachedHashes.get(hash);
-                    if (_cachedHashes.has(hash)) return _cachedHashes.get(hash);
+                    memoryMatch = pickHash(hash, resolvedSize);
                 }
             } catch (_) {}
         }
 
+        if (memoryMatch) {
+            return await _enrichDeletedStatusIfBridgeAlive(memoryMatch, resolvedSize, mediaType);
+        }
+
         // 3. Проверка в единой библиотеке через локальный мост (если запущен)
         if (hash) {
-            const bridgeHit = await checkMediaOnBridge({ hash, size: resolvedSize });
+            const bridgeHit = await checkMediaOnBridge({ hash, size: resolvedSize, mediaType });
             if (bridgeHit) return bridgeHit;
         }
 

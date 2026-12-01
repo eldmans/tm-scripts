@@ -234,7 +234,11 @@
         // Проверка дубликата в истории (для Pinterest, Instagram, RedGifs и др.)
         if (!bypassDuplicateCheck && !isDuplicateConfirmed(primaryUrl) && !isDuplicateConfirmed(canonicalPostUrl)) {
             checkFileInHistory(null, primaryUrl, canonicalPostUrl, media.type).then(record => {
-                if (record) {
+                if (record && record.deletedOnDisk) {
+                    showToast(`🗑 Скачивался (${record.date || 'ранее'}), но удалён с диска — качаю заново`, false, 3500);
+                    _activeDuplicateRecord = null;
+                    triggerDownload(true, null, onDoneCallback, presetMedia);
+                } else if (record) {
                     _activeDuplicateRecord = record;
                     // v1.4.22: НЕ перелистывать слайд сразу при дубликате! Даем 6 секунд на повторное скачивание
                     const onTimeout = () => {

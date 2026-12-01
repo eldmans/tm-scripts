@@ -81,7 +81,10 @@
             } else {
                 _infoOpen = false;
                 _infoCardEl.style.display = 'none';
-                _statusEl.innerHTML = '<span style="background:linear-gradient(135deg,#2563eb,#0ea5e9); color:#ffffff; font-weight:700; font-size:11px; padding:2px 7px; border-radius:9999px; box-shadow:0 0 8px rgba(37,99,235,0.55); display:inline-flex; align-items:center; gap:3px;" title="Файл ещё не скачивался — клик скачает">↓ Download</span>';
+                const delTitle = (_currentRecord && _currentRecord.deletedOnDisk)
+                    ? `Скачивался ранее (${_currentRecord.date || ''}), но удалён с диска — клик скачает заново`
+                    : 'Файл ещё не скачивался — клик скачает';
+                _statusEl.innerHTML = `<span style="background:linear-gradient(135deg,#2563eb,#0ea5e9); color:#ffffff; font-weight:700; font-size:11px; padding:2px 7px; border-radius:9999px; box-shadow:0 0 8px rgba(37,99,235,0.55); display:inline-flex; align-items:center; gap:3px;" title="${delTitle}">↓ Download</span>`;
                 _statusEl.style.cursor = 'pointer';
             }
         }
@@ -122,12 +125,12 @@
             try {
                 const rec = await checkFileInHistory(null, mediaUrl, media.postUrl || href, media.type || null);
                 if (myToken !== _checkToken || isPillsHidden()) return;
-                if (rec) {
+                if (rec && !rec.deletedOnDisk) {
                     _currentState = 'downloaded';
                     _currentRecord = rec;
                 } else {
                     _currentState = 'new';
-                    _currentRecord = null;
+                    _currentRecord = rec || null;
                 }
                 renderPill();
             } catch (_) {
