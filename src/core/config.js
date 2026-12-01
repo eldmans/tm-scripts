@@ -25,7 +25,7 @@
         deleteAutoconfirm: true,      // hold post включён (один чекбокс управляет обоими флагами, ANTI_PATTERNS §2)
         deleteHoldpost: true,
         allowDuplicates: false,       // Дубли: качать дубликаты сразу без подтверждения
-        checkHistory: true,           // v1.4.32: Проверка истории скачиваний (дедупликация: true = проверять, false = не проверять)
+        checkHistory: ['grok.com', 'redgifs.com', 'xvideos.com', 'xhamster.com'].includes(typeof canonicalDomain !== 'undefined' ? canonicalDomain : activeSiteKey),
         askAccountIfMissing: false,   // v1.4.43: Спрашивать аккаунт при скачивании, если не указан (по умолчанию выкл)
         hfWarnUnsaved: true,          // v1.4.32: Предупреждать перед новой генерацией, если результат ещё не скачан
         hfDownloadInput: false,       // v1.4.33: Разрешить скачивание входных медиа (input) на Hugging Face Spaces
@@ -724,6 +724,11 @@
     if (config.filenameTemplate === OLD_DEFAULT_TPL_V1336) {
         config.filenameTemplate = '';
         try { if (GlobalDefaults.siteHasSavedConfig()) persistLocalConfig(); } catch (e) {}
+    }
+    if (!config._checkHistSiteDefaultsV2) {
+        config._checkHistSiteDefaultsV2 = true;
+        config.checkHistory = ['grok.com', 'redgifs.com', 'xvideos.com', 'xhamster.com'].includes(typeof canonicalDomain !== 'undefined' ? canonicalDomain : activeSiteKey);
+        try { if (typeof persistLocalConfig === 'function') persistLocalConfig(); } catch (e) {}
     }
     // v1.4.24 / v1.4.34: Управление подпапкой сохранения и заметками для текущего домена (Вкладка «Этот сайт»)
     function mossadGetSiteSubfolder(domain = activeSiteKey) {

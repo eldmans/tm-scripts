@@ -380,10 +380,13 @@
             }
         } catch (_) {}
     }
-    try { loadGmRecentHistory(); } catch (_) {}
-
+    let _gmCacheLoaded = false;
     async function loadHistoryCache() {
-        loadGmRecentHistory();
+        if (typeof config !== 'undefined' && config && config.checkHistory === false) return;
+        if (!_gmCacheLoaded) {
+            _gmCacheLoaded = true;
+            loadGmRecentHistory();
+        }
         if (_isCacheLoaded) return;
         try {
             const db = await getDownloadDB();
@@ -395,14 +398,26 @@
                 for (const r of records) {
                     addRecordToMemoryCache(r);
                 }
-                const synced = _syncRecordsToGmHashIndex(records);
                 _isCacheLoaded = true;
-                console.log(`[MOSSAD DB] In-memory кеш загружен: ${records.length} записей (видео: ${_videoHashes.size}, фото: ${_photoHashes.size}${synced ? `, перенесено в GM: ${synced}` : ''})`);
+                // Одноразовый перенос старых записей IndexedDB в общий GM-индекс (не на каждой загрузке)
+                const migKey = 'mossad_hash_migrated_v2_' + (typeof canonicalDomain !== 'undefined' ? canonicalDomain : rootDomain);
+                const alreadyMigrated = (typeof GM_getValue === 'function') ? GM_getValue(migKey, false) : true;
+                if (!alreadyMigrated && records.length > 0) {
+                    setTimeout(() => {
+                        try {
+                            const synced = _syncRecordsToGmHashIndex(records);
+                            if (typeof GM_setValue === 'function') GM_setValue(migKey, true);
+                            if (synced) console.log(`[MOSSAD DB] Мигрировано в GM-индекс: ${synced}`);
+                        } catch (_) {}
+                    }, 1500);
+                }
+                console.log(`[MOSSAD DB] In-memory кеш загружен: ${records.length} записей (видео: ${_videoHashes.size}, фото: ${_photoHashes.size})`);
             };
         } catch (e) {
             console.warn('[MOSSAD DB] Ошибка предзагрузки кеша истории:', e);
         }
     }
+    window.mossadLoadHistoryCache = loadHistoryCache;
 
     /**
      * Инициализация IndexedDB для хранения истории скачиваний.
@@ -435,8 +450,14 @@
         return _mossadDBPromise;
     }
 
-    // Запускаем фоновую предзагрузку при старте
-    try { getDownloadDB(); } catch (e) {}
+    // Запускаем фоновую предзагрузку только если проверка истории включена для сайта (без тормозов на старте)
+    setTimeout(() => {
+        try {
+            if (typeof config === 'undefined' || !config || config.checkHistory !== false) {
+                getDownloadDB();
+            }
+        } catch (e) {}
+    }, 500);
 
     /**
      * Вычисление SHA-256 хеша из ArrayBuffer / Blob.
@@ -546,6 +567,7 @@
     }
 
     async function checkFileInHistory(hash, mediaUrl, postUrl, mediaType = null) {
+        if (typeof config !== 'undefined' && config && config.checkHistory === false) return null;
         let resolvedSize = 0;
         let memoryMatch = null;
         const pickHash = (h, sz) => {

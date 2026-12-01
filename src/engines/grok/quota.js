@@ -531,7 +531,7 @@
             _grokPillsWrapEl.style.display = 'none';
             return;
         }
-        const watchVisible = Boolean(document.getElementById('mossad-watch-pill'));
+        const watchVisible = Boolean(document.getElementById('mossad-watch-pill')) && (!config || config.checkHistory !== false);
         const quotaVisible = rootDomain === 'grok.com' && config.grokQuotaEnabled !== false;
         const histVisible = rootDomain === 'grok.com' && config.grokHistPillEnabled !== false;
         _grokPillsWrapEl.style.display = (quotaVisible || histVisible || watchVisible) ? 'inline-flex' : 'none';

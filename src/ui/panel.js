@@ -126,6 +126,7 @@
         btnTogglePills.onmouseenter = () => { btnTogglePills.style.color = '#38bdf8'; };
         btnTogglePills.onmouseleave = () => { btnTogglePills.style.color = '#6b7280'; };
         window.mossadShowPillsIfHidden = function() {
+            if (typeof config !== 'undefined' && config && config.checkHistory === false && rootDomain !== 'grok.com') return;
             if (!_pillsHidden) return;
             _pillsHidden = false;
             if (typeof mossadSetPillsHidden === 'function') mossadSetPillsHidden(false);
@@ -1067,6 +1068,8 @@
             if (cbCheckHist) {
                 cbCheckHist.onchange = (e) => {
                     Settings.set('checkHistory', e.target.checked);
+                    if (e.target.checked && typeof window.mossadLoadHistoryCache === 'function') window.mossadLoadHistoryCache();
+                    try { window.dispatchEvent(new CustomEvent('mossad:check-history-changed')); } catch (_) {}
                     showToast(e.target.checked ? '✅ Проверка истории (дедупликация): ВКЛ' : '🚫 Проверка истории: ВЫКЛ (качать всё)');
                 };
             }

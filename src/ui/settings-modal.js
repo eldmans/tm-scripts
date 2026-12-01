@@ -1690,6 +1690,10 @@
             if (cbCheckHist) {
                 cbCheckHist.onchange = (e) => {
                     Settings.set('checkHistory', e.target.checked);
+                    const pCb = document.getElementById('mossad-cb-check-history');
+                    if (pCb) pCb.checked = e.target.checked;
+                    if (e.target.checked && typeof window.mossadLoadHistoryCache === 'function') window.mossadLoadHistoryCache();
+                    try { window.dispatchEvent(new CustomEvent('mossad:check-history-changed')); } catch (_) {}
                     showToast(e.target.checked ? '✅ Проверка истории: ВКЛ' : '🚫 Проверка истории: ВЫКЛ (качать всё)');
                 };
             }

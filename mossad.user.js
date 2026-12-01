@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.46
+// @version      1.4.47
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.46';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.47';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -1094,7 +1094,7 @@ floatWinTop: 100,
 deleteAutoconfirm: true,
 deleteHoldpost: true,
 allowDuplicates: false,
-checkHistory: true,
+checkHistory: ['grok.com', 'redgifs.com', 'xvideos.com', 'xhamster.com'].includes(typeof canonicalDomain !== 'undefined' ? canonicalDomain : activeSiteKey),
 askAccountIfMissing: false,
 hfWarnUnsaved: true,
 hfDownloadInput: false,
@@ -1678,6 +1678,11 @@ GM_setValue(GLOBAL_DEFAULTS_GM_KEY, JSON.stringify(gd));
 if (config.filenameTemplate === OLD_DEFAULT_TPL_V1336) {
 config.filenameTemplate = '';
 try { if (GlobalDefaults.siteHasSavedConfig()) persistLocalConfig(); } catch (e) {}
+}
+if (!config._checkHistSiteDefaultsV2) {
+config._checkHistSiteDefaultsV2 = true;
+config.checkHistory = ['grok.com', 'redgifs.com', 'xvideos.com', 'xhamster.com'].includes(typeof canonicalDomain !== 'undefined' ? canonicalDomain : activeSiteKey);
+try { if (typeof persistLocalConfig === 'function') persistLocalConfig(); } catch (e) {}
 }
 function mossadGetSiteSubfolder(domain = activeSiteKey) {
 try {
@@ -4322,9 +4327,13 @@ addRecordToMemoryCache(r);
 }
 } catch (_) {}
 }
-try { loadGmRecentHistory(); } catch (_) {}
+let _gmCacheLoaded = false;
 async function loadHistoryCache() {
+if (typeof config !== 'undefined' && config && config.checkHistory === false) return;
+if (!_gmCacheLoaded) {
+_gmCacheLoaded = true;
 loadGmRecentHistory();
+}
 if (_isCacheLoaded) return;
 try {
 const db = await getDownloadDB();
@@ -4336,14 +4345,25 @@ const records = req.result || [];
 for (const r of records) {
 addRecordToMemoryCache(r);
 }
-const synced = _syncRecordsToGmHashIndex(records);
 _isCacheLoaded = true;
-console.log(`[MOSSAD DB] In-memory кеш загружен: ${records.length} записей (видео: ${_videoHashes.size}, фото: ${_photoHashes.size}${synced ? `, перенесено в GM: ${synced}` : ''})`);
+const migKey = 'mossad_hash_migrated_v2_' + (typeof canonicalDomain !== 'undefined' ? canonicalDomain : rootDomain);
+const alreadyMigrated = (typeof GM_getValue === 'function') ? GM_getValue(migKey, false) : true;
+if (!alreadyMigrated && records.length > 0) {
+setTimeout(() => {
+try {
+const synced = _syncRecordsToGmHashIndex(records);
+if (typeof GM_setValue === 'function') GM_setValue(migKey, true);
+if (synced) console.log(`[MOSSAD DB] Мигрировано в GM-индекс: ${synced}`);
+} catch (_) {}
+}, 1500);
+}
+console.log(`[MOSSAD DB] In-memory кеш загружен: ${records.length} записей (видео: ${_videoHashes.size}, фото: ${_photoHashes.size})`);
 };
 } catch (e) {
 console.warn('[MOSSAD DB] Ошибка предзагрузки кеша истории:', e);
 }
 }
+window.mossadLoadHistoryCache = loadHistoryCache;
 function getDownloadDB() {
 if (_mossadDBPromise) return _mossadDBPromise;
 _mossadDBPromise = new Promise((resolve, reject) => {
@@ -4370,7 +4390,13 @@ reject(e);
 });
 return _mossadDBPromise;
 }
-try { getDownloadDB(); } catch (e) {}
+setTimeout(() => {
+try {
+if (typeof config === 'undefined' || !config || config.checkHistory !== false) {
+getDownloadDB();
+}
+} catch (e) {}
+}, 500);
 async function computeSHA256(data) {
 try {
 let buffer;
@@ -4464,6 +4490,7 @@ return { ...rec, deletedOnDisk: true };
 return rec;
 }
 async function checkFileInHistory(hash, mediaUrl, postUrl, mediaType = null) {
+if (typeof config !== 'undefined' && config && config.checkHistory === false) return null;
 let resolvedSize = 0;
 let memoryMatch = null;
 const pickHash = (h, sz) => {
@@ -10508,7 +10535,7 @@ if (hidden) {
 _grokPillsWrapEl.style.display = 'none';
 return;
 }
-const watchVisible = Boolean(document.getElementById('mossad-watch-pill'));
+const watchVisible = Boolean(document.getElementById('mossad-watch-pill')) && (!config || config.checkHistory !== false);
 const quotaVisible = rootDomain === 'grok.com' && config.grokQuotaEnabled !== false;
 const histVisible = rootDomain === 'grok.com' && config.grokHistPillEnabled !== false;
 _grokPillsWrapEl.style.display = (quotaVisible || histVisible || watchVisible) ? 'inline-flex' : 'none';
@@ -16094,6 +16121,7 @@ btnTogglePills.style.cssText = `background: transparent; border: none; color: #6
 btnTogglePills.onmouseenter = () => { btnTogglePills.style.color = '#38bdf8'; };
 btnTogglePills.onmouseleave = () => { btnTogglePills.style.color = '#6b7280'; };
 window.mossadShowPillsIfHidden = function() {
+if (typeof config !== 'undefined' && config && config.checkHistory === false && rootDomain !== 'grok.com') return;
 if (!_pillsHidden) return;
 _pillsHidden = false;
 if (typeof mossadSetPillsHidden === 'function') mossadSetPillsHidden(false);
@@ -16949,6 +16977,8 @@ const cbCheckHist = panel.querySelector('#mossad-cb-check-history');
 if (cbCheckHist) {
 cbCheckHist.onchange = (e) => {
 Settings.set('checkHistory', e.target.checked);
+if (e.target.checked && typeof window.mossadLoadHistoryCache === 'function') window.mossadLoadHistoryCache();
+try { window.dispatchEvent(new CustomEvent('mossad:check-history-changed')); } catch (_) {}
 showToast(e.target.checked ? '✅ Проверка истории (дедупликация): ВКЛ' : '🚫 Проверка истории: ВЫКЛ (качать всё)');
 };
 }
@@ -17363,9 +17393,23 @@ let _currentState = 'off';
 let _currentRecord = null;
 let _matchedPrefix = null;
 let _infoOpen = false;
+let _pollTimer = null;
+function isCheckHistoryEnabled() {
+return !(typeof config !== 'undefined' && config && config.checkHistory === false);
+}
 function isPillsHidden() {
+if (!isCheckHistoryEnabled()) return true;
 if (typeof mossadGetPillsHidden === 'function') return mossadGetPillsHidden();
 return sessionStorage.getItem('mossad_grok_pills_hidden') === 'true';
+}
+function syncPollTimer() {
+const active = isCheckHistoryEnabled() && !isPillsHidden();
+if (active && !_pollTimer) {
+_pollTimer = setInterval(() => evaluateWatchState(false), 800);
+} else if (!active && _pollTimer) {
+clearInterval(_pollTimer);
+_pollTimer = null;
+}
 }
 function resolveCurrentMediaUrl() {
 try {
@@ -17556,18 +17600,25 @@ _pillEl.appendChild(_toggleBtn);
 _pillEl.appendChild(_statusEl);
 _pillEl.appendChild(_infoCardEl);
 wrap.appendChild(_pillEl);
+const applyCheckHistoryVisibility = () => {
+const enabled = isCheckHistoryEnabled();
+_pillEl.style.display = enabled ? 'inline-flex' : 'none';
 if (typeof window.checkMossadPillsWrapVisibility === 'function') {
 window.checkMossadPillsWrapVisibility();
 }
-evaluateWatchState(true);
+syncPollTimer();
+if (enabled) evaluateWatchState(true);
+};
+applyCheckHistoryVisibility();
 window.addEventListener('popstate', () => setTimeout(() => evaluateWatchState(true), 250));
 window.addEventListener('hashchange', () => setTimeout(() => evaluateWatchState(true), 250));
 window.addEventListener('mossad:watch-prefixes-changed', () => evaluateWatchState(true));
 window.addEventListener('mossad:history-updated', () => evaluateWatchState(true));
 window.addEventListener('mossad:pills-visibility-changed', (ev) => {
+syncPollTimer();
 if (!ev || !ev.detail || !ev.detail.hidden) evaluateWatchState(true);
 });
-setInterval(() => evaluateWatchState(false), 800);
+window.addEventListener('mossad:check-history-changed', applyCheckHistoryVisibility);
 }
 if (document.body) mountWatchPill();
 else document.addEventListener('DOMContentLoaded', mountWatchPill, { once: true });
@@ -20142,6 +20193,10 @@ const cbCheckHist = pane.querySelector('#mossad-cursite-check-history');
 if (cbCheckHist) {
 cbCheckHist.onchange = (e) => {
 Settings.set('checkHistory', e.target.checked);
+const pCb = document.getElementById('mossad-cb-check-history');
+if (pCb) pCb.checked = e.target.checked;
+if (e.target.checked && typeof window.mossadLoadHistoryCache === 'function') window.mossadLoadHistoryCache();
+try { window.dispatchEvent(new CustomEvent('mossad:check-history-changed')); } catch (_) {}
 showToast(e.target.checked ? '✅ Проверка истории: ВКЛ' : '🚫 Проверка истории: ВЫКЛ (качать всё)');
 };
 }

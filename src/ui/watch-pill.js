@@ -14,10 +14,26 @@
         let _currentRecord = null;
         let _matchedPrefix = null;
         let _infoOpen = false;
+        let _pollTimer = null;
+
+        function isCheckHistoryEnabled() {
+            return !(typeof config !== 'undefined' && config && config.checkHistory === false);
+        }
 
         function isPillsHidden() {
+            if (!isCheckHistoryEnabled()) return true;
             if (typeof mossadGetPillsHidden === 'function') return mossadGetPillsHidden();
             return sessionStorage.getItem('mossad_grok_pills_hidden') === 'true';
+        }
+
+        function syncPollTimer() {
+            const active = isCheckHistoryEnabled() && !isPillsHidden();
+            if (active && !_pollTimer) {
+                _pollTimer = setInterval(() => evaluateWatchState(false), 800);
+            } else if (!active && _pollTimer) {
+                clearInterval(_pollTimer);
+                _pollTimer = null;
+            }
         }
 
         function resolveCurrentMediaUrl() {
@@ -227,19 +243,27 @@
             _pillEl.appendChild(_statusEl);
             _pillEl.appendChild(_infoCardEl);
             wrap.appendChild(_pillEl);
-            if (typeof window.checkMossadPillsWrapVisibility === 'function') {
-                window.checkMossadPillsWrapVisibility();
-            }
 
-            evaluateWatchState(true);
+            const applyCheckHistoryVisibility = () => {
+                const enabled = isCheckHistoryEnabled();
+                _pillEl.style.display = enabled ? 'inline-flex' : 'none';
+                if (typeof window.checkMossadPillsWrapVisibility === 'function') {
+                    window.checkMossadPillsWrapVisibility();
+                }
+                syncPollTimer();
+                if (enabled) evaluateWatchState(true);
+            };
+            applyCheckHistoryVisibility();
+
             window.addEventListener('popstate', () => setTimeout(() => evaluateWatchState(true), 250));
             window.addEventListener('hashchange', () => setTimeout(() => evaluateWatchState(true), 250));
             window.addEventListener('mossad:watch-prefixes-changed', () => evaluateWatchState(true));
             window.addEventListener('mossad:history-updated', () => evaluateWatchState(true));
             window.addEventListener('mossad:pills-visibility-changed', (ev) => {
+                syncPollTimer();
                 if (!ev || !ev.detail || !ev.detail.hidden) evaluateWatchState(true);
             });
-            setInterval(() => evaluateWatchState(false), 800);
+            window.addEventListener('mossad:check-history-changed', applyCheckHistoryVisibility);
         }
 
         if (document.body) mountWatchPill();
