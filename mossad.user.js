@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.51
+// @version      1.4.52
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.51';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.52';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -3885,20 +3885,23 @@ return raw.replace(/\{([a-z0-9_]+)\}/gi, (_, k) => (vars[k] != null ? String(var
 return raw;
 }
 window.mossadRenderSessionTag = mossadRenderSessionTag;
-function _buildDownloadTargetName(filename) {
+function _buildDownloadTargetParts(filename) {
 let name = String(filename || 'file');
 const sessTag = mossadRenderSessionTag(typeof window._mossadSessionTag === 'string' ? window._mossadSessionTag : '');
 if (sessTag) {
 const safeTag = sessTag.replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim();
 if (safeTag) {
-const dot = name.lastIndexOf('.');
-name = dot > 0 ? `${name.slice(0, dot)}_${safeTag}${name.slice(dot)}` : `${name}_${safeTag}`;
+name = `${safeTag}_${name}`;
 }
 }
 const sessSub = (typeof window._mossadSessionSubfolder === 'string') ? window._mossadSessionSubfolder.trim() : '';
 const subfolder = sessSub || (typeof mossadGetSiteSubfolder === 'function' ? mossadGetSiteSubfolder() : '') || (config && config.subfolder) || '';
-const cleanSub = subfolder ? subfolder.replace(/^\/+|\/+$/g, '') : '';
-return cleanSub ? `${cleanSub}/${name}` : name;
+const cleanSub = subfolder ? subfolder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : '';
+return {
+file: name,
+subfolder: cleanSub,
+full: cleanSub ? `${cleanSub}/${name}` : name
+};
 }
 function triggerDirectBlobDownload(url, filename, onErrorCallback, postUrl = null, onSuccess = null) {
 if (url && typeof url === 'string' && url.startsWith('blob:')) {
@@ -3907,11 +3910,11 @@ return;
 }
 if (typeof GM_download === 'function') {
 try {
-const finalName = _buildDownloadTargetName(filename);
-showToast(`⏳ Скачивание: ${finalName}...`);
+const parts = _buildDownloadTargetParts(filename);
+showToast(`⏳ Скачивание: ${parts.full}...`);
 GM_download({
 url: url,
-name: finalName,
+name: parts.full,
 saveAs: false,
 onload: () => {
 const siteCount = (typeof mossadGetSiteDlCount === 'function') ? mossadGetSiteDlCount() : 0;
@@ -3921,8 +3924,9 @@ const doSave = (hashVal = '', sizeVal = 0) => {
 saveFileToHistory({
 hash: hashVal,
 size: sizeVal,
-filename,
-rootFilename: extractRootFilename(filename),
+filename: parts.file,
+path: parts.full,
+rootFilename: extractRootFilename(parts.file),
 url: url || location.href,
 postUrl: postUrl || location.href,
 domain: rootDomain
@@ -4006,6 +4010,7 @@ if (onSuccess) { try { onSuccess(); } catch (e) {} }
 }
 function saveBlobToDisk(blob, filename, directUrl = null, postUrl = null, rawBlobForHash = null) {
 const activeDom = (typeof canonicalDomain !== 'undefined' ? canonicalDomain : rootDomain);
+const parts = _buildDownloadTargetParts(filename);
 if (typeof computeSHA256 === 'function' && typeof saveFileToHistory === 'function') {
 const hashSrc = rawBlobForHash || blob;
 const rawSlice = hashSrc.slice(0, 65536);
@@ -4018,8 +4023,9 @@ saveFileToHistory({
 hash,
 diskHash: diskHash || '',
 diskSize: blob.size,
-filename,
-rootFilename: extractRootFilename(filename),
+filename: parts.file,
+path: parts.full,
+rootFilename: extractRootFilename(parts.file),
 url: directUrl || location.href,
 postUrl: postUrl || location.href,
 size: hashSrc.size,
@@ -4028,14 +4034,38 @@ domain: activeDom
 if (typeof mossadRecordSiteDownload === 'function') mossadRecordSiteDownload(activeDom);
 });
 }
-const finalName = _buildDownloadTargetName(filename);
 const blobUrl = URL.createObjectURL(blob);
+const fallbackAnchorSave = (warnSub = false) => {
 const a = document.createElement('a');
-a.href = blobUrl; a.download = finalName;
-document.body.appendChild(a); a.click();
+a.href = blobUrl;
+a.download = parts.file;
+document.body.appendChild(a);
+a.click();
 setTimeout(() => { a.remove(); URL.revokeObjectURL(blobUrl); }, 2000);
 const siteCount = (typeof mossadGetSiteDlCount === 'function') ? mossadGetSiteDlCount() : 0;
+if (warnSub) {
+showToast(`⚠️ Браузер сохранил без подпапки: ${parts.file}`, true, 3500);
+} else {
 showToast(siteCount ? `✅ Сохранено! [№${siteCount} на ${activeDom}]` : '✅ Сохранено!');
+}
+};
+if (parts.subfolder && typeof GM_download === 'function') {
+try {
+GM_download({
+url: blobUrl,
+name: parts.full,
+saveAs: false,
+onload: () => {
+setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+const siteCount = (typeof mossadGetSiteDlCount === 'function') ? mossadGetSiteDlCount() : 0;
+showToast(siteCount ? `✅ Сохранено в ${parts.subfolder}! [№${siteCount}]` : `✅ Сохранено в ${parts.subfolder}!`);
+},
+onerror: () => fallbackAnchorSave(true)
+});
+return;
+} catch (_) {}
+}
+fallbackAnchorSave(false);
 }
 
 // ── src/download/history.js ──
@@ -17638,7 +17668,7 @@ _statusEl.innerHTML = '<span style="color:#10b981; font-weight:800; font-size:14
 _statusEl.style.cursor = 'pointer';
 if (_infoOpen && _currentRecord) {
 const dt = _currentRecord.date || 'дата неизвестна';
-const fn = _currentRecord.filename || 'unknown';
+const fn = _currentRecord.path || _currentRecord.filename || 'unknown';
 _infoCardEl.textContent = '';
 const d1 = document.createElement('div');
 d1.style.cssText = 'color:#9ca3af; font-size:10px;';

@@ -113,7 +113,7 @@
                 _statusEl.style.cursor = 'pointer';
                 if (_infoOpen && _currentRecord) {
                     const dt = _currentRecord.date || 'дата неизвестна';
-                    const fn = _currentRecord.filename || 'unknown';
+                    const fn = _currentRecord.path || _currentRecord.filename || 'unknown';
                     _infoCardEl.textContent = '';
                     const d1 = document.createElement('div');
                     d1.style.cssText = 'color:#9ca3af; font-size:10px;';
