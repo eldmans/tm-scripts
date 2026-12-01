@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.55
+// @version      1.4.57
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.55';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.57';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -1801,6 +1801,100 @@ config.grokQuotaPos = clean;
 if (typeof Settings !== 'undefined' && Settings.save) Settings.save();
 }
 return clean;
+}
+function mossadGetCurrentConvScope() {
+try {
+const u = new URL(location.href);
+const conv = u.searchParams.get('conversation') || u.searchParams.get('conv') || '';
+if (conv) return { type: 'conversation', id: 'conv:' + conv, label: 'conversation ' + conv.slice(0, 8) };
+if (rootDomain === 'grok.com' && typeof grokCurrentConvId === 'function') {
+const postM = u.pathname.match(/\/imagine\/post\/([a-f0-9-]{8,})/i);
+const cid = grokCurrentConvId(postM ? postM[1] : '');
+if (cid) return { type: 'conversation', id: 'conv:' + cid, label: 'conversation ' + cid.slice(0, 8) };
+}
+return { type: 'page', id: 'page:' + u.origin + u.pathname, label: (u.pathname.slice(0, 26) || '/') };
+} catch (_) {
+return { type: 'page', id: 'page:' + location.href.split('?')[0], label: '/' };
+}
+}
+function mossadIsDupCheckSuppressed(domain = activeSiteKey) {
+if (config && config.checkHistory === false) {
+return { reason: 'site', label: `сайта ${domain}` };
+}
+try {
+if (localStorage.getItem('mossad_dup_off_container_v1') === '1') {
+return { reason: 'container', label: 'этого контейнера' };
+}
+} catch (_) {}
+try {
+if (typeof GM_getValue === 'function') {
+const rawScopes = GM_getValue('mossad_dup_off_scopes_' + domain, null);
+if (rawScopes) {
+const arr = typeof rawScopes === 'string' ? JSON.parse(rawScopes) : rawScopes;
+const cur = mossadGetCurrentConvScope();
+if (Array.isArray(arr) && arr.includes(cur.id)) {
+return { reason: 'scope', label: cur.label };
+}
+}
+const rawUntil = GM_getValue('mossad_dup_off_until_' + domain, 0);
+const until = Number(rawUntil) || 0;
+if (until > 0) {
+if (Date.now() < until) {
+const minsLeft = Math.max(1, Math.ceil((until - Date.now()) / 60000));
+return { reason: 'timer', label: `ещё ${minsLeft} мин`, until };
+} else {
+if (typeof GM_setValue === 'function') GM_setValue('mossad_dup_off_until_' + domain, 0);
+}
+}
+}
+} catch (_) {}
+return null;
+}
+function mossadDisableDupCheck(mode, minutes = 15, domain = activeSiteKey) {
+if (mode === 'site') {
+if (typeof Settings !== 'undefined' && Settings.set) Settings.set('checkHistory', false);
+const pCb = document.getElementById('mossad-cb-check-history');
+if (pCb) pCb.checked = false;
+} else if (mode === 'container') {
+try { localStorage.setItem('mossad_dup_off_container_v1', '1'); } catch (_) {}
+} else if (mode === 'scope') {
+const cur = mossadGetCurrentConvScope();
+try {
+if (typeof GM_getValue === 'function' && typeof GM_setValue === 'function') {
+const raw = GM_getValue('mossad_dup_off_scopes_' + domain, null);
+const arr = (raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : []) || [];
+if (!arr.includes(cur.id)) arr.push(cur.id);
+GM_setValue('mossad_dup_off_scopes_' + domain, JSON.stringify(arr.slice(-100)));
+}
+} catch (_) {}
+} else if (mode === 'timer') {
+const mins = Math.max(1, parseInt(minutes, 10) || 15);
+const until = Date.now() + mins * 60000;
+try { if (typeof GM_setValue === 'function') GM_setValue('mossad_dup_off_until_' + domain, until); } catch (_) {}
+}
+try { window.dispatchEvent(new CustomEvent('mossad:check-history-changed')); } catch (_) {}
+}
+function mossadClearDupSuppression(domain = activeSiteKey) {
+try { localStorage.removeItem('mossad_dup_off_container_v1'); } catch (_) {}
+try {
+if (typeof GM_getValue === 'function' && typeof GM_setValue === 'function') {
+GM_setValue('mossad_dup_off_until_' + domain, 0);
+const raw = GM_getValue('mossad_dup_off_scopes_' + domain, null);
+if (raw) {
+const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;
+const cur = mossadGetCurrentConvScope();
+if (Array.isArray(arr)) {
+GM_setValue('mossad_dup_off_scopes_' + domain, JSON.stringify(arr.filter(x => x !== cur.id)));
+}
+}
+}
+} catch (_) {}
+if (config && config.checkHistory === false && typeof Settings !== 'undefined' && Settings.set) {
+Settings.set('checkHistory', true);
+const pCb = document.getElementById('mossad-cb-check-history');
+if (pCb) pCb.checked = true;
+}
+try { window.dispatchEvent(new CustomEvent('mossad:check-history-changed')); } catch (_) {}
 }
 function mossadGetSiteNotes(domain = activeSiteKey) {
 try {
@@ -4569,7 +4663,7 @@ return { ...rec, deletedOnDisk: true };
 return rec;
 }
 async function checkFileInHistory(hash, mediaUrl, postUrl, mediaType = null) {
-if (typeof config !== 'undefined' && config && config.checkHistory === false) return null;
+if (typeof mossadIsDupCheckSuppressed === 'function' ? mossadIsDupCheckSuppressed() : (typeof config !== 'undefined' && config && config.checkHistory === false)) return null;
 let resolvedSize = 0;
 let memoryMatch = null;
 const pickHash = (h, sz) => {
@@ -4767,6 +4861,42 @@ fallbackNotify();
 }
 }
 window.revealFileViaBridge = revealFileViaBridge;
+function openFileNativeViaBridge(recordOrPath) {
+const rec = (typeof recordOrPath === 'string') ? { path: recordOrPath } : (recordOrPath || {});
+if (typeof GM_xmlhttpRequest !== 'function') {
+showToast('❌ GM_xmlhttpRequest недоступен', true);
+return;
+}
+GM_xmlhttpRequest({
+method: 'POST',
+url: 'http://127.0.0.1:5998/api/open_file',
+headers: { 'Content-Type': 'application/json' },
+data: JSON.stringify({
+path: rec.path || '',
+filename: rec.filename || '',
+hash: rec.hash || '',
+diskHash: rec.diskHash || '',
+size: rec.size || 0,
+diskSize: rec.diskSize || 0
+}),
+timeout: 2500,
+onload: (res) => {
+try {
+const data = JSON.parse(res.responseText || '{}');
+if (res.status >= 200 && res.status < 300 && data.ok) {
+showToast(`▶ Открыт файл: ${data.path || rec.filename || ''}`, false, 2500);
+return;
+}
+showToast('❌ ' + (data.error || 'Файл не найден на диске'), true, 3000);
+} catch (_) {
+showToast('❌ Ошибка ответа моста 5998', true, 3000);
+}
+},
+onerror: () => showToast('❌ Запустите tools/START_REVEAL_SERVER.bat (мост 5998)', true, 3500),
+ontimeout: () => showToast('❌ Таймаут моста 5998', true, 3000)
+});
+}
+window.openFileNativeViaBridge = openFileNativeViaBridge;
 function showDuplicateDownloadNotice(record, onConfirmDownload, lockedPostUrl, lockedMediaUrl, onTimeout) {
 try { mossadBeep('dup'); } catch (e) {}
 if (config.allowDuplicates) {
@@ -6508,7 +6638,7 @@ else if (onDoneCallback) onDoneCallback();
 });
 return true;
 }
-if (config && config.checkHistory === false) {
+if (typeof mossadIsDupCheckSuppressed === 'function' ? mossadIsDupCheckSuppressed() : (config && config.checkHistory === false)) {
 bypassDuplicateCheck = true;
 }
 const fctxPre = grokFilenameContext(media);
@@ -10560,14 +10690,37 @@ e.stopPropagation();
 if (_updClickTimer) { clearTimeout(_updClickTimer); _updClickTimer = null; }
 if (typeof window.mossadOpenUpdateTab === 'function') window.mossadOpenUpdateTab();
 };
+let _updBlinkTimer = null;
 window.addEventListener('mossad:update-state-changed', (ev) => {
 const st = ev && ev.detail && ev.detail.state;
-if (st === 'turbo' || st === 'update') {
-updBtn.style.borderColor = '#ef4444';
-updBtn.style.background = 'rgba(239,68,68,0.28)';
+if (_updBlinkTimer) { clearInterval(_updBlinkTimer); _updBlinkTimer = null; }
+if (st === 'available') {
+let on = true;
+const paint = () => {
+updBtn.style.borderColor = on ? '#ef4444' : '#38bdf8';
+updBtn.style.background = on ? 'rgba(239,68,68,0.4)' : 'rgba(56,189,248,0.4)';
+updBtn.style.boxShadow = on ? '0 0 12px rgba(239,68,68,0.8)' : '0 0 12px rgba(56,189,248,0.8)';
+updBtn.style.opacity = '1';
+updBtn.style.filter = 'none';
+updBtn.style.transform = 'none';
+on = !on;
+};
+paint();
+_updBlinkTimer = setInterval(paint, 380);
+} else if (st === 'turbo') {
+updBtn.style.borderColor = 'rgba(75,85,99,0.4)';
+updBtn.style.background = 'rgba(17,24,39,0.65)';
+updBtn.style.boxShadow = 'inset 0 2px 4px rgba(0,0,0,0.8)';
+updBtn.style.opacity = '0.45';
+updBtn.style.filter = 'grayscale(1)';
+updBtn.style.transform = 'translateY(1px)';
 } else {
 updBtn.style.borderColor = 'rgba(75,85,99,0.65)';
 updBtn.style.background = 'rgba(17,24,39,0.88)';
+updBtn.style.boxShadow = '0 4px 16px rgba(0,0,0,0.5)';
+updBtn.style.opacity = '1';
+updBtn.style.filter = 'none';
+updBtn.style.transform = 'none';
 }
 });
 _grokPillsWrapEl.appendChild(updBtn);
@@ -13509,7 +13662,7 @@ function triggerDownload(bypassDuplicateCheck = false, duplicateRecord = null, o
 if (typeof window.mossadShowPillsIfHidden === 'function') {
 window.mossadShowPillsIfHidden();
 }
-if (config && config.checkHistory === false) {
+if (typeof mossadIsDupCheckSuppressed === 'function' ? mossadIsDupCheckSuppressed() : (config && config.checkHistory === false)) {
 bypassDuplicateCheck = true;
 }
 if (rootDomain.includes('pinterest.') && !presetMedia) {
@@ -16353,10 +16506,12 @@ const btnUpdate = document.createElement('button');
 mossadLabelEl(btnUpdate, 'update');
 btnUpdate.style.cssText = `background: #18202f; border: 1px solid rgba(255,255,255,0.06); border-radius: 6px; color: #64748b; opacity: 0.55; cursor: pointer; font-size: 13px; padding: 4px 10px; min-width: 32px; transition: all 0.3s ease; text-align: center;`;
 let _turboUpdateCheck = false;
+let _updateAvailable = false;
 let _turboTimeoutId = null;
+let _updateBlinkTimer = null;
 let _updateCheckInProgress = false;
 let _progressiveStep = 0;
-const PROGRESSIVE_DELAYS = [5000, 10000, 15000, 20000, 30000, 45000, 60000, 90000, 120000];
+const PROGRESSIVE_DELAYS = [10000, 10000, 10000, 10000, 10000, 10000];
 function stopTurboMode(notify = false) {
 _turboUpdateCheck = false;
 _progressiveStep = 0;
@@ -16364,10 +16519,12 @@ if (_turboTimeoutId) {
 clearTimeout(_turboTimeoutId);
 _turboTimeoutId = null;
 }
+if (!_updateAvailable) {
 setUpdateBtnState('idle');
 try { window.dispatchEvent(new CustomEvent('mossad:update-state-changed', { detail: { state: 'idle' } })); } catch (_) {}
+}
 if (notify) {
-showToast('⚪ Ожидание обновления завершено.');
+showToast('⚪ Новой версии не найдено (1 мин).');
 }
 }
 function scheduleNextProgressiveCheck() {
@@ -16393,11 +16550,12 @@ function startTurboMode() {
 if (_turboUpdateCheck) {
 stopTurboMode(false);
 }
+_updateAvailable = false;
 _turboUpdateCheck = true;
 _progressiveStep = 0;
 setUpdateBtnState('turbo');
 try { window.dispatchEvent(new CustomEvent('mossad:update-state-changed', { detail: { state: 'turbo' } })); } catch (_) {}
-showToast('🟢 Ожидание обновления: 5с, 10с, 15с... до 2 мин. При выходе релиза сразу откроется установка.');
+showToast('⏳ Проверяем обновление каждые 10 сек (1 мин)...');
 checkRemoteVersion((hasUpdate) => {
 if (!hasUpdate && _turboUpdateCheck) {
 scheduleNextProgressiveCheck();
@@ -16415,7 +16573,7 @@ return;
 window.open(updateUrl, '_blank');
 }
 window.mossadOpenUpdateTab = openUpdateTab;
-window.mossadGetUpdateTurboActive = () => _turboUpdateCheck;
+window.mossadGetUpdateTurboActive = () => _updateAvailable;
 window.mossadCheckOrWaitUpdate = function() {
 showToast('🔍 Проверяем обновления на GitHub...');
 checkRemoteVersion((hasUpdate) => {
@@ -16445,20 +16603,40 @@ startTurboMode();
 };
 function setUpdateBtnState(state) {
 if (!btnUpdate || !btnUpdate.isConnected) return;
-if (state === 'turbo') {
-btnUpdate.style.background = 'rgba(16, 185, 129, 0.2)';
-btnUpdate.style.color = '#10b981';
-btnUpdate.style.border = '1px solid #10b981';
-btnUpdate.style.boxShadow = '0 0 10px rgba(16, 185, 129, 0.4)';
+if (_updateBlinkTimer) { clearInterval(_updateBlinkTimer); _updateBlinkTimer = null; }
+if (state === 'available') {
+let on = true;
+const paint = () => {
+btnUpdate.style.background = on ? 'rgba(239,68,68,0.35)' : 'rgba(56,189,248,0.35)';
+btnUpdate.style.color = '#ffffff';
+btnUpdate.style.border = on ? '1px solid #ef4444' : '1px solid #38bdf8';
+btnUpdate.style.boxShadow = on ? '0 0 12px rgba(239,68,68,0.75)' : '0 0 12px rgba(56,189,248,0.75)';
 btnUpdate.style.opacity = '1';
-btnUpdate.title = '🟢 Ожидание обновления (прогрессивный интервал). ПКМ — отменить, ЛКМ — открыть скрипт сейчас';
+btnUpdate.style.filter = 'none';
+btnUpdate.style.transform = 'none';
+on = !on;
+};
+paint();
+_updateBlinkTimer = setInterval(paint, 380);
+btnUpdate.title = '🎉 Доступна новая версия! Клик — установить';
+} else if (state === 'turbo') {
+btnUpdate.style.background = '#111827';
+btnUpdate.style.color = '#6b7280';
+btnUpdate.style.border = '1px solid rgba(255, 255, 255, 0.05)';
+btnUpdate.style.boxShadow = 'inset 0 2px 5px rgba(0, 0, 0, 0.75)';
+btnUpdate.style.opacity = '0.45';
+btnUpdate.style.filter = 'grayscale(0.85)';
+btnUpdate.style.transform = 'translateY(1px)';
+btnUpdate.title = '⏳ Проверка обновления каждые 10с (1 мин). ПКМ — отменить';
 } else {
 btnUpdate.style.background = '#18202f';
 btnUpdate.style.color = '#64748b';
 btnUpdate.style.border = '1px solid rgba(255, 255, 255, 0.06)';
 btnUpdate.style.boxShadow = 'none';
 btnUpdate.style.opacity = '0.55';
-btnUpdate.title = `MOSSAD v${SCRIPT_VERSION}\nЛКМ — сразу обновить (в новой вкладке)\nПКМ / Ctrl+Shift+F5 — ждать релиз (5с..120с)`;
+btnUpdate.style.filter = 'none';
+btnUpdate.style.transform = 'none';
+btnUpdate.title = `MOSSAD v${SCRIPT_VERSION}\nЛКМ — сразу обновить (в новой вкладке)\nПКМ / Ctrl+Shift+F5 — искать релиз (каждые 10с, 1 мин)`;
 }
 }
 setUpdateBtnState('idle');
@@ -16487,9 +16665,12 @@ if (m && m[1]) {
 const remoteVer = m[1].trim();
 hasUpdate = isNewerVersion(remoteVer, SCRIPT_VERSION);
 if (hasUpdate) {
+_updateAvailable = true;
 stopTurboMode(false);
-showToast(`🎉 Найдена v${remoteVer}! Открываем установку в новой вкладке...`);
-openUpdateTab();
+setUpdateBtnState('available');
+try { window.dispatchEvent(new CustomEvent('mossad:update-state-changed', { detail: { state: 'available', version: remoteVer } })); } catch (_) {}
+try { if (typeof mossadBeep === 'function') mossadBeep('done'); } catch (_) {}
+showToast(`🎉 Найдена v${remoteVer}! Нажмите мигающую кнопку для установки`, false, 6000);
 }
 }
 if (typeof callback === 'function') callback(hasUpdate);
@@ -17636,6 +17817,135 @@ _tagBtn.style.borderColor = rawTag ? '#a78bfa' : 'rgba(255,255,255,0.18)';
 _tagBtn.style.color = rawTag ? '#ddd6fe' : '#cbd5e1';
 _tagBtn.title = rawTag ? `Тег вкладки (до F5): ${tagDisplay} — клик изменить` : 'Задать временный тег имени файла (до перезагрузки)';
 }
+function renderDownloadedInfoCard() {
+if (!_infoCardEl || !_currentRecord) return;
+const rec = _currentRecord;
+const dt = rec.date || 'дата неизвестна';
+const fn = rec.path || rec.filename || 'unknown';
+_infoCardEl.textContent = '';
+const d1 = document.createElement('div');
+d1.style.cssText = 'color:#9ca3af; font-size:10px; margin-bottom:3px;';
+d1.textContent = dt;
+const fileRow = document.createElement('div');
+fileRow.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:6px;';
+const fnEl = document.createElement('span');
+fnEl.style.cssText = 'flex:1; min-width:0; color:#6b7280; font-weight:600; font-size:11px; word-break:break-all; cursor:default;';
+fnEl.textContent = fn;
+fnEl.title = 'Поиск файла на диске по хэшу...';
+const dirBtn = document.createElement('button');
+dirBtn.type = 'button';
+dirBtn.textContent = '📂';
+dirBtn.disabled = true;
+dirBtn.title = 'Поиск папки...';
+dirBtn.style.cssText = 'background:#1f2937; border:1px solid #374151; border-radius:4px; color:#93c5fd; padding:2px 5px; font-size:12px; line-height:1; opacity:0.35; cursor:default; flex:none;';
+fileRow.appendChild(fnEl);
+fileRow.appendChild(dirBtn);
+_infoCardEl.appendChild(d1);
+_infoCardEl.appendChild(fileRow);
+const sep = document.createElement('div');
+sep.style.cssText = 'border-top:1px solid #374151; margin:6px 0;';
+_infoCardEl.appendChild(sep);
+const dupBox = document.createElement('div');
+dupBox.style.cssText = 'display:flex; flex-direction:column; gap:4px;';
+const scope = (typeof mossadGetCurrentConvScope === 'function') ? mossadGetCurrentConvScope() : { type: 'page', label: '/' };
+const rowSel = document.createElement('div');
+rowSel.style.cssText = 'display:flex; gap:4px; align-items:center;';
+const sel = document.createElement('select');
+sel.style.cssText = 'flex:1; min-width:0; background:#1f2937; border:1px solid #374151; color:#e5e7eb; border-radius:4px; padding:2px 4px; font-size:10px;';
+sel.innerHTML = `
+                <option value="scope">Для этого ${scope.label}</option>
+                <option value="container">Для этого контейнера</option>
+                <option value="site">Для сайта ${rootDomain}</option>
+                <option value="timer">На время (мин):</option>
+            `;
+const minInp = document.createElement('input');
+minInp.type = 'number';
+minInp.min = '1';
+minInp.max = '1440';
+minInp.value = '15';
+minInp.style.cssText = 'display:none; width:42px; background:#1f2937; border:1px solid #374151; color:#fff; border-radius:4px; padding:2px 4px; font-size:10px; text-align:center;';
+sel.onchange = () => {
+minInp.style.display = sel.value === 'timer' ? 'inline-block' : 'none';
+};
+const btnOff = document.createElement('button');
+btnOff.type = 'button';
+btnOff.textContent = 'Отключить дубли';
+btnOff.style.cssText = 'background:#7f1d1d; border:1px solid #ef4444; color:#fecaca; border-radius:4px; padding:2px 6px; font-size:10px; font-weight:700; cursor:pointer; white-space:nowrap;';
+btnOff.onclick = (e) => {
+e.stopPropagation();
+if (typeof mossadDisableDupCheck === 'function') {
+mossadDisableDupCheck(sel.value, parseInt(minInp.value, 10) || 15);
+_infoOpen = false;
+_infoCardEl.style.display = 'none';
+const msgMap = {
+scope: `🚫 Дубли отключены для ${scope.label}`,
+container: '🚫 Дубли отключены для этого контейнера',
+site: `🚫 Дубли отключены для сайта ${rootDomain}`,
+timer: `⏱ Дубли отключены на ${parseInt(minInp.value, 10) || 15} мин`
+};
+showToast(msgMap[sel.value] || '🚫 Поиск дублей отключён');
+}
+};
+rowSel.appendChild(sel);
+rowSel.appendChild(minInp);
+rowSel.appendChild(btnOff);
+dupBox.appendChild(rowSel);
+_infoCardEl.appendChild(dupBox);
+const markNotFound = () => {
+fnEl.style.color = '#6b7280';
+fnEl.title = 'Файл не найден на диске по хэшу (клик — скопировать имя)';
+fnEl.style.cursor = 'pointer';
+fnEl.onclick = (e) => {
+e.stopPropagation();
+try { if (navigator.clipboard) navigator.clipboard.writeText(fn).catch(() => {}); } catch (_) {}
+showToast('📋 Имя скопировано (на диске не найден)');
+};
+dirBtn.disabled = true;
+dirBtn.style.opacity = '0.35';
+dirBtn.style.cursor = 'default';
+dirBtn.title = 'Файл на диске не найден';
+};
+if (typeof checkMediaOnBridge === 'function' && (rec.hash || rec.diskHash)) {
+checkMediaOnBridge({
+hash: rec.hash || '',
+diskHash: rec.diskHash || '',
+size: rec.size || 0,
+diskSize: rec.diskSize || 0,
+filename: '',
+mediaType: rec.type || ''
+}).then(hit => {
+if (!_infoOpen || _currentRecord !== rec) return;
+if (hit && hit.path && !hit.deletedOnDisk) {
+const actualPath = hit.path;
+fnEl.style.color = '#38bdf8';
+fnEl.style.cursor = 'pointer';
+fnEl.style.textDecoration = 'underline';
+fnEl.title = `Открыть файл: ${actualPath}`;
+fnEl.onclick = (e) => {
+e.stopPropagation();
+if (typeof openFileNativeViaBridge === 'function') {
+openFileNativeViaBridge({ ...rec, path: actualPath });
+}
+};
+dirBtn.disabled = false;
+dirBtn.style.opacity = '1';
+dirBtn.style.cursor = 'pointer';
+dirBtn.style.borderColor = '#38bdf8';
+dirBtn.title = `Открыть текущую папку: ${actualPath}`;
+dirBtn.onclick = (e) => {
+e.stopPropagation();
+if (typeof revealFileViaBridge === 'function') {
+revealFileViaBridge({ ...rec, path: actualPath });
+}
+};
+} else {
+markNotFound();
+}
+}).catch(markNotFound);
+} else {
+markNotFound();
+}
+}
 function renderPill() {
 if (!_pillEl) return;
 if (!_matchedPrefix) {
@@ -17662,17 +17972,7 @@ _infoCardEl.style.display = 'none';
 _statusEl.innerHTML = '<span style="color:#10b981; font-weight:800; font-size:14px; line-height:1;" title="Уже скачивался (клик — дата и имя файла)">✓</span>';
 _statusEl.style.cursor = 'pointer';
 if (_infoOpen && _currentRecord) {
-const dt = _currentRecord.date || 'дата неизвестна';
-const fn = _currentRecord.path || _currentRecord.filename || 'unknown';
-_infoCardEl.textContent = '';
-const d1 = document.createElement('div');
-d1.style.cssText = 'color:#9ca3af; font-size:10px;';
-d1.textContent = dt;
-const d2 = document.createElement('div');
-d2.style.cssText = 'color:#f3f4f6; font-weight:600; font-size:11px; word-break:break-all; margin-top:2px;';
-d2.textContent = fn;
-_infoCardEl.appendChild(d1);
-_infoCardEl.appendChild(d2);
+renderDownloadedInfoCard();
 _infoCardEl.style.display = 'block';
 } else {
 _infoCardEl.style.display = 'none';
@@ -17680,7 +17980,10 @@ _infoCardEl.style.display = 'none';
 } else {
 _infoOpen = false;
 _infoCardEl.style.display = 'none';
-const delTitle = (_currentRecord && _currentRecord.deletedOnDisk)
+const sup = (typeof mossadIsDupCheckSuppressed === 'function') ? mossadIsDupCheckSuppressed() : null;
+const delTitle = sup
+? `Поиск дублей отключён (${sup.label}) — клик скачает сразу`
+: (_currentRecord && _currentRecord.deletedOnDisk)
 ? `Скачивался ранее (${_currentRecord.date || ''}), но удалён с диска — клик скачает заново`
 : 'Файл ещё не скачивался — клик скачает';
 const dlLbl = (typeof LH === 'function' ? LH('watchDownload') : '') || '↓ Download';
@@ -17787,29 +18090,21 @@ triggerDownload();
 }
 };
 _infoCardEl = document.createElement('div');
-_infoCardEl.title = 'Клик — открыть папку и скопировать имя файла';
 _infoCardEl.style.cssText = [
 'display:none',
 'position:absolute',
 'top:calc(100% + 6px)',
 'right:0',
-'min-width:210px',
-'max-width:340px',
-'background:rgba(15,23,42,0.96)',
+'min-width:250px',
+'max-width:360px',
+'background:rgba(15,23,42,0.97)',
 'border:1px solid rgba(16,185,129,0.45)',
 'border-radius:8px',
-'padding:7px 10px',
-'box-shadow:0 10px 25px rgba(0,0,0,0.6)',
-'cursor:pointer',
+'padding:8px 10px',
+'box-shadow:0 10px 25px rgba(0,0,0,0.65)',
 'z-index:2147483646'
 ].join(';');
 _infoCardEl.addEventListener('pointerdown', (e) => e.stopPropagation());
-_infoCardEl.onclick = (e) => {
-e.stopPropagation();
-if (_currentRecord && typeof revealFileViaBridge === 'function') {
-revealFileViaBridge(_currentRecord);
-}
-};
 _pillEl.appendChild(_toggleBtn);
 _pillEl.appendChild(_statusEl);
 const mkMiniBtn = () => {

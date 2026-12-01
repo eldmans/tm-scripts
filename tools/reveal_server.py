@@ -372,6 +372,21 @@ def reveal_in_explorer(payload: dict) -> dict:
     return {"ok": True, "found": False, "source": None, "path": str(downloads_dir)}
 
 
+def open_file_native(payload: dict) -> dict:
+    source, rec, _ = resolve_media_record(payload)
+    if rec and rec.get("full_path"):
+        found = Path(rec["full_path"])
+        if found.is_file():
+            if os.name == "nt":
+                os.startfile(str(found))
+            elif os.uname().sysname == "Darwin":
+                subprocess.Popen(["open", str(found)])
+            else:
+                subprocess.Popen(["xdg-open", str(found)])
+            return {"ok": True, "found": True, "source": source, "path": str(found)}
+    return {"ok": False, "found": False, "error": "Файл не найден на диске"}
+
+
 class RevealHandler(BaseHTTPRequestHandler):
     def _send_json(self, code: int, data: dict):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -410,6 +425,9 @@ class RevealHandler(BaseHTTPRequestHandler):
         try:
             if self.path == "/api/reveal_file":
                 self._send_json(200, reveal_in_explorer(payload))
+            elif self.path == "/api/open_file":
+                res = open_file_native(payload)
+                self._send_json(200 if res.get("ok") else 404, res)
             elif self.path == "/api/ensure_folder":
                 res = ensure_downloads_subfolder(payload.get("subfolder") or "")
                 self._send_json(200 if res.get("ok") else 400, res)

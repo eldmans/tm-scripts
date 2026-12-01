@@ -186,7 +186,7 @@
             window.mossadShowPillsIfHidden();
         }
         // v1.4.32: Если проверка истории отключена пользователем — всегда обходим проверку дубликатов
-        if (config && config.checkHistory === false) {
+        if (typeof mossadIsDupCheckSuppressed === 'function' ? mossadIsDupCheckSuppressed() : (config && config.checkHistory === false)) {
             bypassDuplicateCheck = true;
         }
         // v1.3.52: Pinterest — медиа главного пина из PinResource API (асинхронно, кэш по id пина)

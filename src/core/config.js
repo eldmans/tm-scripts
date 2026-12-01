@@ -859,6 +859,104 @@
         return clean;
     }
 
+    function mossadGetCurrentConvScope() {
+        try {
+            const u = new URL(location.href);
+            const conv = u.searchParams.get('conversation') || u.searchParams.get('conv') || '';
+            if (conv) return { type: 'conversation', id: 'conv:' + conv, label: 'conversation ' + conv.slice(0, 8) };
+            if (rootDomain === 'grok.com' && typeof grokCurrentConvId === 'function') {
+                const postM = u.pathname.match(/\/imagine\/post\/([a-f0-9-]{8,})/i);
+                const cid = grokCurrentConvId(postM ? postM[1] : '');
+                if (cid) return { type: 'conversation', id: 'conv:' + cid, label: 'conversation ' + cid.slice(0, 8) };
+            }
+            return { type: 'page', id: 'page:' + u.origin + u.pathname, label: (u.pathname.slice(0, 26) || '/') };
+        } catch (_) {
+            return { type: 'page', id: 'page:' + location.href.split('?')[0], label: '/' };
+        }
+    }
+
+    function mossadIsDupCheckSuppressed(domain = activeSiteKey) {
+        if (config && config.checkHistory === false) {
+            return { reason: 'site', label: `сайта ${domain}` };
+        }
+        try {
+            if (localStorage.getItem('mossad_dup_off_container_v1') === '1') {
+                return { reason: 'container', label: 'этого контейнера' };
+            }
+        } catch (_) {}
+        try {
+            if (typeof GM_getValue === 'function') {
+                const rawScopes = GM_getValue('mossad_dup_off_scopes_' + domain, null);
+                if (rawScopes) {
+                    const arr = typeof rawScopes === 'string' ? JSON.parse(rawScopes) : rawScopes;
+                    const cur = mossadGetCurrentConvScope();
+                    if (Array.isArray(arr) && arr.includes(cur.id)) {
+                        return { reason: 'scope', label: cur.label };
+                    }
+                }
+                const rawUntil = GM_getValue('mossad_dup_off_until_' + domain, 0);
+                const until = Number(rawUntil) || 0;
+                if (until > 0) {
+                    if (Date.now() < until) {
+                        const minsLeft = Math.max(1, Math.ceil((until - Date.now()) / 60000));
+                        return { reason: 'timer', label: `ещё ${minsLeft} мин`, until };
+                    } else {
+                        if (typeof GM_setValue === 'function') GM_setValue('mossad_dup_off_until_' + domain, 0);
+                    }
+                }
+            }
+        } catch (_) {}
+        return null;
+    }
+
+    function mossadDisableDupCheck(mode, minutes = 15, domain = activeSiteKey) {
+        if (mode === 'site') {
+            if (typeof Settings !== 'undefined' && Settings.set) Settings.set('checkHistory', false);
+            const pCb = document.getElementById('mossad-cb-check-history');
+            if (pCb) pCb.checked = false;
+        } else if (mode === 'container') {
+            try { localStorage.setItem('mossad_dup_off_container_v1', '1'); } catch (_) {}
+        } else if (mode === 'scope') {
+            const cur = mossadGetCurrentConvScope();
+            try {
+                if (typeof GM_getValue === 'function' && typeof GM_setValue === 'function') {
+                    const raw = GM_getValue('mossad_dup_off_scopes_' + domain, null);
+                    const arr = (raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : []) || [];
+                    if (!arr.includes(cur.id)) arr.push(cur.id);
+                    GM_setValue('mossad_dup_off_scopes_' + domain, JSON.stringify(arr.slice(-100)));
+                }
+            } catch (_) {}
+        } else if (mode === 'timer') {
+            const mins = Math.max(1, parseInt(minutes, 10) || 15);
+            const until = Date.now() + mins * 60000;
+            try { if (typeof GM_setValue === 'function') GM_setValue('mossad_dup_off_until_' + domain, until); } catch (_) {}
+        }
+        try { window.dispatchEvent(new CustomEvent('mossad:check-history-changed')); } catch (_) {}
+    }
+
+    function mossadClearDupSuppression(domain = activeSiteKey) {
+        try { localStorage.removeItem('mossad_dup_off_container_v1'); } catch (_) {}
+        try {
+            if (typeof GM_getValue === 'function' && typeof GM_setValue === 'function') {
+                GM_setValue('mossad_dup_off_until_' + domain, 0);
+                const raw = GM_getValue('mossad_dup_off_scopes_' + domain, null);
+                if (raw) {
+                    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw;
+                    const cur = mossadGetCurrentConvScope();
+                    if (Array.isArray(arr)) {
+                        GM_setValue('mossad_dup_off_scopes_' + domain, JSON.stringify(arr.filter(x => x !== cur.id)));
+                    }
+                }
+            }
+        } catch (_) {}
+        if (config && config.checkHistory === false && typeof Settings !== 'undefined' && Settings.set) {
+            Settings.set('checkHistory', true);
+            const pCb = document.getElementById('mossad-cb-check-history');
+            if (pCb) pCb.checked = true;
+        }
+        try { window.dispatchEvent(new CustomEvent('mossad:check-history-changed')); } catch (_) {}
+    }
+
     function mossadGetSiteNotes(domain = activeSiteKey) {
         try {
             if (typeof GM_getValue === 'function') {

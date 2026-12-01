@@ -567,7 +567,7 @@
     }
 
     async function checkFileInHistory(hash, mediaUrl, postUrl, mediaType = null) {
-        if (typeof config !== 'undefined' && config && config.checkHistory === false) return null;
+        if (typeof mossadIsDupCheckSuppressed === 'function' ? mossadIsDupCheckSuppressed() : (typeof config !== 'undefined' && config && config.checkHistory === false)) return null;
         let resolvedSize = 0;
         let memoryMatch = null;
         const pickHash = (h, sz) => {
@@ -790,6 +790,43 @@
         }
     }
     window.revealFileViaBridge = revealFileViaBridge;
+
+    function openFileNativeViaBridge(recordOrPath) {
+        const rec = (typeof recordOrPath === 'string') ? { path: recordOrPath } : (recordOrPath || {});
+        if (typeof GM_xmlhttpRequest !== 'function') {
+            showToast('❌ GM_xmlhttpRequest недоступен', true);
+            return;
+        }
+        GM_xmlhttpRequest({
+            method: 'POST',
+            url: 'http://127.0.0.1:5998/api/open_file',
+            headers: { 'Content-Type': 'application/json' },
+            data: JSON.stringify({
+                path: rec.path || '',
+                filename: rec.filename || '',
+                hash: rec.hash || '',
+                diskHash: rec.diskHash || '',
+                size: rec.size || 0,
+                diskSize: rec.diskSize || 0
+            }),
+            timeout: 2500,
+            onload: (res) => {
+                try {
+                    const data = JSON.parse(res.responseText || '{}');
+                    if (res.status >= 200 && res.status < 300 && data.ok) {
+                        showToast(`▶ Открыт файл: ${data.path || rec.filename || ''}`, false, 2500);
+                        return;
+                    }
+                    showToast('❌ ' + (data.error || 'Файл не найден на диске'), true, 3000);
+                } catch (_) {
+                    showToast('❌ Ошибка ответа моста 5998', true, 3000);
+                }
+            },
+            onerror: () => showToast('❌ Запустите tools/START_REVEAL_SERVER.bat (мост 5998)', true, 3500),
+            ontimeout: () => showToast('❌ Таймаут моста 5998', true, 3000)
+        });
+    }
+    window.openFileNativeViaBridge = openFileNativeViaBridge;
 
     /**
      * Показывает компактное Glassmorphic-уведомление справа под виджетом

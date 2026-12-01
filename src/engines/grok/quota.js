@@ -466,14 +466,37 @@
                     if (_updClickTimer) { clearTimeout(_updClickTimer); _updClickTimer = null; }
                     if (typeof window.mossadOpenUpdateTab === 'function') window.mossadOpenUpdateTab();
                 };
+                let _updBlinkTimer = null;
                 window.addEventListener('mossad:update-state-changed', (ev) => {
                     const st = ev && ev.detail && ev.detail.state;
-                    if (st === 'turbo' || st === 'update') {
-                        updBtn.style.borderColor = '#ef4444';
-                        updBtn.style.background = 'rgba(239,68,68,0.28)';
+                    if (_updBlinkTimer) { clearInterval(_updBlinkTimer); _updBlinkTimer = null; }
+                    if (st === 'available') {
+                        let on = true;
+                        const paint = () => {
+                            updBtn.style.borderColor = on ? '#ef4444' : '#38bdf8';
+                            updBtn.style.background = on ? 'rgba(239,68,68,0.4)' : 'rgba(56,189,248,0.4)';
+                            updBtn.style.boxShadow = on ? '0 0 12px rgba(239,68,68,0.8)' : '0 0 12px rgba(56,189,248,0.8)';
+                            updBtn.style.opacity = '1';
+                            updBtn.style.filter = 'none';
+                            updBtn.style.transform = 'none';
+                            on = !on;
+                        };
+                        paint();
+                        _updBlinkTimer = setInterval(paint, 380);
+                    } else if (st === 'turbo') {
+                        updBtn.style.borderColor = 'rgba(75,85,99,0.4)';
+                        updBtn.style.background = 'rgba(17,24,39,0.65)';
+                        updBtn.style.boxShadow = 'inset 0 2px 4px rgba(0,0,0,0.8)';
+                        updBtn.style.opacity = '0.45';
+                        updBtn.style.filter = 'grayscale(1)';
+                        updBtn.style.transform = 'translateY(1px)';
                     } else {
                         updBtn.style.borderColor = 'rgba(75,85,99,0.65)';
                         updBtn.style.background = 'rgba(17,24,39,0.88)';
+                        updBtn.style.boxShadow = '0 4px 16px rgba(0,0,0,0.5)';
+                        updBtn.style.opacity = '1';
+                        updBtn.style.filter = 'none';
+                        updBtn.style.transform = 'none';
                     }
                 });
                 _grokPillsWrapEl.appendChild(updBtn);

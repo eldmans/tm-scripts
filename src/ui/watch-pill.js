@@ -84,6 +84,153 @@
             _tagBtn.title = rawTag ? `Тег вкладки (до F5): ${tagDisplay} — клик изменить` : 'Задать временный тег имени файла (до перезагрузки)';
         }
 
+        function renderDownloadedInfoCard() {
+            if (!_infoCardEl || !_currentRecord) return;
+            const rec = _currentRecord;
+            const dt = rec.date || 'дата неизвестна';
+            const fn = rec.path || rec.filename || 'unknown';
+            _infoCardEl.textContent = '';
+
+            const d1 = document.createElement('div');
+            d1.style.cssText = 'color:#9ca3af; font-size:10px; margin-bottom:3px;';
+            d1.textContent = dt;
+
+            const fileRow = document.createElement('div');
+            fileRow.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:6px;';
+
+            const fnEl = document.createElement('span');
+            fnEl.style.cssText = 'flex:1; min-width:0; color:#6b7280; font-weight:600; font-size:11px; word-break:break-all; cursor:default;';
+            fnEl.textContent = fn;
+            fnEl.title = 'Поиск файла на диске по хэшу...';
+
+            const dirBtn = document.createElement('button');
+            dirBtn.type = 'button';
+            dirBtn.textContent = '📂';
+            dirBtn.disabled = true;
+            dirBtn.title = 'Поиск папки...';
+            dirBtn.style.cssText = 'background:#1f2937; border:1px solid #374151; border-radius:4px; color:#93c5fd; padding:2px 5px; font-size:12px; line-height:1; opacity:0.35; cursor:default; flex:none;';
+
+            fileRow.appendChild(fnEl);
+            fileRow.appendChild(dirBtn);
+            _infoCardEl.appendChild(d1);
+            _infoCardEl.appendChild(fileRow);
+
+            // Разделитель и блок «Отключить поиск дублей»
+            const sep = document.createElement('div');
+            sep.style.cssText = 'border-top:1px solid #374151; margin:6px 0;';
+            _infoCardEl.appendChild(sep);
+
+            const dupBox = document.createElement('div');
+            dupBox.style.cssText = 'display:flex; flex-direction:column; gap:4px;';
+            const scope = (typeof mossadGetCurrentConvScope === 'function') ? mossadGetCurrentConvScope() : { type: 'page', label: '/' };
+
+            const rowSel = document.createElement('div');
+            rowSel.style.cssText = 'display:flex; gap:4px; align-items:center;';
+
+            const sel = document.createElement('select');
+            sel.style.cssText = 'flex:1; min-width:0; background:#1f2937; border:1px solid #374151; color:#e5e7eb; border-radius:4px; padding:2px 4px; font-size:10px;';
+            sel.innerHTML = `
+                <option value="scope">Для этого ${scope.label}</option>
+                <option value="container">Для этого контейнера</option>
+                <option value="site">Для сайта ${rootDomain}</option>
+                <option value="timer">На время (мин):</option>
+            `;
+
+            const minInp = document.createElement('input');
+            minInp.type = 'number';
+            minInp.min = '1';
+            minInp.max = '1440';
+            minInp.value = '15';
+            minInp.style.cssText = 'display:none; width:42px; background:#1f2937; border:1px solid #374151; color:#fff; border-radius:4px; padding:2px 4px; font-size:10px; text-align:center;';
+
+            sel.onchange = () => {
+                minInp.style.display = sel.value === 'timer' ? 'inline-block' : 'none';
+            };
+
+            const btnOff = document.createElement('button');
+            btnOff.type = 'button';
+            btnOff.textContent = 'Отключить дубли';
+            btnOff.style.cssText = 'background:#7f1d1d; border:1px solid #ef4444; color:#fecaca; border-radius:4px; padding:2px 6px; font-size:10px; font-weight:700; cursor:pointer; white-space:nowrap;';
+            btnOff.onclick = (e) => {
+                e.stopPropagation();
+                if (typeof mossadDisableDupCheck === 'function') {
+                    mossadDisableDupCheck(sel.value, parseInt(minInp.value, 10) || 15);
+                    _infoOpen = false;
+                    _infoCardEl.style.display = 'none';
+                    const msgMap = {
+                        scope: `🚫 Дубли отключены для ${scope.label}`,
+                        container: '🚫 Дубли отключены для этого контейнера',
+                        site: `🚫 Дубли отключены для сайта ${rootDomain}`,
+                        timer: `⏱ Дубли отключены на ${parseInt(minInp.value, 10) || 15} мин`
+                    };
+                    showToast(msgMap[sel.value] || '🚫 Поиск дублей отключён');
+                }
+            };
+
+            rowSel.appendChild(sel);
+            rowSel.appendChild(minInp);
+            rowSel.appendChild(btnOff);
+            dupBox.appendChild(rowSel);
+            _infoCardEl.appendChild(dupBox);
+
+            // Поиск реального файла на диске по хэшу (без имени!)
+            const markNotFound = () => {
+                fnEl.style.color = '#6b7280';
+                fnEl.title = 'Файл не найден на диске по хэшу (клик — скопировать имя)';
+                fnEl.style.cursor = 'pointer';
+                fnEl.onclick = (e) => {
+                    e.stopPropagation();
+                    try { if (navigator.clipboard) navigator.clipboard.writeText(fn).catch(() => {}); } catch (_) {}
+                    showToast('📋 Имя скопировано (на диске не найден)');
+                };
+                dirBtn.disabled = true;
+                dirBtn.style.opacity = '0.35';
+                dirBtn.style.cursor = 'default';
+                dirBtn.title = 'Файл на диске не найден';
+            };
+
+            if (typeof checkMediaOnBridge === 'function' && (rec.hash || rec.diskHash)) {
+                checkMediaOnBridge({
+                    hash: rec.hash || '',
+                    diskHash: rec.diskHash || '',
+                    size: rec.size || 0,
+                    diskSize: rec.diskSize || 0,
+                    filename: '',
+                    mediaType: rec.type || ''
+                }).then(hit => {
+                    if (!_infoOpen || _currentRecord !== rec) return;
+                    if (hit && hit.path && !hit.deletedOnDisk) {
+                        const actualPath = hit.path;
+                        fnEl.style.color = '#38bdf8';
+                        fnEl.style.cursor = 'pointer';
+                        fnEl.style.textDecoration = 'underline';
+                        fnEl.title = `Открыть файл: ${actualPath}`;
+                        fnEl.onclick = (e) => {
+                            e.stopPropagation();
+                            if (typeof openFileNativeViaBridge === 'function') {
+                                openFileNativeViaBridge({ ...rec, path: actualPath });
+                            }
+                        };
+                        dirBtn.disabled = false;
+                        dirBtn.style.opacity = '1';
+                        dirBtn.style.cursor = 'pointer';
+                        dirBtn.style.borderColor = '#38bdf8';
+                        dirBtn.title = `Открыть текущую папку: ${actualPath}`;
+                        dirBtn.onclick = (e) => {
+                            e.stopPropagation();
+                            if (typeof revealFileViaBridge === 'function') {
+                                revealFileViaBridge({ ...rec, path: actualPath });
+                            }
+                        };
+                    } else {
+                        markNotFound();
+                    }
+                }).catch(markNotFound);
+            } else {
+                markNotFound();
+            }
+        }
+
         function renderPill() {
             if (!_pillEl) return;
             if (!_matchedPrefix) {
@@ -112,17 +259,7 @@
                 _statusEl.innerHTML = '<span style="color:#10b981; font-weight:800; font-size:14px; line-height:1;" title="Уже скачивался (клик — дата и имя файла)">✓</span>';
                 _statusEl.style.cursor = 'pointer';
                 if (_infoOpen && _currentRecord) {
-                    const dt = _currentRecord.date || 'дата неизвестна';
-                    const fn = _currentRecord.path || _currentRecord.filename || 'unknown';
-                    _infoCardEl.textContent = '';
-                    const d1 = document.createElement('div');
-                    d1.style.cssText = 'color:#9ca3af; font-size:10px;';
-                    d1.textContent = dt;
-                    const d2 = document.createElement('div');
-                    d2.style.cssText = 'color:#f3f4f6; font-weight:600; font-size:11px; word-break:break-all; margin-top:2px;';
-                    d2.textContent = fn;
-                    _infoCardEl.appendChild(d1);
-                    _infoCardEl.appendChild(d2);
+                    renderDownloadedInfoCard();
                     _infoCardEl.style.display = 'block';
                 } else {
                     _infoCardEl.style.display = 'none';
@@ -130,9 +267,12 @@
             } else {
                 _infoOpen = false;
                 _infoCardEl.style.display = 'none';
-                const delTitle = (_currentRecord && _currentRecord.deletedOnDisk)
-                    ? `Скачивался ранее (${_currentRecord.date || ''}), но удалён с диска — клик скачает заново`
-                    : 'Файл ещё не скачивался — клик скачает';
+                const sup = (typeof mossadIsDupCheckSuppressed === 'function') ? mossadIsDupCheckSuppressed() : null;
+                const delTitle = sup
+                    ? `Поиск дублей отключён (${sup.label}) — клик скачает сразу`
+                    : (_currentRecord && _currentRecord.deletedOnDisk)
+                        ? `Скачивался ранее (${_currentRecord.date || ''}), но удалён с диска — клик скачает заново`
+                        : 'Файл ещё не скачивался — клик скачает';
                 const dlLbl = (typeof LH === 'function' ? LH('watchDownload') : '') || '↓ Download';
                 _statusEl.innerHTML = `<span style="background:linear-gradient(135deg,#2563eb,#0ea5e9); color:#ffffff; font-weight:700; font-size:11px; padding:2px 7px; border-radius:9999px; box-shadow:0 0 8px rgba(37,99,235,0.55); display:inline-flex; align-items:center; gap:3px;" title="${delTitle}">${dlLbl}</span>`;
                 _statusEl.style.cursor = 'pointer';
@@ -251,29 +391,21 @@
             };
 
             _infoCardEl = document.createElement('div');
-            _infoCardEl.title = 'Клик — открыть папку и скопировать имя файла';
             _infoCardEl.style.cssText = [
                 'display:none',
                 'position:absolute',
                 'top:calc(100% + 6px)',
                 'right:0',
-                'min-width:210px',
-                'max-width:340px',
-                'background:rgba(15,23,42,0.96)',
+                'min-width:250px',
+                'max-width:360px',
+                'background:rgba(15,23,42,0.97)',
                 'border:1px solid rgba(16,185,129,0.45)',
                 'border-radius:8px',
-                'padding:7px 10px',
-                'box-shadow:0 10px 25px rgba(0,0,0,0.6)',
-                'cursor:pointer',
+                'padding:8px 10px',
+                'box-shadow:0 10px 25px rgba(0,0,0,0.65)',
                 'z-index:2147483646'
             ].join(';');
             _infoCardEl.addEventListener('pointerdown', (e) => e.stopPropagation());
-            _infoCardEl.onclick = (e) => {
-                e.stopPropagation();
-                if (_currentRecord && typeof revealFileViaBridge === 'function') {
-                    revealFileViaBridge(_currentRecord);
-                }
-            };
 
             _pillEl.appendChild(_toggleBtn);
             _pillEl.appendChild(_statusEl);

@@ -234,11 +234,13 @@
         btnUpdate.style.cssText = `background: #18202f; border: 1px solid rgba(255,255,255,0.06); border-radius: 6px; color: #64748b; opacity: 0.55; cursor: pointer; font-size: 13px; padding: 4px 10px; min-width: 32px; transition: all 0.3s ease; text-align: center;`;
 
         let _turboUpdateCheck = false;
+        let _updateAvailable = false;
         let _turboTimeoutId = null;
+        let _updateBlinkTimer = null;
         let _updateCheckInProgress = false;
         let _progressiveStep = 0;
-        // Прогрессивные интервалы проверки: 5с, 10с, 15с, 20с, 30с, 45с, 60с, 90с, 120с
-        const PROGRESSIVE_DELAYS = [5000, 10000, 15000, 20000, 30000, 45000, 60000, 90000, 120000];
+        // Проверка каждые 10 секунд в течение 1 минуты (6 попыток)
+        const PROGRESSIVE_DELAYS = [10000, 10000, 10000, 10000, 10000, 10000];
 
         function stopTurboMode(notify = false) {
             _turboUpdateCheck = false;
@@ -247,10 +249,12 @@
                 clearTimeout(_turboTimeoutId);
                 _turboTimeoutId = null;
             }
-            setUpdateBtnState('idle');
-            try { window.dispatchEvent(new CustomEvent('mossad:update-state-changed', { detail: { state: 'idle' } })); } catch (_) {}
+            if (!_updateAvailable) {
+                setUpdateBtnState('idle');
+                try { window.dispatchEvent(new CustomEvent('mossad:update-state-changed', { detail: { state: 'idle' } })); } catch (_) {}
+            }
             if (notify) {
-                showToast('⚪ Ожидание обновления завершено.');
+                showToast('⚪ Новой версии не найдено (1 мин).');
             }
         }
 
@@ -278,11 +282,12 @@
             if (_turboUpdateCheck) {
                 stopTurboMode(false);
             }
+            _updateAvailable = false;
             _turboUpdateCheck = true;
             _progressiveStep = 0;
             setUpdateBtnState('turbo');
             try { window.dispatchEvent(new CustomEvent('mossad:update-state-changed', { detail: { state: 'turbo' } })); } catch (_) {}
-            showToast('🟢 Ожидание обновления: 5с, 10с, 15с... до 2 мин. При выходе релиза сразу откроется установка.');
+            showToast('⏳ Проверяем обновление каждые 10 сек (1 мин)...');
             checkRemoteVersion((hasUpdate) => {
                 if (!hasUpdate && _turboUpdateCheck) {
                     scheduleNextProgressiveCheck();
@@ -302,7 +307,7 @@
         }
 
         window.mossadOpenUpdateTab = openUpdateTab;
-        window.mossadGetUpdateTurboActive = () => _turboUpdateCheck;
+        window.mossadGetUpdateTurboActive = () => _updateAvailable;
 
         window.mossadCheckOrWaitUpdate = function() {
             showToast('🔍 Проверяем обновления на GitHub...');
@@ -336,20 +341,40 @@
 
         function setUpdateBtnState(state) {
             if (!btnUpdate || !btnUpdate.isConnected) return;
-            if (state === 'turbo') {
-                btnUpdate.style.background = 'rgba(16, 185, 129, 0.2)';
-                btnUpdate.style.color = '#10b981';
-                btnUpdate.style.border = '1px solid #10b981';
-                btnUpdate.style.boxShadow = '0 0 10px rgba(16, 185, 129, 0.4)';
-                btnUpdate.style.opacity = '1';
-                btnUpdate.title = '🟢 Ожидание обновления (прогрессивный интервал). ПКМ — отменить, ЛКМ — открыть скрипт сейчас';
+            if (_updateBlinkTimer) { clearInterval(_updateBlinkTimer); _updateBlinkTimer = null; }
+            if (state === 'available') {
+                let on = true;
+                const paint = () => {
+                    btnUpdate.style.background = on ? 'rgba(239,68,68,0.35)' : 'rgba(56,189,248,0.35)';
+                    btnUpdate.style.color = '#ffffff';
+                    btnUpdate.style.border = on ? '1px solid #ef4444' : '1px solid #38bdf8';
+                    btnUpdate.style.boxShadow = on ? '0 0 12px rgba(239,68,68,0.75)' : '0 0 12px rgba(56,189,248,0.75)';
+                    btnUpdate.style.opacity = '1';
+                    btnUpdate.style.filter = 'none';
+                    btnUpdate.style.transform = 'none';
+                    on = !on;
+                };
+                paint();
+                _updateBlinkTimer = setInterval(paint, 380);
+                btnUpdate.title = '🎉 Доступна новая версия! Клик — установить';
+            } else if (state === 'turbo') {
+                btnUpdate.style.background = '#111827';
+                btnUpdate.style.color = '#6b7280';
+                btnUpdate.style.border = '1px solid rgba(255, 255, 255, 0.05)';
+                btnUpdate.style.boxShadow = 'inset 0 2px 5px rgba(0, 0, 0, 0.75)';
+                btnUpdate.style.opacity = '0.45';
+                btnUpdate.style.filter = 'grayscale(0.85)';
+                btnUpdate.style.transform = 'translateY(1px)';
+                btnUpdate.title = '⏳ Проверка обновления каждые 10с (1 мин). ПКМ — отменить';
             } else {
                 btnUpdate.style.background = '#18202f';
                 btnUpdate.style.color = '#64748b';
                 btnUpdate.style.border = '1px solid rgba(255, 255, 255, 0.06)';
                 btnUpdate.style.boxShadow = 'none';
                 btnUpdate.style.opacity = '0.55';
-                btnUpdate.title = `MOSSAD v${SCRIPT_VERSION}\nЛКМ — сразу обновить (в новой вкладке)\nПКМ / Ctrl+Shift+F5 — ждать релиз (5с..120с)`;
+                btnUpdate.style.filter = 'none';
+                btnUpdate.style.transform = 'none';
+                btnUpdate.title = `MOSSAD v${SCRIPT_VERSION}\nЛКМ — сразу обновить (в новой вкладке)\nПКМ / Ctrl+Shift+F5 — искать релиз (каждые 10с, 1 мин)`;
             }
         }
         setUpdateBtnState('idle');
@@ -381,9 +406,12 @@
                     const remoteVer = m[1].trim();
                     hasUpdate = isNewerVersion(remoteVer, SCRIPT_VERSION);
                     if (hasUpdate) {
+                        _updateAvailable = true;
                         stopTurboMode(false);
-                        showToast(`🎉 Найдена v${remoteVer}! Открываем установку в новой вкладке...`);
-                        openUpdateTab();
+                        setUpdateBtnState('available');
+                        try { window.dispatchEvent(new CustomEvent('mossad:update-state-changed', { detail: { state: 'available', version: remoteVer } })); } catch (_) {}
+                        try { if (typeof mossadBeep === 'function') mossadBeep('done'); } catch (_) {}
+                        showToast(`🎉 Найдена v${remoteVer}! Нажмите мигающую кнопку для установки`, false, 6000);
                     }
                 }
                 if (typeof callback === 'function') callback(hasUpdate);

@@ -141,7 +141,7 @@
             return true;
         }
 
-        if (config && config.checkHistory === false) {
+        if (typeof mossadIsDupCheckSuppressed === 'function' ? mossadIsDupCheckSuppressed() : (config && config.checkHistory === false)) {
             bypassDuplicateCheck = true;
         }
 
