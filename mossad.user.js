@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.45
+// @version      1.4.46
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.45';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.46';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -4037,6 +4037,38 @@ return false;
 }
 window.isPostUrlSpecific = isPostUrlSpecific;
 const _sessionMediaMetaCache = new Map();
+const META_SS_KEY = 'mossad_meta_cache_v1';
+const META_SS_TTL_MS = 3600 * 1000;
+function _getPersistedMeta(mediaUrl) {
+if (!mediaUrl || mediaUrl.startsWith('blob:') || mediaUrl.startsWith('data:')) return null;
+try {
+const cu = cleanMediaUrl(mediaUrl);
+if (!cu) return null;
+const raw = sessionStorage.getItem(META_SS_KEY);
+if (!raw) return null;
+const map = JSON.parse(raw);
+const item = map && map[cu];
+if (item && item.h && (Date.now() - (item.ts || 0)) < META_SS_TTL_MS) {
+return { hash: item.h, size: item.s || 0 };
+}
+} catch (_) {}
+return null;
+}
+function _setPersistedMeta(mediaUrl, meta) {
+if (!mediaUrl || !meta || !meta.hash || mediaUrl.startsWith('blob:') || mediaUrl.startsWith('data:')) return;
+try {
+const cu = cleanMediaUrl(mediaUrl);
+if (!cu) return;
+const raw = sessionStorage.getItem(META_SS_KEY);
+const map = (raw ? JSON.parse(raw) : {}) || {};
+map[cu] = { h: meta.hash, s: meta.size || 0, ts: Date.now() };
+const keys = Object.keys(map);
+if (keys.length > 400) {
+for (let i = 0; i < keys.length - 400; i++) delete map[keys[i]];
+}
+sessionStorage.setItem(META_SS_KEY, JSON.stringify(map));
+} catch (_) {}
+}
 function _parseTotalSizeFromHeaders(headersStr, fallbackLen) {
 try {
 const hs = String(headersStr || '');
@@ -4051,6 +4083,11 @@ async function resolveMediaMeta(mediaUrl) {
 if (!mediaUrl || typeof mediaUrl !== 'string') return { hash: null, size: 0 };
 if (_sessionMediaMetaCache.has(mediaUrl)) {
 return _sessionMediaMetaCache.get(mediaUrl);
+}
+const persisted = _getPersistedMeta(mediaUrl);
+if (persisted) {
+_sessionMediaMetaCache.set(mediaUrl, persisted);
+return persisted;
 }
 try {
 if (mediaUrl.startsWith('data:') || mediaUrl.startsWith('blob:')) {
@@ -4085,7 +4122,10 @@ const sliceBlob = res.response.slice(0, 65536);
 const hash = await computeSHA256(sliceBlob);
 const size = _parseTotalSizeFromHeaders(res.responseHeaders, res.status === 200 ? res.response.size : 0);
 const meta = { hash, size };
-if (hash) _sessionMediaMetaCache.set(mediaUrl, meta);
+if (hash) {
+_sessionMediaMetaCache.set(mediaUrl, meta);
+_setPersistedMeta(mediaUrl, meta);
+}
 resolve(meta);
 } catch (_) {
 resolve({ hash: null, size: 0 });
@@ -4169,7 +4209,9 @@ if (isVid) _videoHashes.add(record.diskHash);
 else _photoHashes.add(record.diskHash);
 }
 const isHfDomain = (d) => d && (d.includes('huggingface') || d.includes('hf.space'));
-if (record.url && !isHfDomain(record.domain)) {
+const isEphemeralUrl = (u) => !u || u.startsWith('blob:') || u.startsWith('data:');
+const isGenericPageUrl = record.url && record.postUrl && record.url === record.postUrl && !isPostUrlSpecific(record.url);
+if (record.url && !isHfDomain(record.domain) && !isEphemeralUrl(record.url) && !isGenericPageUrl) {
 _cachedUrls.set(record.url, record);
 const cu = cleanMediaUrl(record.url);
 if (cu) _cachedCleanUrls.set(cu, record);
