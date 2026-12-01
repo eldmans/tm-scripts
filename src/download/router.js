@@ -182,6 +182,9 @@
     let _activeDuplicateRecord = null;
 
     function triggerDownload(bypassDuplicateCheck = false, duplicateRecord = null, onDoneCallback = null, presetMedia = null) {
+        if (typeof window.mossadShowPillsIfHidden === 'function') {
+            window.mossadShowPillsIfHidden();
+        }
         // v1.4.32: Если проверка истории отключена пользователем — всегда обходим проверку дубликатов
         if (config && config.checkHistory === false) {
             bypassDuplicateCheck = true;

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.41
+// @version      1.4.42
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.41';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.42';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -13223,6 +13223,9 @@ isInput: Boolean(media && media.isInput),
 }
 let _activeDuplicateRecord = null;
 function triggerDownload(bypassDuplicateCheck = false, duplicateRecord = null, onDoneCallback = null, presetMedia = null) {
+if (typeof window.mossadShowPillsIfHidden === 'function') {
+window.mossadShowPillsIfHidden();
+}
 if (config && config.checkHistory === false) {
 bypassDuplicateCheck = true;
 }
@@ -15968,6 +15971,19 @@ btnTogglePills.title = 'Скрыть / показать верхние плаш�
 btnTogglePills.style.cssText = `background: transparent; border: none; color: #6b7280; cursor: pointer; font-size: 10px; padding: 2px 4px; line-height: 1; transition: color 0.2s;`;
 btnTogglePills.onmouseenter = () => { btnTogglePills.style.color = '#38bdf8'; };
 btnTogglePills.onmouseleave = () => { btnTogglePills.style.color = '#6b7280'; };
+window.mossadShowPillsIfHidden = function() {
+if (!_pillsHidden) return;
+_pillsHidden = false;
+if (typeof mossadSetPillsHidden === 'function') mossadSetPillsHidden(false);
+else sessionStorage.setItem('mossad_grok_pills_hidden', 'false');
+btnTogglePills.textContent = '◀';
+if (typeof window.checkMossadPillsWrapVisibility === 'function') {
+window.checkMossadPillsWrapVisibility();
+} else {
+const wrap = document.getElementById('mossad-grok-pills-wrap');
+if (wrap) wrap.style.display = 'inline-flex';
+}
+};
 btnTogglePills.onclick = (e) => {
 e.stopPropagation();
 _pillsHidden = !_pillsHidden;

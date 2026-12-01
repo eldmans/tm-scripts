@@ -125,6 +125,20 @@
         btnTogglePills.style.cssText = `background: transparent; border: none; color: #6b7280; cursor: pointer; font-size: 10px; padding: 2px 4px; line-height: 1; transition: color 0.2s;`;
         btnTogglePills.onmouseenter = () => { btnTogglePills.style.color = '#38bdf8'; };
         btnTogglePills.onmouseleave = () => { btnTogglePills.style.color = '#6b7280'; };
+        window.mossadShowPillsIfHidden = function() {
+            if (!_pillsHidden) return;
+            _pillsHidden = false;
+            if (typeof mossadSetPillsHidden === 'function') mossadSetPillsHidden(false);
+            else sessionStorage.setItem('mossad_grok_pills_hidden', 'false');
+            btnTogglePills.textContent = '◀';
+            if (typeof window.checkMossadPillsWrapVisibility === 'function') {
+                window.checkMossadPillsWrapVisibility();
+            } else {
+                const wrap = document.getElementById('mossad-grok-pills-wrap');
+                if (wrap) wrap.style.display = 'inline-flex';
+            }
+        };
+
         btnTogglePills.onclick = (e) => {
             e.stopPropagation();
             _pillsHidden = !_pillsHidden;
