@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.54
+// @version      1.4.55
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.54';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.55';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -10412,11 +10412,11 @@ const fullText = (document.body?.innerText || '').toLowerCase();
 const headerEl = document.querySelector('header, nav, [class*="header"], [data-testid*="top"]');
 const headerText = headerEl ? headerEl.innerText.toLowerCase() : '';
 const blob = headerText + '\n' + fullText;
-if (/supergrok|grok\s*heavy/.test(blob)) return 'super';
-if (cachedUsage && typeof cachedUsage.usagePercent === 'number') {
-return 'super';
-}
-if (blob.includes('premium+') || blob.includes('premium plus') || /\bpremium\b/.test(headerText)) {
+const headerClean = headerText.replace(/(?:upgrade\s+to|get|try|subscribe\s+to|перейти\s+на)\s+super\s*grok/gi, '');
+const blobClean = (headerClean + '\n' + fullText).replace(/(?:upgrade\s+to|get|try|subscribe\s+to|перейти\s+на)\s+super\s*grok/gi, '');
+const planStr = String(cachedUsage?.subscriptionTier || cachedUsage?.plan || cachedUsage?.tier || '').toLowerCase();
+if (/super/.test(planStr) || /supergrok|grok\s*heavy/.test(headerClean)) return 'super';
+if (/premium/.test(planStr) || blobClean.includes('premium+') || blobClean.includes('premium plus') || /\bpremium\b/.test(headerClean)) {
 return 'premium';
 }
 const loginBtn = document.querySelector(
@@ -10533,6 +10533,44 @@ e.stopPropagation();
 toggleGrokPillsCompact();
 });
 document.body.appendChild(_grokPillsWrapEl);
+const updBtn = document.createElement('button');
+updBtn.id = 'mossad-pills-update-btn';
+updBtn.type = 'button';
+updBtn.textContent = '🌐';
+const curVer = (typeof SCRIPT_VERSION !== 'undefined' ? SCRIPT_VERSION : (typeof GM_info !== 'undefined' && GM_info.script ? GM_info.script.version : '')) || '';
+updBtn.title = `MOSSAD v${curVer} — 1 клик: проверить/ждать · 2 клика или по красному: обновить сразу`;
+updBtn.style.cssText = 'order:50; background:rgba(17,24,39,0.88); border:1px solid rgba(75,85,99,0.65); border-radius:9999px; color:#e5e7eb; cursor:pointer; font-size:11px; line-height:1; width:22px; height:22px; padding:0; display:inline-flex; align-items:center; justify-content:center; box-shadow:0 4px 16px rgba(0,0,0,0.5); transition:all 0.2s;';
+updBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+let _updClickTimer = null;
+updBtn.onclick = (e) => {
+e.stopPropagation();
+if (typeof window.mossadGetUpdateTurboActive === 'function' && window.mossadGetUpdateTurboActive()) {
+if (typeof window.mossadOpenUpdateTab === 'function') window.mossadOpenUpdateTab();
+return;
+}
+if (_updClickTimer) clearTimeout(_updClickTimer);
+_updClickTimer = setTimeout(() => {
+_updClickTimer = null;
+if (typeof window.mossadCheckOrWaitUpdate === 'function') window.mossadCheckOrWaitUpdate();
+}, 230);
+};
+updBtn.ondblclick = (e) => {
+e.preventDefault();
+e.stopPropagation();
+if (_updClickTimer) { clearTimeout(_updClickTimer); _updClickTimer = null; }
+if (typeof window.mossadOpenUpdateTab === 'function') window.mossadOpenUpdateTab();
+};
+window.addEventListener('mossad:update-state-changed', (ev) => {
+const st = ev && ev.detail && ev.detail.state;
+if (st === 'turbo' || st === 'update') {
+updBtn.style.borderColor = '#ef4444';
+updBtn.style.background = 'rgba(239,68,68,0.28)';
+} else {
+updBtn.style.borderColor = 'rgba(75,85,99,0.65)';
+updBtn.style.background = 'rgba(17,24,39,0.88)';
+}
+});
+_grokPillsWrapEl.appendChild(updBtn);
 const triBtn = document.createElement('button');
 triBtn.id = 'mossad-pills-menu-tri';
 triBtn.type = 'button';
@@ -10947,6 +10985,14 @@ const total = hist.length;
 const cur = total > 0 ? (_grokSlideHistIndex >= 0 ? _grokSlideHistIndex + 1 : total) : 0;
 showToast(`🎞 Слайд в истории: ${cur || '-'} из ${total || '-'}`);
 });
+_grokHistoryPillEl.addEventListener('dblclick', (e) => {
+e.preventDefault();
+e.stopPropagation();
+if (typeof window.mossadOpenUpdateTab === 'function') {
+showToast('🚀 Открываем обновление скрипта...');
+window.mossadOpenUpdateTab();
+}
+});
 wrap.appendChild(_grokHistoryPillEl);
 }
 _grokHistoryPillEl.style.display = 'inline-flex';
@@ -10972,7 +11018,7 @@ _grokHistoryPillEl.innerHTML = `<span style="color:#10b981;font-weight:700;">${c
 } else {
 _grokHistoryPillEl.innerHTML = `<span style="color:#10b981;font-weight:700;">${cur || '-'}</span><span style="color:#6b7280;margin:0 2px;"> / </span><span style="color:#9ca3af;">${total || '-'}</span>`;
 }
-_grokHistoryPillEl.title = `Слайд-шоу:\nПозиция: ${cur || '-'} из ${total || '-'}\nAlt+1 — первый слайд плейлиста\nAlt+2 — шаг назад в показе\nAlt+3 — шаг вперёд в показе\nAlt+4 — последний слайд плейлиста\n(Двойной клик — компактный вид)`;
+_grokHistoryPillEl.title = `Слайд-шоу:\nПозиция: ${cur || '-'} из ${total || '-'}\nAlt+1 — первый слайд плейлиста\nAlt+2 — шаг назад в показе\nAlt+3 — шаг вперёд в показе\nAlt+4 — последний слайд плейлиста\n(Двойной клик — обновить скрипт)`;
 } else {
 const history = _loadGrokSlideHistory();
 const total = history.length;
@@ -10985,7 +11031,7 @@ _grokHistoryPillEl.innerHTML = `<span style="color:#60a5fa;font-weight:700;">${c
 } else {
 _grokHistoryPillEl.innerHTML = `<span style="color:#60a5fa;font-weight:700;">${cur || '-'}</span><span style="color:#6b7280;margin:0 2px;"> / </span><span style="color:#9ca3af;">${total || '-'}</span>`;
 }
-_grokHistoryPillEl.title = `История слайдов диалога:\nПозиция: ${cur || '-'} из ${total || '-'}\nAlt+1 — первый слайд диалога\nAlt+2 — назад по истории\nAlt+3 — вперёд по истории\nAlt+4 — последний слайд диалога\n(Двойной клик — компактный вид)`;
+_grokHistoryPillEl.title = `История слайдов диалога:\nПозиция: ${cur || '-'} из ${total || '-'}\nAlt+1 — первый слайд диалога\nAlt+2 — назад по истории\nAlt+3 — вперёд по истории\nAlt+4 — последний слайд диалога\n(Двойной клик — обновить скрипт)`;
 }
 if (typeof _checkGrokPillsWrapVisibility === 'function') {
 _checkGrokPillsWrapVisibility();
@@ -16319,6 +16365,7 @@ clearTimeout(_turboTimeoutId);
 _turboTimeoutId = null;
 }
 setUpdateBtnState('idle');
+try { window.dispatchEvent(new CustomEvent('mossad:update-state-changed', { detail: { state: 'idle' } })); } catch (_) {}
 if (notify) {
 showToast('⚪ Ожидание обновления завершено.');
 }
@@ -16349,6 +16396,7 @@ stopTurboMode(false);
 _turboUpdateCheck = true;
 _progressiveStep = 0;
 setUpdateBtnState('turbo');
+try { window.dispatchEvent(new CustomEvent('mossad:update-state-changed', { detail: { state: 'turbo' } })); } catch (_) {}
 showToast('🟢 Ожидание обновления: 5с, 10с, 15с... до 2 мин. При выходе релиза сразу откроется установка.');
 checkRemoteVersion((hasUpdate) => {
 if (!hasUpdate && _turboUpdateCheck) {
@@ -16366,6 +16414,8 @@ return;
 }
 window.open(updateUrl, '_blank');
 }
+window.mossadOpenUpdateTab = openUpdateTab;
+window.mossadGetUpdateTurboActive = () => _turboUpdateCheck;
 window.mossadCheckOrWaitUpdate = function() {
 showToast('🔍 Проверяем обновления на GitHub...');
 checkRemoteVersion((hasUpdate) => {
@@ -17690,6 +17740,7 @@ if (!wrap) return;
 _pillEl = document.createElement('div');
 _pillEl.id = 'mossad-watch-pill';
 _pillEl.style.cssText = [
+'order:100',
 'position:relative',
 'display:inline-flex',
 'align-items:center',

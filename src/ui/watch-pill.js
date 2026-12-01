@@ -201,6 +201,7 @@
             _pillEl = document.createElement('div');
             _pillEl.id = 'mossad-watch-pill';
             _pillEl.style.cssText = [
+                'order:100',
                 'position:relative',
                 'display:inline-flex',
                 'align-items:center',

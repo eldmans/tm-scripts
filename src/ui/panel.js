@@ -248,6 +248,7 @@
                 _turboTimeoutId = null;
             }
             setUpdateBtnState('idle');
+            try { window.dispatchEvent(new CustomEvent('mossad:update-state-changed', { detail: { state: 'idle' } })); } catch (_) {}
             if (notify) {
                 showToast('⚪ Ожидание обновления завершено.');
             }
@@ -280,6 +281,7 @@
             _turboUpdateCheck = true;
             _progressiveStep = 0;
             setUpdateBtnState('turbo');
+            try { window.dispatchEvent(new CustomEvent('mossad:update-state-changed', { detail: { state: 'turbo' } })); } catch (_) {}
             showToast('🟢 Ожидание обновления: 5с, 10с, 15с... до 2 мин. При выходе релиза сразу откроется установка.');
             checkRemoteVersion((hasUpdate) => {
                 if (!hasUpdate && _turboUpdateCheck) {
@@ -298,6 +300,9 @@
             }
             window.open(updateUrl, '_blank');
         }
+
+        window.mossadOpenUpdateTab = openUpdateTab;
+        window.mossadGetUpdateTurboActive = () => _turboUpdateCheck;
 
         window.mossadCheckOrWaitUpdate = function() {
             showToast('🔍 Проверяем обновления на GitHub...');

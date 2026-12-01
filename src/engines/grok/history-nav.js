@@ -236,6 +236,14 @@
                 const cur = total > 0 ? (_grokSlideHistIndex >= 0 ? _grokSlideHistIndex + 1 : total) : 0;
                 showToast(`🎞 Слайд в истории: ${cur || '-'} из ${total || '-'}`);
             });
+            _grokHistoryPillEl.addEventListener('dblclick', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (typeof window.mossadOpenUpdateTab === 'function') {
+                    showToast('🚀 Открываем обновление скрипта...');
+                    window.mossadOpenUpdateTab();
+                }
+            });
             wrap.appendChild(_grokHistoryPillEl);
         }
 
@@ -266,7 +274,7 @@
             } else {
                 _grokHistoryPillEl.innerHTML = `<span style="color:#10b981;font-weight:700;">${cur || '-'}</span><span style="color:#6b7280;margin:0 2px;"> / </span><span style="color:#9ca3af;">${total || '-'}</span>`;
             }
-            _grokHistoryPillEl.title = `Слайд-шоу:\nПозиция: ${cur || '-'} из ${total || '-'}\nAlt+1 — первый слайд плейлиста\nAlt+2 — шаг назад в показе\nAlt+3 — шаг вперёд в показе\nAlt+4 — последний слайд плейлиста\n(Двойной клик — компактный вид)`;
+            _grokHistoryPillEl.title = `Слайд-шоу:\nПозиция: ${cur || '-'} из ${total || '-'}\nAlt+1 — первый слайд плейлиста\nAlt+2 — шаг назад в показе\nAlt+3 — шаг вперёд в показе\nAlt+4 — последний слайд плейлиста\n(Двойной клик — обновить скрипт)`;
         } else {
             const history = _loadGrokSlideHistory();
             const total = history.length;
@@ -280,7 +288,7 @@
             } else {
                 _grokHistoryPillEl.innerHTML = `<span style="color:#60a5fa;font-weight:700;">${cur || '-'}</span><span style="color:#6b7280;margin:0 2px;"> / </span><span style="color:#9ca3af;">${total || '-'}</span>`;
             }
-            _grokHistoryPillEl.title = `История слайдов диалога:\nПозиция: ${cur || '-'} из ${total || '-'}\nAlt+1 — первый слайд диалога\nAlt+2 — назад по истории\nAlt+3 — вперёд по истории\nAlt+4 — последний слайд диалога\n(Двойной клик — компактный вид)`;
+            _grokHistoryPillEl.title = `История слайдов диалога:\nПозиция: ${cur || '-'} из ${total || '-'}\nAlt+1 — первый слайд диалога\nAlt+2 — назад по истории\nAlt+3 — вперёд по истории\nAlt+4 — последний слайд диалога\n(Двойной клик — обновить скрипт)`;
         }
         if (typeof _checkGrokPillsWrapVisibility === 'function') {
             _checkGrokPillsWrapVisibility();

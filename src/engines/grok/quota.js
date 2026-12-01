@@ -300,11 +300,12 @@
             const headerText = headerEl ? headerEl.innerText.toLowerCase() : '';
             const blob = headerText + '\n' + fullText;
 
-            if (/supergrok|grok\s*heavy/.test(blob)) return 'super';
-            if (cachedUsage && typeof cachedUsage.usagePercent === 'number') {
-                return 'super';
-            }
-            if (blob.includes('premium+') || blob.includes('premium plus') || /\bpremium\b/.test(headerText)) {
+            const headerClean = headerText.replace(/(?:upgrade\s+to|get|try|subscribe\s+to|перейти\s+на)\s+super\s*grok/gi, '');
+            const blobClean = (headerClean + '\n' + fullText).replace(/(?:upgrade\s+to|get|try|subscribe\s+to|перейти\s+на)\s+super\s*grok/gi, '');
+            const planStr = String(cachedUsage?.subscriptionTier || cachedUsage?.plan || cachedUsage?.tier || '').toLowerCase();
+
+            if (/super/.test(planStr) || /supergrok|grok\s*heavy/.test(headerClean)) return 'super';
+            if (/premium/.test(planStr) || blobClean.includes('premium+') || blobClean.includes('premium plus') || /\bpremium\b/.test(headerClean)) {
                 return 'premium';
             }
             const loginBtn = document.querySelector(
@@ -438,6 +439,45 @@
                     toggleGrokPillsCompact();
                 });
                 document.body.appendChild(_grokPillsWrapEl);
+                const updBtn = document.createElement('button');
+                updBtn.id = 'mossad-pills-update-btn';
+                updBtn.type = 'button';
+                updBtn.textContent = '🌐';
+                const curVer = (typeof SCRIPT_VERSION !== 'undefined' ? SCRIPT_VERSION : (typeof GM_info !== 'undefined' && GM_info.script ? GM_info.script.version : '')) || '';
+                updBtn.title = `MOSSAD v${curVer} — 1 клик: проверить/ждать · 2 клика или по красному: обновить сразу`;
+                updBtn.style.cssText = 'order:50; background:rgba(17,24,39,0.88); border:1px solid rgba(75,85,99,0.65); border-radius:9999px; color:#e5e7eb; cursor:pointer; font-size:11px; line-height:1; width:22px; height:22px; padding:0; display:inline-flex; align-items:center; justify-content:center; box-shadow:0 4px 16px rgba(0,0,0,0.5); transition:all 0.2s;';
+                updBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+                let _updClickTimer = null;
+                updBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    if (typeof window.mossadGetUpdateTurboActive === 'function' && window.mossadGetUpdateTurboActive()) {
+                        if (typeof window.mossadOpenUpdateTab === 'function') window.mossadOpenUpdateTab();
+                        return;
+                    }
+                    if (_updClickTimer) clearTimeout(_updClickTimer);
+                    _updClickTimer = setTimeout(() => {
+                        _updClickTimer = null;
+                        if (typeof window.mossadCheckOrWaitUpdate === 'function') window.mossadCheckOrWaitUpdate();
+                    }, 230);
+                };
+                updBtn.ondblclick = (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (_updClickTimer) { clearTimeout(_updClickTimer); _updClickTimer = null; }
+                    if (typeof window.mossadOpenUpdateTab === 'function') window.mossadOpenUpdateTab();
+                };
+                window.addEventListener('mossad:update-state-changed', (ev) => {
+                    const st = ev && ev.detail && ev.detail.state;
+                    if (st === 'turbo' || st === 'update') {
+                        updBtn.style.borderColor = '#ef4444';
+                        updBtn.style.background = 'rgba(239,68,68,0.28)';
+                    } else {
+                        updBtn.style.borderColor = 'rgba(75,85,99,0.65)';
+                        updBtn.style.background = 'rgba(17,24,39,0.88)';
+                    }
+                });
+                _grokPillsWrapEl.appendChild(updBtn);
+
                 const triBtn = document.createElement('button');
                 triBtn.id = 'mossad-pills-menu-tri';
                 triBtn.type = 'button';
