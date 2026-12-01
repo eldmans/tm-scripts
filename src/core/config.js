@@ -6,7 +6,6 @@
         slideshowOrientation: 'h',
         slideshowLoopMode: 'off',
         loopFeed: false,              // R в D-pad: повторять текущий плейлист (перемотка в начало при конце ленты)
-        loopSingle: false,            // R1 в D-pad: повторять один файл (всегда зацикливать текущее видео на Grok)
         slideshowDirections: ['up'],  // листание вверх по умолчанию
         // v1.3.36: значения по умолчанию — по эталонной панели владельца (только для доменов без сохранённых настроек)
         videoLoops: 1,                // Видео (↺): 1 круг
@@ -108,6 +107,22 @@
 
     const activeSiteKey = (typeof canonicalDomain !== 'undefined' ? canonicalDomain : rootDomain);
     const SITE_CONFIG_GM_KEY = `mossad_site_${activeSiteKey.replace(/[^a-z0-9]/g, '_')}_config`;
+
+    // v1.4.41: Повтор одного видео (R в верхней панели) — строго per-site + per-container (localStorage), по умолчанию ВКЛ
+    const LOOP_SINGLE_LS_KEY = 'mossad_loop_single';
+    function mossadGetLoopSingle() {
+        try {
+            const v = localStorage.getItem(LOOP_SINGLE_LS_KEY);
+            if (v === '0' || v === 'false') return false;
+            if (v === '1' || v === 'true') return true;
+        } catch (e) {}
+        return true;
+    }
+    function mossadSetLoopSingle(enabled) {
+        const val = !!enabled;
+        try { localStorage.setItem(LOOP_SINGLE_LS_KEY, val ? '1' : '0'); } catch (e) {}
+        return val;
+    }
     let config = {};
     let siteHasSavedConfig = false; // v1.3.41: есть ли у этого сайта свои сохранённые настройки
     try {
@@ -135,7 +150,7 @@
     // Сохранённые настройки сайтов не трогаются. Заводские значения — запасной вариант.
     const GLOBAL_DEFAULTS_GM_KEY = 'mossad_global_defaults';
     const GLOBAL_DEFAULT_KEYS = [
-        'slideshowDelay', 'videoLoops', 'videoAutoAdvanceOnEnd', 'delayAfterVideo', 'slideshowDirections', 'loopFeed', 'loopSingle',
+        'slideshowDelay', 'videoLoops', 'videoAutoAdvanceOnEnd', 'delayAfterVideo', 'slideshowDirections', 'loopFeed',
         'downloadType', 'pdAction', 'filenameTemplateEnabled',
         'stopOnTabSwitch', 'stopOnBrsrSwitch', 'playInWindowMode', 'floatOnTabSwitch', 'floatWinWidth', 'floatWinHeight', 'floatWinLeft', 'floatWinTop',
         'deleteAutoconfirm', 'deleteHoldpost', 'allowDuplicates', 'checkHistory', 'hfWarnUnsaved', 'hfDownloadInput', 'dblPosition',

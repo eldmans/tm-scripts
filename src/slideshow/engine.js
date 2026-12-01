@@ -113,6 +113,70 @@
         }
     }
     window.cancelSlideTimers = cancelSlideTimers;
+    // ============================================================
+    // v1.4.41: Универсальный повтор одного видео (кнопка R в верхней панели, вне слайд-шоу)
+    // ============================================================
+    function mossadSyncVideoLoopState(targetVideo = null) {
+        const v = targetVideo || (typeof getActiveVideo === 'function' ? getActiveVideo() : null);
+        if (!v || !v.isConnected) return;
+        const inSlideshow = !!(
+            (typeof slideshowActive !== 'undefined' && slideshowActive) ||
+            window._mossadGalleryActive
+        );
+        if (inSlideshow) {
+            if (v._mossadForcedLoop) {
+                v.loop = false;
+                v._mossadForcedLoop = false;
+            }
+            return;
+        }
+        const wantLoop = (typeof mossadGetLoopSingle === 'function') ? mossadGetLoopSingle() : true;
+        if (wantLoop) {
+            if (!v.loop) v.loop = true;
+            v._mossadForcedLoop = true;
+            if (v.ended && !v._mossadUserPaused) {
+                try { v.currentTime = 0; v.play().catch(() => {}); } catch (e) {}
+            }
+        } else if (v._mossadForcedLoop) {
+            v.loop = false;
+            v._mossadForcedLoop = false;
+        }
+    }
+    window.mossadSyncVideoLoopState = mossadSyncVideoLoopState;
+    window.grokSyncVideoLoopState = mossadSyncVideoLoopState;
+
+    if (typeof document !== 'undefined') {
+        const _mossadLoopSyncEv = (e) => {
+            const v = e && e.target;
+            if (!v || v.tagName !== 'VIDEO') return;
+            if (e.type === 'play' || e.type === 'playing') v._mossadUserPaused = false;
+            if (typeof slideshowActive !== 'undefined' && slideshowActive) return;
+            if (window._mossadGalleryActive) return;
+            mossadSyncVideoLoopState(v);
+        };
+        document.addEventListener('play', _mossadLoopSyncEv, true);
+        document.addEventListener('playing', _mossadLoopSyncEv, true);
+        document.addEventListener('loadeddata', _mossadLoopSyncEv, true);
+        document.addEventListener('pause', (e) => {
+            const v = e && e.target;
+            if (!v || v.tagName !== 'VIDEO') return;
+            if (!v.ended) v._mossadUserPaused = true;
+        }, true);
+        document.addEventListener('ended', (e) => {
+            const v = e && e.target;
+            if (!v || v.tagName !== 'VIDEO') return;
+            if (typeof slideshowActive !== 'undefined' && slideshowActive) return;
+            if (window._mossadGalleryActive) return;
+            if (v._mossadUserPaused) return;
+            const wantLoop = (typeof mossadGetLoopSingle === 'function') ? mossadGetLoopSingle() : true;
+            if (wantLoop) {
+                v.loop = true;
+                v._mossadForcedLoop = true;
+                try { v.currentTime = 0; v.play().catch(() => {}); } catch (err) {}
+            }
+        }, true);
+    }
+
     function getActiveVideo() {
         if (rootDomain.includes('redgifs.com') && window.MOSSAD_ENGINES?.redgifs?.getActiveVideo) {
             const rgVid = window.MOSSAD_ENGINES.redgifs.getActiveVideo();
@@ -372,8 +436,8 @@
             if (ind) ind.remove();
             updateGalleryStatusBtn('idle');
             lastLibMediaKey = '';
-            if (typeof grokSyncVideoLoopState === 'function') grokSyncVideoLoopState();
         }
+        if (typeof mossadSyncVideoLoopState === 'function') mossadSyncVideoLoopState();
         if (window.updateWidgetUI) window.updateWidgetUI();
     }
 
@@ -390,7 +454,7 @@
                 lastLibMediaKey = grokLibraryMediaKey();
             }
             slideshowActive = true;
-            if (rootDomain === 'grok.com' && typeof grokSyncVideoLoopState === 'function') grokSyncVideoLoopState();
+            if (typeof mossadSyncVideoLoopState === 'function') mossadSyncVideoLoopState();
             setSlideshowPaused(false);
             sessionStorage.setItem(SESSION_ACTIVE_KEY, 'true');
             sessionStorage.setItem(SESSION_STATE_KEY, 'bar');
@@ -675,8 +739,8 @@
         }
 
         if (video) {
-            // Во время слайдшоу отключаем принудительный бесконечный loop (R1), чтобы видео крутилось ровно config.videoLoops раз и переходило дальше
-            if (rootDomain === 'grok.com' && video._mossadForcedLoop) {
+            // Во время слайдшоу отключаем принудительный бесконечный loop (R), чтобы видео крутилось ровно config.videoLoops раз и переходило дальше
+            if (video._mossadForcedLoop) {
                 video.loop = false;
                 video._mossadForcedLoop = false;
             }
