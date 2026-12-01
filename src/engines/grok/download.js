@@ -133,7 +133,7 @@
         blurActiveInput();
 
         // v1.4.36: Запрос/автоопределение аккаунта контейнера перед первым скачиванием
-        if (typeof mossadEnsureAccountForDownload === 'function' && !mossadGetAccount() && !mossadIsAccountSkipped()) {
+        if (config && config.askAccountIfMissing && typeof mossadEnsureAccountForDownload === 'function' && !mossadGetAccount() && !mossadIsAccountSkipped()) {
             mossadEnsureAccountForDownload().then(ok => {
                 if (ok) triggerGrokDownload(bypassDuplicateCheck, duplicateRecord, onDoneCallback);
                 else if (onDoneCallback) onDoneCallback();

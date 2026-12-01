@@ -821,18 +821,14 @@
             try {
                 const observer = new MutationObserver((mutations) => {
                     if (!isAutoSaveEnabled() || _isWaitingForGeneration) return;
-                    for (const m of mutations) {
-                        if (m.type === 'childList' || m.type === 'attributes') {
-                            const isGen = document.querySelector('.generating, .loading, .progress-bar, div[data-testid="status-tracker"].generating, div[data-testid="status-tracker"] .progress-bar, div[data-testid="status-tracker"] .loading, [aria-busy="true"]');
-                            if (isGen) {
-                                // Игнорируем спиннер загрузки/вставки внутри входных контейнеров
-                                if (isInputMediaElement(isGen) || (isGen.closest && isGen.closest('.input-image, .input-video, .input-container, [data-testid="upload"], .dropzone'))) {
-                                    continue;
-                                }
-                                startWatcher();
-                                break;
-                            }
+                    if (!mutations.some(m => m.type === 'childList' || m.type === 'attributes')) return;
+                    const isGen = document.querySelector('.generating, .loading, .progress-bar, div[data-testid="status-tracker"].generating, div[data-testid="status-tracker"] .progress-bar, div[data-testid="status-tracker"] .loading, [aria-busy="true"]');
+                    if (isGen) {
+                        // Игнорируем спиннер загрузки/вставки внутри входных контейнеров
+                        if (isInputMediaElement(isGen) || (isGen.closest && isGen.closest('.input-image, .input-video, .input-container, [data-testid="upload"], .dropzone'))) {
+                            return;
                         }
+                        startWatcher();
                     }
                 });
                 observer.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-testid', 'aria-busy'] });

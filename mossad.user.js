@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.57
+// @version      1.4.58
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.57';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.58';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -6631,7 +6631,7 @@ return true;
 return false;
 }
 blurActiveInput();
-if (typeof mossadEnsureAccountForDownload === 'function' && !mossadGetAccount() && !mossadIsAccountSkipped()) {
+if (config && config.askAccountIfMissing && typeof mossadEnsureAccountForDownload === 'function' && !mossadGetAccount() && !mossadIsAccountSkipped()) {
 mossadEnsureAccountForDownload().then(ok => {
 if (ok) triggerGrokDownload(bypassDuplicateCheck, duplicateRecord, onDoneCallback);
 else if (onDoneCallback) onDoneCallback();
@@ -12680,17 +12680,13 @@ setTimeout(() => startWatcher(), 300);
 try {
 const observer = new MutationObserver((mutations) => {
 if (!isAutoSaveEnabled() || _isWaitingForGeneration) return;
-for (const m of mutations) {
-if (m.type === 'childList' || m.type === 'attributes') {
+if (!mutations.some(m => m.type === 'childList' || m.type === 'attributes')) return;
 const isGen = document.querySelector('.generating, .loading, .progress-bar, div[data-testid="status-tracker"].generating, div[data-testid="status-tracker"] .progress-bar, div[data-testid="status-tracker"] .loading, [aria-busy="true"]');
 if (isGen) {
 if (isInputMediaElement(isGen) || (isGen.closest && isGen.closest('.input-image, .input-video, .input-container, [data-testid="upload"], .dropzone'))) {
-continue;
+return;
 }
 startWatcher();
-break;
-}
-}
 }
 });
 observer.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-testid', 'aria-busy'] });
@@ -13691,7 +13687,7 @@ if (triggerGrokDownload(bypassDuplicateCheck, duplicateRecord || _activeDuplicat
 }
 const media = presetMedia || findMediaForDownload();
 if (!media || !media.urls || media.urls.length === 0) { showToast('❌ Медиа не найдено', true); return; }
-if (typeof mossadEnsureAccountForDownload === 'function' && !mossadGetAccount() && !mossadIsAccountSkipped()) {
+if (config && config.askAccountIfMissing && typeof mossadEnsureAccountForDownload === 'function' && !mossadGetAccount() && !mossadIsAccountSkipped()) {
 mossadEnsureAccountForDownload().then(ok => {
 if (ok) triggerDownload(bypassDuplicateCheck, duplicateRecord, onDoneCallback, media);
 else if (onDoneCallback) onDoneCallback();

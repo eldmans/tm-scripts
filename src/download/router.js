@@ -220,7 +220,7 @@
         if (!media || !media.urls || media.urls.length === 0) { showToast('❌ Медиа не найдено', true); return; }
 
         // v1.4.36: Запрос/автоопределение аккаунта контейнера перед первым скачиванием (все сайты)
-        if (typeof mossadEnsureAccountForDownload === 'function' && !mossadGetAccount() && !mossadIsAccountSkipped()) {
+        if (config && config.askAccountIfMissing && typeof mossadEnsureAccountForDownload === 'function' && !mossadGetAccount() && !mossadIsAccountSkipped()) {
             mossadEnsureAccountForDownload().then(ok => {
                 if (ok) triggerDownload(bypassDuplicateCheck, duplicateRecord, onDoneCallback, media);
                 else if (onDoneCallback) onDoneCallback();

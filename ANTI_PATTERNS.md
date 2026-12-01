@@ -1002,3 +1002,10 @@
     2. Автоматическое отслеживание перемещения и изменения размеров окна (`screenX`, `screenY`, `outerWidth`, `outerHeight`) и немедленная запись геометрии в ПЗУ (`GM_setValue`/`localStorage`) и GIT (`pushConfigToGitHub`).
     3. Опция автоматического перевода воспроизводимого видео в плавающее окно при уходе с вкладки (`visibilitychange`, `floatOnTabSwitch`) с автоматической паузой фоновой страницы во избежание дублирования звука.
 
+## 75. Бесконечная Promise-рекурсия при отключённом запросе аккаунта `askAccountIfMissing: false` (v1.4.58)
+
+* ❌ **Ранний `return true` из асинхронного гарда без изменения состояния, которое проверяет вызывающий код:**
+  * *Что произошло:* В v1.4.43 опцию `askAccountIfMissing` отключили по умолчанию (`false`), а в `mossadEnsureAccountForDownload()` добавили ранний `if (!config || !config.askAccountIfMissing) return true;`. При этом `triggerDownload` (в `src/download/router.js`) и `triggerGrokDownload` (в `src/engines/grok/download.js`) продолжали проверять только `!mossadGetAccount() && !mossadIsAccountSkipped()`. На сайтах без заданного аккаунта (например, Hugging Face при Auto-DL или ручном скачивании) условие оставалось истинным на каждой итерации, и `mossadEnsureAccountForDownload().then(ok => { if (ok) triggerDownload(...); })` уходило в бесконечную рекурсию микротасков `Promise`, постепенно вешая весь браузер.
+  * *Как надо:* Проверять `config && config.askAccountIfMissing` непосредственно в условии перед вызовом `mossadEnsureAccountForDownload()`, не запуская асинхронный цикл повторного входа, если опция выключена.
+
+
