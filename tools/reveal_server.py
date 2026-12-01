@@ -10,6 +10,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -18,6 +19,7 @@ PORT = 5998
 API_VERSION = 1
 FAST_HASH_BYTES = 65536
 DEFAULT_MEDIA_DB = Path(os.environ.get("MOSSAD_MEDIA_DB", r"C:\Library\AI_Media_Library\media_library.db"))
+FAST_HASH_CACHE_FILE = Path(__file__).with_name("fast_hash_cache.json")
 
 
 def compute_fast_hash_64k(file_path: Path) -> str:
@@ -50,8 +52,96 @@ def get_downloads_dir() -> Path:
 class MediaLibraryAdapter:
     """Изолированный read-only адаптер к единой БД медиатеки (media_library.db)."""
 
-    def __init__(self, db_path: Path = DEFAULT_MEDIA_DB):
+    def __init__(self, db_path: Path = DEFAULT_MEDIA_DB, cache_path: Path = FAST_HASH_CACHE_FILE):
         self.db_path = db_path
+        self.cache_path = cache_path
+        self._lock = threading.Lock()
+        self._hash_index: dict[str, dict] = {}
+        self._load_disk_cache()
+
+    def _load_disk_cache(self):
+        if not self.cache_path.is_file():
+            return
+        try:
+            data = json.loads(self.cache_path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                return
+            idx = {}
+            for full_path, entry in data.items():
+                if not isinstance(entry, list) or len(entry) < 5:
+                    continue
+                h = str(entry[2] or "").lower()
+                if h:
+                    idx[h] = {
+                        "full_path": full_path,
+                        "filename": entry[3] or Path(full_path).name,
+                        "size_bytes": entry[1] or 0,
+                        "date": entry[4] or "",
+                    }
+            with self._lock:
+                self._hash_index = idx
+        except Exception:
+            pass
+
+    def warm_fast_hash_index(self):
+        """Фоновый прогрев fast_hash_64k по всем живым файлам media_library.db."""
+        conn = self._connect()
+        if not conn:
+            return
+        try:
+            cols = self._get_columns(conn)
+            if not {"full_path", "filename"}.issubset(cols):
+                return
+            not_deleted = "AND COALESCE(is_deleted, 0) = 0" if "is_deleted" in cols else ""
+            mod_col = "modified_at" if "modified_at" in cols else "''"
+            date_col = "created_at" if "created_at" in cols else ("indexed_at" if "indexed_at" in cols else "''")
+            size_col = "size_bytes" if "size_bytes" in cols else "0"
+
+            disk_cache: dict[str, list] = {}
+            if self.cache_path.is_file():
+                try:
+                    loaded = json.loads(self.cache_path.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        disk_cache = loaded
+                except Exception:
+                    disk_cache = {}
+
+            new_cache: dict[str, list] = {}
+            new_index: dict[str, dict] = {}
+            changed = False
+
+            sql = f"SELECT full_path, filename, {size_col}, {mod_col}, {date_col} FROM media_files WHERE 1=1 {not_deleted}"
+            for full_path, fname, sz, mod_at, dt in conn.execute(sql):
+                mod_key = str(mod_at or "")
+                cached = disk_cache.get(full_path)
+                h = ""
+                if isinstance(cached, list) and len(cached) >= 5 and cached[0] == mod_key and cached[2]:
+                    h = str(cached[2]).lower()
+                else:
+                    p = Path(full_path)
+                    if p.is_file():
+                        h = compute_fast_hash_64k(p).lower()
+                        changed = True
+                if h:
+                    rec_arr = [mod_key, sz or 0, h, fname or Path(full_path).name, str(dt or "")]
+                    new_cache[full_path] = rec_arr
+                    new_index[h] = {
+                        "full_path": full_path,
+                        "filename": rec_arr[3],
+                        "size_bytes": rec_arr[1],
+                        "date": rec_arr[4],
+                    }
+            with self._lock:
+                self._hash_index = new_index
+            if changed or len(new_cache) != len(disk_cache):
+                self.cache_path.write_text(json.dumps(new_cache, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
     def is_available(self) -> bool:
         return self.db_path.is_file()
@@ -71,6 +161,15 @@ class MediaLibraryAdapter:
             return set()
 
     def find_match(self, *, filename: str = "", hashes: list[str] | None = None, sizes: list[int] | None = None) -> dict | None:
+        clean_hashes = [h.lower() for h in (hashes or []) if h]
+        # 0. Мгновенный O(1) поиск по прогретому fast_hash_64k индексу (работает даже без size_bytes)
+        if clean_hashes:
+            with self._lock:
+                for h in clean_hashes:
+                    hit = self._hash_index.get(h)
+                    if hit and Path(hit["full_path"]).is_file():
+                        return hit
+
         conn = self._connect()
         if not conn:
             return None
@@ -83,7 +182,6 @@ class MediaLibraryAdapter:
             date_col = "created_at" if "created_at" in cols else ("indexed_at" if "indexed_at" in cols else "''")
             size_col = "size_bytes" if "size_bytes" in cols else "0"
 
-            clean_hashes = [h.lower() for h in (hashes or []) if h]
             clean_sizes = [int(s) for s in (sizes or []) if s and int(s) > 0]
 
             # 1. Быстрый поиск по точному размеру + сверка 64 КБ хэша на диске
@@ -271,6 +369,8 @@ class RevealHandler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if ADAPTER.is_available():
+        threading.Thread(target=ADAPTER.warm_fast_hash_index, daemon=True).start()
     server = ThreadingHTTPServer((HOST, PORT), RevealHandler)
     print(f"[MOSSAD Reveal v{API_VERSION}] Listening on http://{HOST}:{PORT} (DB: {ADAPTER.is_available()})")
     server.serve_forever()

@@ -282,6 +282,39 @@
         } catch (_) {}
     }
 
+    function _syncRecordsToGmHashIndex(records) {
+        if (typeof GM_getValue !== 'function' || typeof GM_setValue !== 'function') return 0;
+        if (!Array.isArray(records) || !records.length) return 0;
+        try {
+            const raw = GM_getValue(GM_HASH_INDEX_KEY, null);
+            const obj = (raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : {}) || {};
+            let added = 0;
+            for (const r of records) {
+                if (!r || !r.hash || obj[r.hash]) continue;
+                obj[r.hash] = [
+                    r.date || '',
+                    r.filename || '',
+                    r.size || 0,
+                    r.diskHash || '',
+                    r.diskSize || 0,
+                    r.domain || '',
+                    r.type || (/\.(mp4|webm|mov|mkv)$/i.test(r.filename || '') ? 'video' : 'photo')
+                ];
+                added++;
+            }
+            if (!added) return 0;
+            const keys = Object.keys(obj);
+            if (keys.length > GM_HASH_INDEX_LIMIT) {
+                const excess = keys.length - GM_HASH_INDEX_LIMIT;
+                for (let i = 0; i < excess; i++) delete obj[keys[i]];
+            }
+            GM_setValue(GM_HASH_INDEX_KEY, JSON.stringify(obj));
+            return added;
+        } catch (_) {
+            return 0;
+        }
+    }
+
     function loadGmRecentHistory() {
         _loadGmHashIndex();
         if (typeof GM_getValue !== 'function') return;
@@ -312,8 +345,9 @@
                 for (const r of records) {
                     addRecordToMemoryCache(r);
                 }
+                const synced = _syncRecordsToGmHashIndex(records);
                 _isCacheLoaded = true;
-                console.log(`[MOSSAD DB] In-memory кеш загружен: ${records.length} записей (видео: ${_videoHashes.size}, фото: ${_photoHashes.size})`);
+                console.log(`[MOSSAD DB] In-memory кеш загружен: ${records.length} записей (видео: ${_videoHashes.size}, фото: ${_photoHashes.size}${synced ? `, перенесено в GM: ${synced}` : ''})`);
             };
         } catch (e) {
             console.warn('[MOSSAD DB] Ошибка предзагрузки кеша истории:', e);
