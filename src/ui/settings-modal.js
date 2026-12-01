@@ -885,6 +885,10 @@
                     <input id="mossad-cursite-allow-dup" type="checkbox" style="accent-color:#3b82f6;" ${config.allowDuplicates ? 'checked' : ''}>
                     <span>Качать дубликаты сразу без подтверждения (метка DBL)</span>
                   </label>
+                  <label style="display:flex; align-items:center; gap:6px; font-size:11px; color:#e5e7eb; cursor:pointer;" title="Запрашивать имя/e-mail аккаунта при первом скачивании, если аккаунт не задан">
+                    <input id="mossad-cursite-ask-account" type="checkbox" style="accent-color:#38bdf8;" ${config.askAccountIfMissing ? 'checked' : ''}>
+                    <span>Спрашивать аккаунт при скачивании, если не указан</span>
+                  </label>
                   <label style="display:flex; align-items:center; gap:6px; font-size:11px; color:#e5e7eb; cursor:pointer;" title="Автоматически открывать воспроизводимое видео в плавающем окне при переключении на другую вкладку браузера">
                     <input id="mossad-cursite-float-tab-switch" type="checkbox" style="accent-color:#38bdf8;" ${config.floatOnTabSwitch ? 'checked' : ''}>
                     <span>📺 <b>Плавающее окно при переключении вкладки</b></span>
@@ -1694,6 +1698,13 @@
                 cbAllowDup.onchange = (e) => {
                     Settings.set('allowDuplicates', e.target.checked);
                     showToast(e.target.checked ? '✅ Дубли без подтверждения: ВКЛ' : 'Дубли без подтверждения: ВЫКЛ');
+                };
+            }
+            const cbAskAcc = pane.querySelector('#mossad-cursite-ask-account');
+            if (cbAskAcc) {
+                cbAskAcc.onchange = (e) => {
+                    Settings.set('askAccountIfMissing', e.target.checked);
+                    showToast(e.target.checked ? '👤 Запрос аккаунта при скачивании: ВКЛ' : '👤 Запрос аккаунта при скачивании: ВЫКЛ');
                 };
             }
             const cbHfWarn = pane.querySelector('#mossad-cursite-hf-warn-unsaved');

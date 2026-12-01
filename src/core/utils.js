@@ -1484,8 +1484,9 @@
         return p;
     }
 
-    /** Гарантирует проверку/запрос аккаунта перед первым скачиванием в контейнере. false = пользователь отменил. */
+    /** Гарантирует проверку/запрос аккаунта перед первым скачиванием в контейнере (только если включено askAccountIfMissing). */
     async function mossadEnsureAccountForDownload() {
+        if (!config || !config.askAccountIfMissing) return true;
         if (mossadGetAccount() || mossadIsAccountSkipped()) return true;
         const detected = await mossadAutoDetectAccountAsync();
         if (detected) return true;

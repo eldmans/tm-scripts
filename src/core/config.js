@@ -26,6 +26,7 @@
         deleteHoldpost: true,
         allowDuplicates: false,       // Дубли: качать дубликаты сразу без подтверждения
         checkHistory: true,           // v1.4.32: Проверка истории скачиваний (дедупликация: true = проверять, false = не проверять)
+        askAccountIfMissing: false,   // v1.4.43: Спрашивать аккаунт при скачивании, если не указан (по умолчанию выкл)
         hfWarnUnsaved: true,          // v1.4.32: Предупреждать перед новой генерацией, если результат ещё не скачан
         hfDownloadInput: false,       // v1.4.33: Разрешить скачивание входных медиа (input) на Hugging Face Spaces
         dblPosition: 'end',           // Пометка дубликата DBL: 'end' (в конце) | 'middle' (в середине)
@@ -153,7 +154,7 @@
         'slideshowDelay', 'videoLoops', 'videoAutoAdvanceOnEnd', 'delayAfterVideo', 'slideshowDirections', 'loopFeed',
         'downloadType', 'pdAction', 'filenameTemplateEnabled',
         'stopOnTabSwitch', 'stopOnBrsrSwitch', 'playInWindowMode', 'floatOnTabSwitch', 'floatWinWidth', 'floatWinHeight', 'floatWinLeft', 'floatWinTop',
-        'deleteAutoconfirm', 'deleteHoldpost', 'allowDuplicates', 'checkHistory', 'hfWarnUnsaved', 'hfDownloadInput', 'dblPosition',
+        'deleteAutoconfirm', 'deleteHoldpost', 'allowDuplicates', 'checkHistory', 'askAccountIfMissing', 'hfWarnUnsaved', 'hfDownloadInput', 'dblPosition',
         'autoFS', 'widgetZoom', 'closePanelOnOutsideClick', 'showSoundToast',
         'playlistRows', 'playlistWidth', 'collectWatchSec',
         'grokQuotaEnabled', 'grokHistPillEnabled', 'grokPillsCompact', 'grokQuotaSep', 'grokQuotaTimeMode',
