@@ -66,7 +66,8 @@
                 _editMode = null;
             }
             const sub = (typeof window._mossadSessionSubfolder === 'string') ? window._mossadSessionSubfolder.trim() : '';
-            _folderBtn.textContent = sub ? `📁 ${sub.length > 14 ? sub.slice(0, 13) + '…' : sub}` : '📁…';
+            const defFolderLbl = (typeof L === 'function' ? L('watchFolder') : '') || '📁…';
+            _folderBtn.textContent = sub ? `📁 ${sub.length > 14 ? sub.slice(0, 13) + '…' : sub}` : defFolderLbl;
             _folderBtn.style.borderColor = sub ? '#38bdf8' : 'rgba(255,255,255,0.18)';
             _folderBtn.style.color = sub ? '#7dd3fc' : '#cbd5e1';
             _folderBtn.title = sub ? `Подпапка вкладки (до F5): ${sub} — клик изменить` : 'Задать подпапку для этой вкладки (до перезагрузки)';
@@ -76,7 +77,8 @@
                 ? window.mossadRenderSessionTag(rawTag).trim()
                 : rawTag;
             const tagDisplay = renderedTag || rawTag;
-            _tagBtn.textContent = tagDisplay ? `🏷 ${tagDisplay.length > 14 ? tagDisplay.slice(0, 13) + '…' : tagDisplay}` : '<tag>…';
+            const defTagLbl = (typeof L === 'function' ? L('watchTag') : '') || '<tag>…';
+            _tagBtn.textContent = tagDisplay ? `🏷 ${tagDisplay.length > 14 ? tagDisplay.slice(0, 13) + '…' : tagDisplay}` : defTagLbl;
             _tagBtn.style.borderColor = rawTag ? '#a78bfa' : 'rgba(255,255,255,0.18)';
             _tagBtn.style.color = rawTag ? '#ddd6fe' : '#cbd5e1';
             _tagBtn.title = rawTag ? `Тег вкладки (до F5): ${tagDisplay} — клик изменить` : 'Задать временный тег имени файла (до перезагрузки)';
@@ -131,7 +133,8 @@
                 const delTitle = (_currentRecord && _currentRecord.deletedOnDisk)
                     ? `Скачивался ранее (${_currentRecord.date || ''}), но удалён с диска — клик скачает заново`
                     : 'Файл ещё не скачивался — клик скачает';
-                _statusEl.innerHTML = `<span style="background:linear-gradient(135deg,#2563eb,#0ea5e9); color:#ffffff; font-weight:700; font-size:11px; padding:2px 7px; border-radius:9999px; box-shadow:0 0 8px rgba(37,99,235,0.55); display:inline-flex; align-items:center; gap:3px;" title="${delTitle}">↓ Download</span>`;
+                const dlLbl = (typeof LH === 'function' ? LH('watchDownload') : '') || '↓ Download';
+                _statusEl.innerHTML = `<span style="background:linear-gradient(135deg,#2563eb,#0ea5e9); color:#ffffff; font-weight:700; font-size:11px; padding:2px 7px; border-radius:9999px; box-shadow:0 0 8px rgba(37,99,235,0.55); display:inline-flex; align-items:center; gap:3px;" title="${delTitle}">${dlLbl}</span>`;
                 _statusEl.style.cursor = 'pointer';
             }
             syncSessionButtons();
