@@ -71,11 +71,15 @@
             _folderBtn.style.color = sub ? '#7dd3fc' : '#cbd5e1';
             _folderBtn.title = sub ? `Подпапка вкладки (до F5): ${sub} — клик изменить` : 'Задать подпапку для этой вкладки (до перезагрузки)';
 
-            const tag = (typeof window._mossadSessionTag === 'string') ? window._mossadSessionTag.trim() : '';
-            _tagBtn.textContent = tag ? `🏷 ${tag.length > 14 ? tag.slice(0, 13) + '…' : tag}` : '<tag>…';
-            _tagBtn.style.borderColor = tag ? '#a78bfa' : 'rgba(255,255,255,0.18)';
-            _tagBtn.style.color = tag ? '#ddd6fe' : '#cbd5e1';
-            _tagBtn.title = tag ? `Тег вкладки (до F5): ${tag} — клик изменить` : 'Задать временный тег имени файла (до перезагрузки)';
+            const rawTag = (typeof window._mossadSessionTag === 'string') ? window._mossadSessionTag.trim() : '';
+            const renderedTag = (rawTag && typeof window.mossadRenderSessionTag === 'function')
+                ? window.mossadRenderSessionTag(rawTag).trim()
+                : rawTag;
+            const tagDisplay = renderedTag || rawTag;
+            _tagBtn.textContent = tagDisplay ? `🏷 ${tagDisplay.length > 14 ? tagDisplay.slice(0, 13) + '…' : tagDisplay}` : '<tag>…';
+            _tagBtn.style.borderColor = rawTag ? '#a78bfa' : 'rgba(255,255,255,0.18)';
+            _tagBtn.style.color = rawTag ? '#ddd6fe' : '#cbd5e1';
+            _tagBtn.title = rawTag ? `Тег вкладки (до F5): ${tagDisplay} — клик изменить` : 'Задать временный тег имени файла (до перезагрузки)';
         }
 
         function renderPill() {
@@ -328,14 +332,59 @@
 
                 const saveVal = () => {
                     const v = inp.value.trim();
-                    if (isFolder) window._mossadSessionSubfolder = v;
-                    else window._mossadSessionTag = v;
-                    _editPopoverEl.style.display = 'none';
-                    _editMode = null;
-                    syncSessionButtons();
-                    showToast(isFolder
-                        ? (v ? `📁 Подпапка вкладки: ${v}` : '📁 Подпапка вкладки сброшена')
-                        : (v ? `🏷 Тег вкладки: ${v}` : '🏷 Тег вкладки сброшен'));
+                    if (!isFolder) {
+                        window._mossadSessionTag = v;
+                        _editPopoverEl.style.display = 'none';
+                        _editMode = null;
+                        syncSessionButtons();
+                        showToast(v ? `🏷 Тег вкладки: ${v}` : '🏷 Тег вкладки сброшен');
+                        return;
+                    }
+                    if (!v) {
+                        window._mossadSessionSubfolder = '';
+                        _editPopoverEl.style.display = 'none';
+                        _editMode = null;
+                        syncSessionButtons();
+                        showToast('📁 Подпапка вкладки сброшена');
+                        return;
+                    }
+                    const norm = v.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+                    if (!norm || norm.includes(':') || norm.split('/').includes('..') || /[<>:"|?*]/.test(norm)) {
+                        showToast('❌ Недопустимая подпапка (укажите путь внутри «Загрузок» без диска и <>:"|?*)', true, 4000);
+                        return;
+                    }
+                    const applyFolder = (msg) => {
+                        window._mossadSessionSubfolder = norm;
+                        _editPopoverEl.style.display = 'none';
+                        _editMode = null;
+                        syncSessionButtons();
+                        showToast(msg);
+                    };
+                    if (typeof GM_xmlhttpRequest === 'function') {
+                        GM_xmlhttpRequest({
+                            method: 'POST',
+                            url: 'http://127.0.0.1:5998/api/ensure_folder',
+                            headers: { 'Content-Type': 'application/json' },
+                            data: JSON.stringify({ subfolder: norm }),
+                            timeout: 1200,
+                            onload: (res) => {
+                                try {
+                                    const data = JSON.parse(res.responseText || '{}');
+                                    if (data.ok) {
+                                        applyFolder(data.created ? `📁 Папка создана: ${norm}` : `📁 Подпапка: ${norm}`);
+                                    } else {
+                                        showToast('❌ Не удалось создать папку: ' + (data.error || 'ошибка'), true, 4000);
+                                    }
+                                    return;
+                                } catch (_) {}
+                                applyFolder(`📁 Подпапка: ${norm}`);
+                            },
+                            onerror: () => applyFolder(`📁 Подпапка: ${norm} (создастся при скачивании)`),
+                            ontimeout: () => applyFolder(`📁 Подпапка: ${norm} (создастся при скачивании)`)
+                        });
+                    } else {
+                        applyFolder(`📁 Подпапка: ${norm}`);
+                    }
                 };
 
                 const btnOk = document.createElement('button');

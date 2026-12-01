@@ -341,6 +341,23 @@ def resolve_media_record(payload: dict) -> tuple[str | None, dict | None, bool]:
     return None, None, False
 
 
+def ensure_downloads_subfolder(subfolder: str) -> dict:
+    sub = str(subfolder or "").strip().replace("\\", "/").strip("/")
+    if not sub:
+        return {"ok": False, "error": "Пустое имя папки"}
+    if ":" in sub or sub.startswith("/") or ".." in sub.split("/"):
+        return {"ok": False, "error": "Браузер разрешает подпапки только внутри «Загрузок» (без диска и ..)"}
+    if any(ch in sub for ch in '<>:"|?*'):
+        return {"ok": False, "error": "Недопустимые символы в имени папки"}
+    target = get_downloads_dir() / sub
+    try:
+        existed = target.is_dir()
+        target.mkdir(parents=True, exist_ok=True)
+        return {"ok": True, "created": not existed, "path": str(target)}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 def reveal_in_explorer(payload: dict) -> dict:
     source, rec, _ = resolve_media_record(payload)
     if rec and rec.get("full_path"):
@@ -393,6 +410,9 @@ class RevealHandler(BaseHTTPRequestHandler):
         try:
             if self.path == "/api/reveal_file":
                 self._send_json(200, reveal_in_explorer(payload))
+            elif self.path == "/api/ensure_folder":
+                res = ensure_downloads_subfolder(payload.get("subfolder") or "")
+                self._send_json(200 if res.get("ok") else 400, res)
             elif self.path == "/api/check_media":
                 source, rec, deleted_on_disk = resolve_media_record(payload)
                 self._send_json(200, {

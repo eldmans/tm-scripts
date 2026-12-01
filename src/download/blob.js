@@ -1,9 +1,31 @@
     // ============================================
     // PINTEREST / DOWNLOAD ENGINE
     // ============================================
+    function mossadRenderSessionTag(rawTag) {
+        const raw = String(rawTag || '').trim();
+        if (!raw) return '';
+        if (!raw.includes('{')) return raw;
+        try {
+            let ctx = {};
+            if (rootDomain === 'grok.com' && typeof grokFilenameContext === 'function') {
+                const gm = (typeof getGrokMedia === 'function') ? getGrokMedia() : null;
+                ctx = grokFilenameContext(gm || {});
+            } else if (typeof mossadFilenameContext === 'function') {
+                const m = (typeof findMediaForDownload === 'function') ? findMediaForDownload() : null;
+                ctx = mossadFilenameContext(m || {});
+            }
+            if (typeof buildFilenameVars === 'function') {
+                const vars = buildFilenameVars(ctx);
+                return raw.replace(/\{([a-z0-9_]+)\}/gi, (_, k) => (vars[k] != null ? String(vars[k]) : ''));
+            }
+        } catch (_) {}
+        return raw;
+    }
+    window.mossadRenderSessionTag = mossadRenderSessionTag;
+
     function _buildDownloadTargetName(filename) {
         let name = String(filename || 'file');
-        const sessTag = (typeof window._mossadSessionTag === 'string') ? window._mossadSessionTag.trim() : '';
+        const sessTag = mossadRenderSessionTag(typeof window._mossadSessionTag === 'string' ? window._mossadSessionTag : '');
         if (sessTag) {
             const safeTag = sessTag.replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim();
             if (safeTag) {
