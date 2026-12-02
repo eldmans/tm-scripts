@@ -195,7 +195,7 @@
             pinterestResolveMedia().then(m => {
                 if (location.href !== pinUrlAtStart) return; // ушли на другой пин, пока ждали
                 if (!m || m.error || !m.urls || !m.urls.length) {
-                    showToast(m && m.error === 'video-not-found' ? '❌ Видео не найдено (фото вместо видео не качаю)' : '❌ Медиа не найдено', true);
+                    showToast(m && m.error === 'video-not-found' ? '❌ Видео не найдено' : '❌ Медиа не найдено', true);
                     if (onDoneCallback) onDoneCallback(); // слайдшоу не ждёт 8 с
                     return;
                 }

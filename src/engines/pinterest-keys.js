@@ -176,6 +176,42 @@
     }
 
     let _pinNavIndex = -1;
+    let _pinNavPinId = '';
+    let _pinNavHudTimer = null;
+    let _pinNavLoadTimer = null;
+
+    function _pjShowHud(idx, total, note) {
+        let hud = document.getElementById('mossad-pin-nav-hud');
+        if (!hud) {
+            hud = document.createElement('div');
+            hud.id = 'mossad-pin-nav-hud';
+            hud.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);' +
+                'background:rgba(17,24,39,0.94);border:1px solid #3b82f6;border-radius:8px;' +
+                'padding:7px 14px;color:#fff;font:600 13px system-ui,sans-serif;z-index:2147483646;' +
+                'box-shadow:0 8px 24px rgba(0,0,0,0.6);pointer-events:none;display:flex;' +
+                'align-items:center;gap:10px;max-width:92vw;white-space:nowrap;transition:opacity 0.2s;';
+            document.body.appendChild(hud);
+        }
+        const safeNote = note ? `<span style="color:#fbbf24;font-size:12px;">${String(note).replace(/</g, '&lt;')}</span>` : '';
+        hud.innerHTML = `<span style="color:#60a5fa;font-weight:700;">[${idx + 1} / ${total}]</span>` +
+            `<span style="color:#d1d5db;font-size:12px;">1 → #1 · 2 ← · 3 → · 4 → #${total}</span>` +
+            safeNote +
+            `<span style="color:#9ca3af;font-size:11px;">Enter — открыть</span>`;
+        hud.style.opacity = '1';
+        if (_pinNavHudTimer) clearTimeout(_pinNavHudTimer);
+        _pinNavHudTimer = setTimeout(() => { if (hud) hud.style.opacity = '0'; }, 4000);
+    }
+
+    function _pjSyncNavPin() {
+        const pid = pinterestCurrentPinId() || location.pathname;
+        if (pid !== _pinNavPinId) {
+            _pinNavPinId = pid;
+            _pinNavIndex = -1;
+            if (_pinNavLoadTimer) { clearTimeout(_pinNavLoadTimer); _pinNavLoadTimer = null; }
+            const hud = document.getElementById('mossad-pin-nav-hud');
+            if (hud) hud.style.opacity = '0';
+        }
+    }
 
     function _pjKeyDown(e) {
         if (typeof e.getModifierState === 'function') _pj.caps = !!e.getModifierState('CapsLock');
@@ -183,6 +219,7 @@
         if (_pj.mode === 'shift') _pjUpdateShown();
         if (e.ctrlKey || e.metaKey || e.repeat || _pjJumpBlocked(e)) return;
 
+        _pjSyncNavPin();
         const preset = config.relatedNavPreset || 'cycle'; // 'cycle' | 'digits'
         const cands = getPinterestCandidatePins();
         if (!cands.length) return;
@@ -194,6 +231,7 @@
                     e.preventDefault(); e.stopPropagation();
                     _pinNavIndex = _pinNavIndex < 0 ? 0 : Math.min(cands.length - 1, _pinNavIndex + 1);
                     pinterestJumpFocus(_pinNavIndex);
+                    _pjShowHud(_pinNavIndex, cands.length);
                     return;
                 }
             }
@@ -202,35 +240,74 @@
                     e.preventDefault(); e.stopPropagation();
                     _pinNavIndex = Math.max(0, _pinNavIndex - 1);
                     pinterestJumpFocus(_pinNavIndex);
+                    _pjShowHud(_pinNavIndex, cands.length);
                     return;
                 }
             }
         }
 
-        // 2. Пресет 'cycle': 1 - первый, 4 - последний, 2 - назад, 3 - вперёд
+        // 2. Пресет 'cycle': 1 - первый, 4 - последний, 2 - назад, 3 - вперёд (без зацикливания; 3 на конце подгружает ленту)
         if (preset === 'cycle' && !e.ctrlKey && !e.altKey && !e.metaKey) {
             if (e.code === 'Digit1' || e.key === '1') {
                 e.preventDefault(); e.stopPropagation();
                 _pinNavIndex = 0;
-                if (_pj.mode === 'focus') pinterestJumpFocus(0); else pinterestJumpTo(0);
+                if (_pj.mode === 'focus') { pinterestJumpFocus(0); _pjShowHud(0, cands.length); }
+                else pinterestJumpTo(0);
                 return;
             }
             if (e.code === 'Digit4' || e.key === '4') {
                 e.preventDefault(); e.stopPropagation();
                 _pinNavIndex = cands.length - 1;
-                if (_pj.mode === 'focus') pinterestJumpFocus(_pinNavIndex); else pinterestJumpTo(_pinNavIndex);
+                if (_pj.mode === 'focus') { pinterestJumpFocus(_pinNavIndex); _pjShowHud(_pinNavIndex, cands.length); }
+                else pinterestJumpTo(_pinNavIndex);
                 return;
             }
             if (e.code === 'Digit2' || e.key === '2') {
                 e.preventDefault(); e.stopPropagation();
-                _pinNavIndex = _pinNavIndex <= 0 ? cands.length - 1 : _pinNavIndex - 1;
-                if (_pj.mode === 'focus') pinterestJumpFocus(_pinNavIndex); else pinterestJumpTo(_pinNavIndex);
+                if (_pinNavIndex < 0) _pinNavIndex = 0;
+                else _pinNavIndex = Math.max(0, Math.min(_pinNavIndex, cands.length - 1) - 1);
+                if (_pj.mode === 'focus') {
+                    pinterestJumpFocus(_pinNavIndex);
+                    _pjShowHud(_pinNavIndex, cands.length, _pinNavIndex === 0 ? 'начало' : '');
+                } else pinterestJumpTo(_pinNavIndex);
                 return;
             }
             if (e.code === 'Digit3' || e.key === '3') {
                 e.preventDefault(); e.stopPropagation();
-                _pinNavIndex = _pinNavIndex >= cands.length - 1 ? 0 : _pinNavIndex + 1;
-                if (_pj.mode === 'focus') pinterestJumpFocus(_pinNavIndex); else pinterestJumpTo(_pinNavIndex);
+                if (_pinNavIndex < 0) {
+                    _pinNavIndex = 0;
+                    if (_pj.mode === 'focus') { pinterestJumpFocus(0); _pjShowHud(0, cands.length); }
+                    else pinterestJumpTo(0);
+                    return;
+                }
+                if (_pinNavIndex < cands.length - 1) {
+                    _pinNavIndex += 1;
+                    if (_pj.mode === 'focus') { pinterestJumpFocus(_pinNavIndex); _pjShowHud(_pinNavIndex, cands.length); }
+                    else pinterestJumpTo(_pinNavIndex);
+                    return;
+                }
+                // Уже на последнем из загруженных: пробуем прокрутить и подгрузить ещё
+                _pinNavIndex = cands.length - 1;
+                if (_pj.mode !== 'focus') {
+                    showToast(`📌 Последний доступный пин (${cands.length}/${cands.length})`);
+                    return;
+                }
+                try { window.scrollBy({ top: Math.round((window.innerHeight || 700) * 0.7), behavior: 'smooth' }); } catch (err) {}
+                _pjShowHud(_pinNavIndex, cands.length, 'подгрузка…');
+                const prevLen = cands.length;
+                if (_pinNavLoadTimer) clearTimeout(_pinNavLoadTimer);
+                _pinNavLoadTimer = setTimeout(() => {
+                    _pinNavLoadTimer = null;
+                    const nextCands = getPinterestCandidatePins();
+                    if (nextCands.length > prevLen) {
+                        _pinNavIndex = prevLen;
+                        pinterestJumpFocus(_pinNavIndex);
+                        _pjShowHud(_pinNavIndex, nextCands.length);
+                    } else if (nextCands.length) {
+                        _pinNavIndex = Math.min(_pinNavIndex, nextCands.length - 1);
+                        _pjShowHud(_pinNavIndex, nextCands.length, 'конец ленты');
+                    }
+                }, 450);
                 return;
             }
         }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.58
+// @version      1.4.59
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.58';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.59';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -13666,7 +13666,7 @@ const pinUrlAtStart = location.href;
 pinterestResolveMedia().then(m => {
 if (location.href !== pinUrlAtStart) return;
 if (!m || m.error || !m.urls || !m.urls.length) {
-showToast(m && m.error === 'video-not-found' ? '❌ Видео не найдено (фото вместо видео не качаю)' : '❌ Медиа не найдено', true);
+showToast(m && m.error === 'video-not-found' ? '❌ Видео не найдено' : '❌ Медиа не найдено', true);
 if (onDoneCallback) onDoneCallback();
 return;
 }
@@ -14794,7 +14794,7 @@ resumeAllSlideshows('brsr');
 // ── src/engines/pinterest.js ──
 const PIN_GRID_SEL = '[data-grid-item], [data-test-id="pin-card"], [data-test-id="related-pins"], [data-test-id="relatedPins"], [data-test-id="search-feed"]';
 const PIN_CLOSEUP_SEL = '[data-test-id="closeup-body"], [data-test-id="pin-closeup"], [data-test-id="closeup-stage"], [data-test-id="story-pin-closeup-container"], [data-test-id="visual-content-container"], [data-test-id="closeup-image"]';
-const PIN_VIDEO_SIGNS_SEL = 'video, [data-test-id*="video"], [data-test-id*="duplo-hls"], [data-test-id*="story-pin"], [data-test-id*="idea-pin"], button[aria-label*="звук"], button[aria-label*="Sound"], button[aria-label*="sound"], button[aria-label*="Unmute"], button[aria-label*="Mute"], .SoundButton';
+const PIN_VIDEO_SIGNS_SEL = 'video, [data-test-id*="video"], [data-test-id*="duplo-hls"], button[aria-label*="звук"], button[aria-label*="Sound"], button[aria-label*="sound"], button[aria-label*="Unmute"], button[aria-label*="Mute"], .SoundButton';
 const PIN_MAIN_MARK_SEL = '[elementtiming^="closeup"], [elementtiming*="MainPinImage"]';
 const PIN_MAIN_SEL = PIN_MAIN_MARK_SEL + ', ' + PIN_CLOSEUP_SEL;
 const PIN_RELATED_SEL = '[data-test-id="relatedPins"], [data-test-id="related-pins"], [data-test-id="closeup-related-pins"]';
@@ -14828,14 +14828,21 @@ return Array.from(document.querySelectorAll(PIN_CLOSEUP_SEL)).filter(el => !pinI
 function pinterestMainVideo() {
 const marked = document.querySelector('video[elementtiming^="closeup"], video[elementtiming*="MainPinImage"]');
 if (marked && !pinIsOwnUi(marked)) return marked;
+const roots = pinterestCloseupRoots();
 const vids = Array.from(document.querySelectorAll('video')).filter(v => !pinIsRelated(v));
 if (!vids.length) return null;
-const roots = pinterestCloseupRoots();
-const inRoot = vids.find(v => roots.some(r => r.contains(v)));
-if (inRoot) return inRoot;
-if (vids.length === 1) return vids[0];
-let best = vids[0], max = -1;
-for (const v of vids) {
+const visible = vids.filter(v => {
+const r = v.getBoundingClientRect();
+return r.width > 0 && r.height > 0;
+});
+if (roots.length) {
+return (visible.find(v => roots.some(r => r.contains(v))) ||
+vids.find(v => roots.some(r => r.contains(v))) || null);
+}
+const pool = visible.length ? visible : vids;
+if (pool.length === 1) return pool[0];
+let best = pool[0], max = -1;
+for (const v of pool) {
 const r = v.getBoundingClientRect();
 const a = Math.max(0, r.width) * Math.max(0, r.height);
 if (a > max) { max = a; best = v; }
@@ -15364,7 +15371,11 @@ return null;
 } finally {
 if (t) clearTimeout(t);
 }
-})().then(info => { _pinApiDone.set(pinId, info); return info; });
+})().then(info => {
+if (info) _pinApiDone.set(pinId, info);
+else _pinApiCache.delete(pinId);
+return info;
+});
 _pinApiCache.set(pinId, p);
 while (_pinApiCache.size > PIN_API_CACHE_MAX) {
 const k = _pinApiCache.keys().next().value;
@@ -15409,15 +15420,17 @@ if (info.imageUrl) return { urls: [info.imageUrl], type: 'photo', desc: info.des
 if (domHash) return { urls: pinterestMp4UrlsFromHash(domHash), type: 'video', desc: info ? info.desc : '' };
 const v = pinterestMainVideo();
 if (v) {
-const direct = pinterestMp4FromSrc(v.currentSrc || v.src || '');
-if (direct) return { urls: [direct], type: 'video' };
+const srcEl = v.querySelector('source');
+const direct = pinterestMp4FromSrc(v.currentSrc || v.src || (srcEl && srcEl.src) || '');
+if (direct) return { urls: [direct], type: 'video', desc: info ? info.desc : '' };
+return { error: 'video-not-found' };
 }
-if (v || pinterestHasVideoSigns()) return { error: 'video-not-found' };
 const img = pinterestMainImage();
 if (img) {
 const src = img.currentSrc || img.src;
 return { urls: Array.from(new Set([_pinOriginalsUrl(src), src])), type: 'photo', desc: info ? info.desc : '' };
 }
+if (pinterestHasVideoSigns()) return { error: 'video-not-found' };
 return null;
 }
 if (typeof MossadEngineRegistry !== 'undefined') {
@@ -15579,11 +15592,46 @@ _pjObserve(want);
 if (want) pinterestRenderBadges(); else _pjClearBadges();
 }
 let _pinNavIndex = -1;
+let _pinNavPinId = '';
+let _pinNavHudTimer = null;
+let _pinNavLoadTimer = null;
+function _pjShowHud(idx, total, note) {
+let hud = document.getElementById('mossad-pin-nav-hud');
+if (!hud) {
+hud = document.createElement('div');
+hud.id = 'mossad-pin-nav-hud';
+hud.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);' +
+'background:rgba(17,24,39,0.94);border:1px solid #3b82f6;border-radius:8px;' +
+'padding:7px 14px;color:#fff;font:600 13px system-ui,sans-serif;z-index:2147483646;' +
+'box-shadow:0 8px 24px rgba(0,0,0,0.6);pointer-events:none;display:flex;' +
+'align-items:center;gap:10px;max-width:92vw;white-space:nowrap;transition:opacity 0.2s;';
+document.body.appendChild(hud);
+}
+const safeNote = note ? `<span style="color:#fbbf24;font-size:12px;">${String(note).replace(/</g, '&lt;')}</span>` : '';
+hud.innerHTML = `<span style="color:#60a5fa;font-weight:700;">[${idx + 1} / ${total}]</span>` +
+`<span style="color:#d1d5db;font-size:12px;">1 → #1 · 2 ← · 3 → · 4 → #${total}</span>` +
+safeNote +
+`<span style="color:#9ca3af;font-size:11px;">Enter — открыть</span>`;
+hud.style.opacity = '1';
+if (_pinNavHudTimer) clearTimeout(_pinNavHudTimer);
+_pinNavHudTimer = setTimeout(() => { if (hud) hud.style.opacity = '0'; }, 4000);
+}
+function _pjSyncNavPin() {
+const pid = pinterestCurrentPinId() || location.pathname;
+if (pid !== _pinNavPinId) {
+_pinNavPinId = pid;
+_pinNavIndex = -1;
+if (_pinNavLoadTimer) { clearTimeout(_pinNavLoadTimer); _pinNavLoadTimer = null; }
+const hud = document.getElementById('mossad-pin-nav-hud');
+if (hud) hud.style.opacity = '0';
+}
+}
 function _pjKeyDown(e) {
 if (typeof e.getModifierState === 'function') _pj.caps = !!e.getModifierState('CapsLock');
 if (e.key === 'Shift') { _pj.shift = true; _pjUpdateShown(); return; }
 if (_pj.mode === 'shift') _pjUpdateShown();
 if (e.ctrlKey || e.metaKey || e.repeat || _pjJumpBlocked(e)) return;
+_pjSyncNavPin();
 const preset = config.relatedNavPreset || 'cycle';
 const cands = getPinterestCandidatePins();
 if (!cands.length) return;
@@ -15593,6 +15641,7 @@ if (_pinNavIndex >= 0 || e.shiftKey) {
 e.preventDefault(); e.stopPropagation();
 _pinNavIndex = _pinNavIndex < 0 ? 0 : Math.min(cands.length - 1, _pinNavIndex + 1);
 pinterestJumpFocus(_pinNavIndex);
+_pjShowHud(_pinNavIndex, cands.length);
 return;
 }
 }
@@ -15601,6 +15650,7 @@ if (_pinNavIndex > 0) {
 e.preventDefault(); e.stopPropagation();
 _pinNavIndex = Math.max(0, _pinNavIndex - 1);
 pinterestJumpFocus(_pinNavIndex);
+_pjShowHud(_pinNavIndex, cands.length);
 return;
 }
 }
@@ -15609,25 +15659,62 @@ if (preset === 'cycle' && !e.ctrlKey && !e.altKey && !e.metaKey) {
 if (e.code === 'Digit1' || e.key === '1') {
 e.preventDefault(); e.stopPropagation();
 _pinNavIndex = 0;
-if (_pj.mode === 'focus') pinterestJumpFocus(0); else pinterestJumpTo(0);
+if (_pj.mode === 'focus') { pinterestJumpFocus(0); _pjShowHud(0, cands.length); }
+else pinterestJumpTo(0);
 return;
 }
 if (e.code === 'Digit4' || e.key === '4') {
 e.preventDefault(); e.stopPropagation();
 _pinNavIndex = cands.length - 1;
-if (_pj.mode === 'focus') pinterestJumpFocus(_pinNavIndex); else pinterestJumpTo(_pinNavIndex);
+if (_pj.mode === 'focus') { pinterestJumpFocus(_pinNavIndex); _pjShowHud(_pinNavIndex, cands.length); }
+else pinterestJumpTo(_pinNavIndex);
 return;
 }
 if (e.code === 'Digit2' || e.key === '2') {
 e.preventDefault(); e.stopPropagation();
-_pinNavIndex = _pinNavIndex <= 0 ? cands.length - 1 : _pinNavIndex - 1;
-if (_pj.mode === 'focus') pinterestJumpFocus(_pinNavIndex); else pinterestJumpTo(_pinNavIndex);
+if (_pinNavIndex < 0) _pinNavIndex = 0;
+else _pinNavIndex = Math.max(0, Math.min(_pinNavIndex, cands.length - 1) - 1);
+if (_pj.mode === 'focus') {
+pinterestJumpFocus(_pinNavIndex);
+_pjShowHud(_pinNavIndex, cands.length, _pinNavIndex === 0 ? 'начало' : '');
+} else pinterestJumpTo(_pinNavIndex);
 return;
 }
 if (e.code === 'Digit3' || e.key === '3') {
 e.preventDefault(); e.stopPropagation();
-_pinNavIndex = _pinNavIndex >= cands.length - 1 ? 0 : _pinNavIndex + 1;
-if (_pj.mode === 'focus') pinterestJumpFocus(_pinNavIndex); else pinterestJumpTo(_pinNavIndex);
+if (_pinNavIndex < 0) {
+_pinNavIndex = 0;
+if (_pj.mode === 'focus') { pinterestJumpFocus(0); _pjShowHud(0, cands.length); }
+else pinterestJumpTo(0);
+return;
+}
+if (_pinNavIndex < cands.length - 1) {
+_pinNavIndex += 1;
+if (_pj.mode === 'focus') { pinterestJumpFocus(_pinNavIndex); _pjShowHud(_pinNavIndex, cands.length); }
+else pinterestJumpTo(_pinNavIndex);
+return;
+}
+_pinNavIndex = cands.length - 1;
+if (_pj.mode !== 'focus') {
+showToast(`📌 Последний доступный пин (${cands.length}/${cands.length})`);
+return;
+}
+try { window.scrollBy({ top: Math.round((window.innerHeight || 700) * 0.7), behavior: 'smooth' }); } catch (err) {}
+_pjShowHud(_pinNavIndex, cands.length, 'подгрузка…');
+const prevLen = cands.length;
+if (_pinNavLoadTimer) clearTimeout(_pinNavLoadTimer);
+_pinNavLoadTimer = setTimeout(() => {
+_pinNavLoadTimer = null;
+const nextCands = getPinterestCandidatePins();
+if (nextCands.length > prevLen) {
+_pinNavIndex = prevLen;
+pinterestJumpFocus(_pinNavIndex);
+_pjShowHud(_pinNavIndex, nextCands.length);
+} else if (nextCands.length) {
+_pinNavIndex = Math.min(_pinNavIndex, nextCands.length - 1);
+_pjShowHud(_pinNavIndex, nextCands.length, 'конец ленты');
+}
+}, 450);
 return;
 }
 }
@@ -15821,7 +15908,7 @@ _showRelatedHud(clamped + 1, items.length, item.title);
 }
 return true;
 }
-function _showRelatedHud(curr, total, title) {
+function _showRelatedHud(curr, total, title, note) {
 let hud = document.getElementById('mossad-related-hud');
 if (!hud) {
 hud = document.createElement('div');
@@ -15836,9 +15923,15 @@ hud.style.cssText = `
                 `;
 document.body.appendChild(hud);
 }
+const cycleHint = (config.relatedNavPreset || 'cycle') === 'cycle'
+? `<span style="color:#d1d5db; font-size:11px;">1→#1 · 4→#${total}</span>`
+: '';
+const noteHtml = note ? `<span style="color:#fbbf24; font-size:11px;">${String(note).replace(/</g, '&lt;')}</span>` : '';
 hud.innerHTML = `
                 <span style="color:#60a5fa; font-weight:700;">[${curr}/${total}]</span>
-                <span style="overflow:hidden; text-overflow:ellipsis; max-width:500px;">${String(title).replace(/</g, '&lt;')}</span>
+                <span style="overflow:hidden; text-overflow:ellipsis; max-width:420px;">${String(title).replace(/</g, '&lt;')}</span>
+                ${cycleHint}
+                ${noteHtml}
                 <span style="color:#9ca3af; font-size:11px; margin-left:4px;">Enter — перейти · Ctrl+Enter — вкладка</span>
             `;
 hud.style.opacity = '1';
@@ -15912,14 +16005,28 @@ return true;
 }
 if (e.code === 'Digit2' || e.key === '2') {
 e.preventDefault(); e.stopPropagation();
-const prev = _currentIndex <= 0 ? items.length - 1 : _currentIndex - 1;
+const prev = _currentIndex <= 0 ? 0 : Math.min(_currentIndex, items.length - 1) - 1;
 focusItem(prev);
 return true;
 }
 if (e.code === 'Digit3' || e.key === '3') {
 e.preventDefault(); e.stopPropagation();
-const next = _currentIndex >= items.length - 1 ? 0 : _currentIndex + 1;
-focusItem(next);
+if (_currentIndex < 0) {
+focusItem(0);
+return true;
+}
+if (_currentIndex < items.length - 1) {
+focusItem(_currentIndex + 1);
+return true;
+}
+const prevLen = items.length;
+try { window.scrollBy({ top: Math.round((window.innerHeight || 700) * 0.7), behavior: 'smooth' }); } catch (_) {}
+_showRelatedHud(prevLen, prevLen, items[prevLen - 1].title, 'подгрузка…');
+setTimeout(() => {
+const nextItems = getCandidateItems();
+if (nextItems.length > prevLen) focusItem(prevLen);
+else if (nextItems.length) _showRelatedHud(nextItems.length, nextItems.length, nextItems[nextItems.length - 1].title, 'конец списка');
+}, 450);
 return true;
 }
 }
@@ -20430,7 +20537,7 @@ return `
                 </div>
             </details>
             <div style="font-size:10px; color:#6b7280; margin-bottom:8px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-              <span>v${SCRIPT_VERSION} · 2026-12-01</span>
+              <span>v${SCRIPT_VERSION} · 2026-12-02</span>
               <a href="https://raw.githubusercontent.com/eldmans/tm-scripts/grok/mossad.user.js" 
                  title="Обновить скрипт в Tampermonkey" 
                  style="color:#60a5fa; text-decoration:none; font-size:13px; font-weight:bold; cursor:pointer;" data-mossad-label="updateLink">${LH('updateLink')}</a>

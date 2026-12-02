@@ -10,7 +10,7 @@
     // похожие — 'gestalt-video'. Сетка — только запасной признак. Без innerHTML. ANTI_PATTERNS §30.
     const PIN_GRID_SEL = '[data-grid-item], [data-test-id="pin-card"], [data-test-id="related-pins"], [data-test-id="relatedPins"], [data-test-id="search-feed"]';
     const PIN_CLOSEUP_SEL = '[data-test-id="closeup-body"], [data-test-id="pin-closeup"], [data-test-id="closeup-stage"], [data-test-id="story-pin-closeup-container"], [data-test-id="visual-content-container"], [data-test-id="closeup-image"]';
-    const PIN_VIDEO_SIGNS_SEL = 'video, [data-test-id*="video"], [data-test-id*="duplo-hls"], [data-test-id*="story-pin"], [data-test-id*="idea-pin"], button[aria-label*="звук"], button[aria-label*="Sound"], button[aria-label*="sound"], button[aria-label*="Unmute"], button[aria-label*="Mute"], .SoundButton';
+    const PIN_VIDEO_SIGNS_SEL = 'video, [data-test-id*="video"], [data-test-id*="duplo-hls"], button[aria-label*="звук"], button[aria-label*="Sound"], button[aria-label*="sound"], button[aria-label*="Unmute"], button[aria-label*="Mute"], .SoundButton';
     const PIN_MAIN_MARK_SEL = '[elementtiming^="closeup"], [elementtiming*="MainPinImage"]';
     const PIN_MAIN_SEL = PIN_MAIN_MARK_SEL + ', ' + PIN_CLOSEUP_SEL;
     const PIN_RELATED_SEL = '[data-test-id="relatedPins"], [data-test-id="related-pins"], [data-test-id="closeup-related-pins"]';
@@ -49,18 +49,25 @@
     function pinterestCloseupRoots() {
         return Array.from(document.querySelectorAll(PIN_CLOSEUP_SEL)).filter(el => !pinIsRelated(el));
     }
-    /** <video> главного пина: внутри closeup, иначе любой не из сетки (самый крупный). */
+    /** <video> главного пина: marked или строго внутри closeup; без closeup — видимый не из сетки (самый крупный). */
     function pinterestMainVideo() {
         const marked = document.querySelector('video[elementtiming^="closeup"], video[elementtiming*="MainPinImage"]');
         if (marked && !pinIsOwnUi(marked)) return marked;
+        const roots = pinterestCloseupRoots();
         const vids = Array.from(document.querySelectorAll('video')).filter(v => !pinIsRelated(v));
         if (!vids.length) return null;
-        const roots = pinterestCloseupRoots();
-        const inRoot = vids.find(v => roots.some(r => r.contains(v)));
-        if (inRoot) return inRoot;
-        if (vids.length === 1) return vids[0];
-        let best = vids[0], max = -1;
-        for (const v of vids) {
+        const visible = vids.filter(v => {
+            const r = v.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+        });
+        if (roots.length) {
+            return (visible.find(v => roots.some(r => r.contains(v))) ||
+                    vids.find(v => roots.some(r => r.contains(v))) || null);
+        }
+        const pool = visible.length ? visible : vids;
+        if (pool.length === 1) return pool[0];
+        let best = pool[0], max = -1;
+        for (const v of pool) {
             const r = v.getBoundingClientRect();
             const a = Math.max(0, r.width) * Math.max(0, r.height);
             if (a > max) { max = a; best = v; }
@@ -685,7 +692,11 @@
             } finally {
                 if (t) clearTimeout(t);
             }
-        })().then(info => { _pinApiDone.set(pinId, info); return info; });
+        })().then(info => {
+            if (info) _pinApiDone.set(pinId, info);
+            else _pinApiCache.delete(pinId);
+            return info;
+        });
         _pinApiCache.set(pinId, p);
         while (_pinApiCache.size > PIN_API_CACHE_MAX) {
             const k = _pinApiCache.keys().next().value;
@@ -738,15 +749,17 @@
         if (domHash) return { urls: pinterestMp4UrlsFromHash(domHash), type: 'video', desc: info ? info.desc : '' };
         const v = pinterestMainVideo();
         if (v) {
-            const direct = pinterestMp4FromSrc(v.currentSrc || v.src || '');
-            if (direct) return { urls: [direct], type: 'video' };
+            const srcEl = v.querySelector('source');
+            const direct = pinterestMp4FromSrc(v.currentSrc || v.src || (srcEl && srcEl.src) || '');
+            if (direct) return { urls: [direct], type: 'video', desc: info ? info.desc : '' };
+            return { error: 'video-not-found' };
         }
-        if (v || pinterestHasVideoSigns()) return { error: 'video-not-found' };
         const img = pinterestMainImage();
         if (img) {
             const src = img.currentSrc || img.src;
             return { urls: Array.from(new Set([_pinOriginalsUrl(src), src])), type: 'photo', desc: info ? info.desc : '' };
         }
+        if (pinterestHasVideoSigns()) return { error: 'video-not-found' };
         return null;
     }
 

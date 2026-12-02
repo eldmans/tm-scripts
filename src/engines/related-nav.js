@@ -177,7 +177,7 @@
             return true;
         }
 
-        function _showRelatedHud(curr, total, title) {
+        function _showRelatedHud(curr, total, title, note) {
             let hud = document.getElementById('mossad-related-hud');
             if (!hud) {
                 hud = document.createElement('div');
@@ -192,9 +192,15 @@
                 `;
                 document.body.appendChild(hud);
             }
+            const cycleHint = (config.relatedNavPreset || 'cycle') === 'cycle'
+                ? `<span style="color:#d1d5db; font-size:11px;">1→#1 · 4→#${total}</span>`
+                : '';
+            const noteHtml = note ? `<span style="color:#fbbf24; font-size:11px;">${String(note).replace(/</g, '&lt;')}</span>` : '';
             hud.innerHTML = `
                 <span style="color:#60a5fa; font-weight:700;">[${curr}/${total}]</span>
-                <span style="overflow:hidden; text-overflow:ellipsis; max-width:500px;">${String(title).replace(/</g, '&lt;')}</span>
+                <span style="overflow:hidden; text-overflow:ellipsis; max-width:420px;">${String(title).replace(/</g, '&lt;')}</span>
+                ${cycleHint}
+                ${noteHtml}
                 <span style="color:#9ca3af; font-size:11px; margin-left:4px;">Enter — перейти · Ctrl+Enter — вкладка</span>
             `;
             hud.style.opacity = '1';
@@ -270,7 +276,7 @@
                 }
             }
 
-            // 3. Пресет 'cycle': 1 - первый, 4 - последний, 2 - назад, 3 - вперёд
+            // 3. Пресет 'cycle': 1 - первый, 4 - последний, 2 - назад, 3 - вперёд (без зацикливания; 3 на конце подгружает)
             if (preset === 'cycle' && !e.ctrlKey && !e.altKey && !e.metaKey) {
                 if (e.code === 'Digit1' || e.key === '1') {
                     e.preventDefault(); e.stopPropagation();
@@ -284,14 +290,28 @@
                 }
                 if (e.code === 'Digit2' || e.key === '2') {
                     e.preventDefault(); e.stopPropagation();
-                    const prev = _currentIndex <= 0 ? items.length - 1 : _currentIndex - 1;
+                    const prev = _currentIndex <= 0 ? 0 : Math.min(_currentIndex, items.length - 1) - 1;
                     focusItem(prev);
                     return true;
                 }
                 if (e.code === 'Digit3' || e.key === '3') {
                     e.preventDefault(); e.stopPropagation();
-                    const next = _currentIndex >= items.length - 1 ? 0 : _currentIndex + 1;
-                    focusItem(next);
+                    if (_currentIndex < 0) {
+                        focusItem(0);
+                        return true;
+                    }
+                    if (_currentIndex < items.length - 1) {
+                        focusItem(_currentIndex + 1);
+                        return true;
+                    }
+                    const prevLen = items.length;
+                    try { window.scrollBy({ top: Math.round((window.innerHeight || 700) * 0.7), behavior: 'smooth' }); } catch (_) {}
+                    _showRelatedHud(prevLen, prevLen, items[prevLen - 1].title, 'подгрузка…');
+                    setTimeout(() => {
+                        const nextItems = getCandidateItems();
+                        if (nextItems.length > prevLen) focusItem(prevLen);
+                        else if (nextItems.length) _showRelatedHud(nextItems.length, nextItems.length, nextItems[nextItems.length - 1].title, 'конец списка');
+                    }, 450);
                     return true;
                 }
             }
