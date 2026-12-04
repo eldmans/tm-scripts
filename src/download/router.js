@@ -4,7 +4,7 @@
             const active = MossadEngineRegistry.getActiveEngine();
             if (active && typeof active.findMedia === 'function') {
                 const m = active.findMedia();
-                if (m) return m;
+                if (m && typeof m.then !== 'function') return m;
             }
         }
 

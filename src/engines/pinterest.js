@@ -763,10 +763,40 @@
         return null;
     }
 
+    /**
+     * Синхронный поиск медиа главного пина (для findMediaForDownload / watch-pill / шаблон имени).
+     * Использует уже закэшированный PinResource API (_pinApiDone) или DOM главного пина.
+     */
+    function pinterestFindMediaSync() {
+        const id = pinterestCurrentPinId();
+        const info = id ? pinterestCachedPinInfo(id) : null;
+        const domHash = pinterestVideoHashFromDom();
+        if (info) {
+            if (info.isVideo) {
+                const urls = Array.from(new Set([...info.mp4Urls, ...pinterestMp4UrlsFromHash(domHash)]));
+                if (urls.length) return { urls, type: 'video', desc: info.desc };
+            }
+            if (info.imageUrl) return { urls: [info.imageUrl], type: 'photo', desc: info.desc };
+        }
+        if (domHash) return { urls: pinterestMp4UrlsFromHash(domHash), type: 'video', desc: info ? info.desc : '' };
+        const v = pinterestMainVideo();
+        if (v) {
+            const srcEl = v.querySelector('source');
+            const direct = pinterestMp4FromSrc(v.currentSrc || v.src || (srcEl && srcEl.src) || '');
+            if (direct) return { urls: [direct], type: 'video', desc: info ? info.desc : '' };
+        }
+        const img = pinterestMainImage();
+        if (img) {
+            const src = img.currentSrc || img.src;
+            return { urls: Array.from(new Set([_pinOriginalsUrl(src), src])), type: 'photo', desc: info ? info.desc : '' };
+        }
+        return null;
+    }
+
     if (typeof MossadEngineRegistry !== 'undefined') {
         MossadEngineRegistry.register('pinterest', {
             id: 'pinterest',
             isSupported: () => rootDomain.includes('pinterest.'),
-            findMedia: pinterestResolveMedia
+            findMedia: pinterestFindMediaSync
         });
     }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.61
+// @version      1.4.62
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.61';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.62';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -13512,7 +13512,7 @@ if (typeof MossadEngineRegistry !== 'undefined') {
 const active = MossadEngineRegistry.getActiveEngine();
 if (active && typeof active.findMedia === 'function') {
 const m = active.findMedia();
-if (m) return m;
+if (m && typeof m.then !== 'function') return m;
 }
 }
 if (window.MOSSAD_ENGINES?.huggingface?.isSupported()) {
@@ -15433,11 +15433,36 @@ return { urls: Array.from(new Set([_pinOriginalsUrl(src), src])), type: 'photo',
 if (pinterestHasVideoSigns()) return { error: 'video-not-found' };
 return null;
 }
+function pinterestFindMediaSync() {
+const id = pinterestCurrentPinId();
+const info = id ? pinterestCachedPinInfo(id) : null;
+const domHash = pinterestVideoHashFromDom();
+if (info) {
+if (info.isVideo) {
+const urls = Array.from(new Set([...info.mp4Urls, ...pinterestMp4UrlsFromHash(domHash)]));
+if (urls.length) return { urls, type: 'video', desc: info.desc };
+}
+if (info.imageUrl) return { urls: [info.imageUrl], type: 'photo', desc: info.desc };
+}
+if (domHash) return { urls: pinterestMp4UrlsFromHash(domHash), type: 'video', desc: info ? info.desc : '' };
+const v = pinterestMainVideo();
+if (v) {
+const srcEl = v.querySelector('source');
+const direct = pinterestMp4FromSrc(v.currentSrc || v.src || (srcEl && srcEl.src) || '');
+if (direct) return { urls: [direct], type: 'video', desc: info ? info.desc : '' };
+}
+const img = pinterestMainImage();
+if (img) {
+const src = img.currentSrc || img.src;
+return { urls: Array.from(new Set([_pinOriginalsUrl(src), src])), type: 'photo', desc: info ? info.desc : '' };
+}
+return null;
+}
 if (typeof MossadEngineRegistry !== 'undefined') {
 MossadEngineRegistry.register('pinterest', {
 id: 'pinterest',
 isSupported: () => rootDomain.includes('pinterest.'),
-findMedia: pinterestResolveMedia
+findMedia: pinterestFindMediaSync
 });
 }
 
@@ -17879,11 +17904,18 @@ clearInterval(_pollTimer);
 _pollTimer = null;
 }
 }
-function resolveCurrentMediaUrl() {
+async function resolveCurrentMediaUrl() {
 try {
 if (rootDomain === 'grok.com' && typeof getGrokMedia === 'function') {
 const gm = getGrokMedia();
 if (gm && gm.url) return { url: gm.url, postUrl: location.href, type: gm.type || 'photo' };
+}
+if (rootDomain.includes('pinterest.') && typeof pinterestResolveMedia === 'function') {
+const pm = await pinterestResolveMedia();
+if (pm && pm.urls && pm.urls.length) {
+return { url: pm.urls[0], postUrl: pm.postUrl || location.href, type: pm.type || null };
+}
+return null;
 }
 if (typeof findMediaForDownload === 'function') {
 const m = findMediaForDownload();
@@ -18111,7 +18143,8 @@ _lastMediaUrl = '';
 renderPill();
 return;
 }
-const media = resolveCurrentMediaUrl();
+const media = await resolveCurrentMediaUrl();
+if (isPillsHidden() || window._mossadPaused) return;
 const mediaUrl = media ? media.url : '';
 if (!force && href === _lastHref && mediaUrl === _lastMediaUrl) return;
 _lastHref = href;

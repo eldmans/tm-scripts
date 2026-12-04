@@ -40,11 +40,18 @@
             }
         }
 
-        function resolveCurrentMediaUrl() {
+        async function resolveCurrentMediaUrl() {
             try {
                 if (rootDomain === 'grok.com' && typeof getGrokMedia === 'function') {
                     const gm = getGrokMedia();
                     if (gm && gm.url) return { url: gm.url, postUrl: location.href, type: gm.type || 'photo' };
+                }
+                if (rootDomain.includes('pinterest.') && typeof pinterestResolveMedia === 'function') {
+                    const pm = await pinterestResolveMedia();
+                    if (pm && pm.urls && pm.urls.length) {
+                        return { url: pm.urls[0], postUrl: pm.postUrl || location.href, type: pm.type || null };
+                    }
+                    return null;
                 }
                 if (typeof findMediaForDownload === 'function') {
                     const m = findMediaForDownload();
@@ -300,7 +307,8 @@
                 return;
             }
 
-            const media = resolveCurrentMediaUrl();
+            const media = await resolveCurrentMediaUrl();
+            if (isPillsHidden() || window._mossadPaused) return;
             const mediaUrl = media ? media.url : '';
             if (!force && href === _lastHref && mediaUrl === _lastMediaUrl) return;
 
