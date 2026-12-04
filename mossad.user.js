@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.59
+// @version      1.4.60
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.59';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.60';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -17896,7 +17896,7 @@ return null;
 }
 function syncSessionButtons() {
 if (!_folderBtn || !_tagBtn) return;
-const show = Boolean(_matchedPrefix && _currentState === 'new');
+const show = Boolean(_matchedPrefix);
 _folderBtn.style.display = show ? 'inline-flex' : 'none';
 _tagBtn.style.display = show ? 'inline-flex' : 'none';
 if (!show && _editPopoverEl) {
@@ -18075,6 +18075,10 @@ _infoCardEl.style.display = 'none';
 _statusEl.innerHTML = '<span style="color:#10b981; font-weight:800; font-size:14px; line-height:1;" title="Уже скачивался (клик — дата и имя файла)">✓</span>';
 _statusEl.style.cursor = 'pointer';
 if (_infoOpen && _currentRecord) {
+if (_editPopoverEl) {
+_editPopoverEl.style.display = 'none';
+_editMode = null;
+}
 renderDownloadedInfoCard();
 _infoCardEl.style.display = 'block';
 } else {
@@ -20537,7 +20541,7 @@ return `
                 </div>
             </details>
             <div style="font-size:10px; color:#6b7280; margin-bottom:8px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-              <span>v${SCRIPT_VERSION} · 2026-12-02</span>
+              <span>v${SCRIPT_VERSION} · 2026-12-04</span>
               <a href="https://raw.githubusercontent.com/eldmans/tm-scripts/grok/mossad.user.js" 
                  title="Обновить скрипт в Tampermonkey" 
                  style="color:#60a5fa; text-decoration:none; font-size:13px; font-weight:bold; cursor:pointer;" data-mossad-label="updateLink">${LH('updateLink')}</a>

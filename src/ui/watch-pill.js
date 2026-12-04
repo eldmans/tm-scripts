@@ -58,7 +58,7 @@
 
         function syncSessionButtons() {
             if (!_folderBtn || !_tagBtn) return;
-            const show = Boolean(_matchedPrefix && _currentState === 'new');
+            const show = Boolean(_matchedPrefix);
             _folderBtn.style.display = show ? 'inline-flex' : 'none';
             _tagBtn.style.display = show ? 'inline-flex' : 'none';
             if (!show && _editPopoverEl) {
@@ -259,6 +259,10 @@
                 _statusEl.innerHTML = '<span style="color:#10b981; font-weight:800; font-size:14px; line-height:1;" title="Уже скачивался (клик — дата и имя файла)">✓</span>';
                 _statusEl.style.cursor = 'pointer';
                 if (_infoOpen && _currentRecord) {
+                    if (_editPopoverEl) {
+                        _editPopoverEl.style.display = 'none';
+                        _editMode = null;
+                    }
                     renderDownloadedInfoCard();
                     _infoCardEl.style.display = 'block';
                 } else {
