@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.60
+// @version      1.4.61
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.60';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.61';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -1094,7 +1094,7 @@ floatWinTop: 100,
 deleteAutoconfirm: true,
 deleteHoldpost: true,
 allowDuplicates: false,
-checkHistory: ['grok.com', 'redgifs.com', 'xvideos.com', 'xhamster.com'].includes(typeof canonicalDomain !== 'undefined' ? canonicalDomain : activeSiteKey),
+checkHistory: true,
 askAccountIfMissing: false,
 hfWarnUnsaved: true,
 hfDownloadInput: false,
@@ -1679,9 +1679,9 @@ if (config.filenameTemplate === OLD_DEFAULT_TPL_V1336) {
 config.filenameTemplate = '';
 try { if (GlobalDefaults.siteHasSavedConfig()) persistLocalConfig(); } catch (e) {}
 }
-if (!config._checkHistSiteDefaultsV2) {
-config._checkHistSiteDefaultsV2 = true;
-config.checkHistory = ['grok.com', 'redgifs.com', 'xvideos.com', 'xhamster.com'].includes(typeof canonicalDomain !== 'undefined' ? canonicalDomain : activeSiteKey);
+if (!config._checkHistGlobalOnV3) {
+config._checkHistGlobalOnV3 = true;
+config.checkHistory = true;
 try { if (typeof persistLocalConfig === 'function') persistLocalConfig(); } catch (e) {}
 }
 function mossadGetSiteSubfolder(domain = activeSiteKey) {
