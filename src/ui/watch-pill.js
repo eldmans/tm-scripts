@@ -59,6 +59,11 @@
                         return { url: m.urls[0], postUrl: m.postUrl || location.href, type: m.type || null };
                     }
                 }
+                if (window.top === window.self && hostname.includes('huggingface.co') && window.MOSSAD_ENGINES?.huggingface?.getIframeMediaState) {
+                    const im = window.MOSSAD_ENGINES.huggingface.getIframeMediaState();
+                    if (im && im.url) return im;
+                    window.MOSSAD_ENGINES.huggingface.pingIframeMedia?.();
+                }
             } catch (_) {}
             return null;
         }
@@ -716,6 +721,7 @@
             window.addEventListener('hashchange', () => setTimeout(() => evaluateWatchState(true), 250));
             window.addEventListener('mossad:watch-prefixes-changed', () => evaluateWatchState(true));
             window.addEventListener('mossad:history-updated', () => evaluateWatchState(true));
+            window.addEventListener('mossad:hf-iframe-media', () => evaluateWatchState(false));
             window.addEventListener('mossad:pills-visibility-changed', (ev) => {
                 syncPollTimer();
                 if (!ev || !ev.detail || !ev.detail.hidden) evaluateWatchState(true);
@@ -727,6 +733,8 @@
             });
         }
 
-        if (document.body) mountWatchPill();
-        else document.addEventListener('DOMContentLoaded', mountWatchPill, { once: true });
+        if (window.top === window.self) {
+            if (document.body) mountWatchPill();
+            else document.addEventListener('DOMContentLoaded', mountWatchPill, { once: true });
+        }
     })();

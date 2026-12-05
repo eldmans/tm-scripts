@@ -2,6 +2,16 @@
 
 Все ключевые изменения, решения и обновления версий фиксируются здесь на понятном человеческом языке.
 
+## [v1.4.63] — 2026-12-05
+### 🖼 Исправление двойного виджета на Hugging Face Spaces и в iframe
+* **Убран второй UI во вложенных `<iframe>` (`src/ui/panel.js`, `src/ui/watch-pill.js`, `src/core/domain.js`, `src/light/ui.js`):**
+  * Виджет MOSSAD (`#mossad-widget-container`), верхняя плашка (`#mossad-grok-pills-wrap` / `#mossad-watch-pill`) и команды меню Tampermonkey теперь монтируются только в верхнем окне (`window.top === window.self`), не дублируясь внутри Gradio-фреймов `*.hf.space`.
+  * На отдельно открытых страницах `*.hf.space` (`window.top === window.self`) виджет отображается как обычно.
+* **Движок `*.hf.space` и кросс-доменный мост (`src/engines/huggingface.js`, `src/download/router.js`, `src/core/utils.js`, `src/core/hotkeys.js`):**
+  * Движок Hugging Face продолжает работать внутри `*.hf.space` (поиск результатов Gradio, авто-DL «ждун», защита нескачанного, горячие клавиши).
+  * Добавлен `postMessage`-мост между `huggingface.co` и `*.hf.space`: скачивание, генерация (`Ctrl+Enter`), статус результата для плашки-слушателя, тосты и UI-хоткеи (`Ctrl+F1`, `Ctrl+Insert`, `F8`, `Ctrl+Shift+F5`, `openTodos`) работают единообразно из обоих фреймов.
+  * Исправлено сохранение `hfAutoSave = "space"` через `GM_setValue`/`GM_getValue` и единый счётчик скачиваний `mossadSiteCounterKey` между `huggingface.co` и `*.hf.space`.
+
 ## [v1.4.61] — 2026-12-04
 ### 🛡 Проверка на дубликаты по умолчанию для всех сайтов (`src/core/config.js`)
 * `checkHistory` включён по умолчанию (`true`) глобально для всех сайтов (включая одноразовую миграцию `_checkHistGlobalOnV3`).

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.62
+// @version      1.4.63
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -833,10 +833,10 @@ p.innerHTML = '<div style="display:flex;align-items:center;margin-bottom:6px;"><
 p.querySelector('[data-x]').onclick = () => p.remove();
 mossadLightRenderSettings(p.querySelector('[data-body]'));
 }
-try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
+try { if (window.top === window.self && typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.62';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.63';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -999,6 +999,7 @@ let mossadOpenSettingsHook = null;
 let mossadOpenWizardHook = null;
 let _mossadWizardMenuId = null;
 function mossadRegisterSiteMenu() {
+if (window.top !== window.self) return;
 if (typeof GM_registerMenuCommand !== 'function') return;
 try { if (_mossadMenuId !== null && typeof GM_unregisterMenuCommand === 'function') GM_unregisterMenuCommand(_mossadMenuId); } catch (e) {}
 try { if (_mossadWizardMenuId !== null && typeof GM_unregisterMenuCommand === 'function') GM_unregisterMenuCommand(_mossadWizardMenuId); } catch (e) {}
@@ -2214,7 +2215,25 @@ o.disconnect = () => { _mossadActive.observers.delete(o); return dis(); };
 return o;
 }
 let _toastTimer = null;
+let _mossadHfBridgeReady = false;
+function mossadIsHfHostedIframe() {
+try {
+if (window.top === window.self || !hostname.includes('hf.space')) return false;
+if (_mossadHfBridgeReady) return true;
+const anc = location.ancestorOrigins && location.ancestorOrigins[0];
+if (anc && anc.includes('huggingface.co')) return true;
+if (document.referrer && document.referrer.includes('huggingface.co')) return true;
+} catch (_) {}
+return false;
+}
+window.mossadSetHfBridgeReady = () => { _mossadHfBridgeReady = true; };
 function showToast(message, isError = false, durationMs = 3500) {
+if (mossadIsHfHostedIframe()) {
+try {
+window.top.postMessage({ type: 'MOSSAD_HF_TOAST', message, isError: Boolean(isError), durationMs }, '*');
+return;
+} catch (_) {}
+}
 let toast = document.getElementById('mossad-toast');
 if (!toast) {
 toast = document.createElement('div');
@@ -2238,6 +2257,9 @@ toast.style.opacity = '1';
 _toastTimer = setTimeout(() => { toast.style.opacity = '0'; }, durationMs);
 }
 function hideToast() {
+if (mossadIsHfHostedIframe()) {
+try { window.top.postMessage({ type: 'MOSSAD_HF_HIDE_TOAST' }, '*'); } catch (_) {}
+}
 if (_toastTimer) { clearTimeout(_toastTimer); _toastTimer = null; }
 const toast = document.getElementById('mossad-toast');
 if (toast) toast.style.opacity = '0';
@@ -2640,7 +2662,8 @@ return `${base}${dblSuffix}`;
 }
 window.formatDblMark = formatDblMark;
 function mossadSiteCounterKey(domain = rootDomain) {
-const d = (domain || rootDomain || 'site').replace(/[^a-z0-9._-]/gi, '_').toLowerCase();
+let d = (domain || rootDomain || 'site').replace(/[^a-z0-9._-]/gi, '_').toLowerCase();
+if (d === 'hf.space' || d.endsWith('.hf.space')) d = 'huggingface.co';
 return `mossad_site_dl_count_${d}`;
 }
 function mossadGetSiteDlCount(domain = rootDomain) {
@@ -12069,6 +12092,7 @@ if (ch) media.element.dataset.mossadHash = ch;
 }
 const sig = getMediaSignature(media);
 if (sig) _downloadedSignatures.add(sig);
+notifyTopMediaState();
 }
 function isMediaDownloaded(media) {
 if (!media) return true;
@@ -12394,6 +12418,97 @@ return foundInputMedia;
 }
 return null;
 }
+let _iframeMediaState = null;
+let _lastSentMediaKey = '__unset__';
+function isTopHfHost() {
+return window.top === window.self && hostname.includes('huggingface.co');
+}
+function isIframeHfSpace() {
+return window.top !== window.self && hostname.includes('hf.space');
+}
+function getSpaceAutoSaveKey(spaceName) {
+const norm = String(spaceName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+return norm ? `mossad_hf_autosave_${norm}` : '';
+}
+function setSpaceAutoSave(enabled = true) {
+const meta = getSpaceMetadata();
+const gmKey = getSpaceAutoSaveKey(meta.space);
+const lsKey = meta.space ? `mossad_hf_autosave_${meta.space}` : '';
+if (gmKey && typeof GM_setValue === 'function') {
+try { GM_setValue(gmKey, Boolean(enabled)); } catch (_) {}
+}
+if (lsKey) {
+try {
+if (enabled) localStorage.setItem(lsKey, 'true');
+else localStorage.removeItem(lsKey);
+} catch (_) {}
+}
+}
+function postToHfIframes(payload) {
+if (!isTopHfHost()) return false;
+const iframes = Array.from(document.querySelectorAll('iframe'));
+const hfFrames = iframes.filter(f => {
+const src = (f.getAttribute('src') || f.src || '').toLowerCase();
+return src.includes('.hf.space') || src.includes('huggingface.co');
+});
+const targets = hfFrames.length ? hfFrames : iframes;
+let sent = 0;
+for (const f of targets) {
+try {
+if (f.contentWindow) {
+f.contentWindow.postMessage(payload, '*');
+sent++;
+}
+} catch (_) {}
+}
+return sent > 0;
+}
+function notifyTopMediaState(force = false) {
+if (!isIframeHfSpace()) return;
+let summary = null;
+try {
+const m = findMedia();
+if (m && m.urls && m.urls.length) {
+summary = {
+url: m.urls[0],
+postUrl: m.postUrl || location.href,
+type: m.type || null
+};
+}
+} catch (_) {}
+const key = summary ? `${summary.url}|${summary.type || ''}` : '';
+if (!force && key === _lastSentMediaKey) return;
+_lastSentMediaKey = key;
+try {
+window.top.postMessage({ type: 'MOSSAD_HF_MEDIA', media: summary }, '*');
+} catch (_) {}
+}
+function delegateDownloadToIframe(bypassDuplicateCheck = false, duplicateRecord = null) {
+if (!isTopHfHost()) return false;
+let safeDup = null;
+if (duplicateRecord && typeof duplicateRecord === 'object') {
+safeDup = {
+filename: duplicateRecord.filename || '',
+rootFilename: duplicateRecord.rootFilename || '',
+date: duplicateRecord.date || '',
+url: duplicateRecord.url || '',
+postUrl: duplicateRecord.postUrl || '',
+hash: duplicateRecord.hash || '',
+type: duplicateRecord.type || ''
+};
+}
+return postToHfIframes({
+type: 'MOSSAD_HF_DOWNLOAD',
+bypassDuplicateCheck: Boolean(bypassDuplicateCheck),
+duplicateRecord: safeDup
+});
+}
+function getIframeMediaState() {
+return _iframeMediaState;
+}
+function pingIframeMedia() {
+return postToHfIframes({ type: 'MOSSAD_HF_PING' });
+}
 function triggerGenerate() {
 if (!isSupported()) return false;
 const btn = findSubmitButton();
@@ -12409,6 +12524,9 @@ startWatcher();
 }
 return true;
 }
+if (isTopHfHost() && postToHfIframes({ type: 'MOSSAD_HF_GENERATE' })) {
+return true;
+}
 return false;
 }
 function isAutoSaveEnabled() {
@@ -12417,8 +12535,14 @@ if (mode === 'always') return true;
 if (mode === 'page') return true;
 if (mode === 'space') {
 const meta = getSpaceMetadata();
+const gmKey = getSpaceAutoSaveKey(meta.space);
+if (gmKey && typeof GM_getValue === 'function') {
+try {
+if (GM_getValue(gmKey, false) === true) return true;
+} catch (_) {}
+}
 const key = `mossad_hf_autosave_${meta.space}`;
-return localStorage.getItem(key) === 'true';
+try { return localStorage.getItem(key) === 'true'; } catch (_) { return false; }
 }
 return false;
 }
@@ -12677,8 +12801,13 @@ setTimeout(() => startWatcher(), 300);
 }
 }
 }, true);
+let _mediaSyncTimer = null;
 try {
 const observer = new MutationObserver((mutations) => {
+if (isIframeHfSpace()) {
+clearTimeout(_mediaSyncTimer);
+_mediaSyncTimer = setTimeout(() => notifyTopMediaState(), 400);
+}
 if (!isAutoSaveEnabled() || _isWaitingForGeneration) return;
 if (!mutations.some(m => m.type === 'childList' || m.type === 'attributes')) return;
 const isGen = document.querySelector('.generating, .loading, .progress-bar, div[data-testid="status-tracker"].generating, div[data-testid="status-tracker"] .progress-bar, div[data-testid="status-tracker"] .loading, [aria-busy="true"]');
@@ -12689,8 +12818,56 @@ return;
 startWatcher();
 }
 });
-observer.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-testid', 'aria-busy'] });
+observer.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-testid', 'aria-busy', 'src'] });
 } catch(e) {}
+window.addEventListener('message', (e) => {
+const d = e && e.data;
+if (!d || typeof d !== 'object' || typeof d.type !== 'string' || !d.type.startsWith('MOSSAD_HF_')) return;
+if (isIframeHfSpace()) {
+if (e.source !== window.top) return;
+if (typeof window.mossadSetHfBridgeReady === 'function') window.mossadSetHfBridgeReady();
+if (d.type === 'MOSSAD_HF_PING') {
+notifyTopMediaState(true);
+} else if (d.type === 'MOSSAD_HF_GENERATE') {
+triggerGenerate();
+} else if (d.type === 'MOSSAD_HF_DOWNLOAD') {
+if (typeof triggerDownload === 'function') {
+triggerDownload(Boolean(d.bypassDuplicateCheck), d.duplicateRecord || null);
+}
+}
+} else if (isTopHfHost()) {
+if (!/^https:\/\/[^/]+\.hf\.space$/i.test(e.origin || '')) return;
+if (d.type === 'MOSSAD_HF_MEDIA') {
+_iframeMediaState = d.media || null;
+try { window.dispatchEvent(new CustomEvent('mossad:hf-iframe-media')); } catch (_) {}
+} else if (d.type === 'MOSSAD_HF_TOAST') {
+if (typeof showToast === 'function') showToast(d.message, Boolean(d.isError), d.durationMs || 3500);
+} else if (d.type === 'MOSSAD_HF_HIDE_TOAST') {
+if (typeof hideToast === 'function') hideToast();
+} else if (d.type === 'MOSSAD_HF_UI_CMD') {
+if (d.cmd === 'help') {
+if (document.getElementById('mossad-hk-modal')) {
+if (typeof closeSettingsWindow === 'function') closeSettingsWindow(true);
+} else if (typeof openSettingsWindow === 'function') {
+openSettingsWindow();
+}
+} else if (d.cmd === 'openTodos') {
+if (typeof toggleSettingsWindow === 'function') toggleSettingsWindow('todos');
+} else if (d.cmd === 'slideshowPanel') {
+if (typeof window.cycleWidgetMenuState === 'function') window.cycleWidgetMenuState();
+} else if (d.cmd === 'snapWidget') {
+if (typeof window.snapWidgetToCorner === 'function') window.snapWidgetToCorner();
+} else if (d.cmd === 'updateScript') {
+if (typeof window.mossadCheckOrWaitUpdate === 'function') window.mossadCheckOrWaitUpdate();
+}
+}
+}
+});
+if (isIframeHfSpace()) {
+setTimeout(() => notifyTopMediaState(true), 800);
+} else if (isTopHfHost()) {
+setTimeout(() => pingIframeMedia(), 1000);
+}
 document.addEventListener('click', (e) => {
 const target = e.target;
 if (!target) return;
@@ -12714,9 +12891,13 @@ return {
 id: 'huggingface',
 isSupported,
 getSpaceMetadata,
+setSpaceAutoSave,
 findSubmitButton,
 findMedia,
 triggerGenerate,
+delegateDownloadToIframe,
+getIframeMediaState,
+pingIframeMedia,
 startWatcher,
 isAutoSaveEnabled,
 init: initAutoDlListeners
@@ -13686,7 +13867,13 @@ if (rootDomain === 'grok.com') {
 if (triggerGrokDownload(bypassDuplicateCheck, duplicateRecord || _activeDuplicateRecord, onDoneCallback)) return;
 }
 const media = presetMedia || findMediaForDownload();
-if (!media || !media.urls || media.urls.length === 0) { showToast('❌ Медиа не найдено', true); return; }
+if (!media || !media.urls || media.urls.length === 0) {
+if (window.top === window.self && hostname.includes('huggingface.co') && window.MOSSAD_ENGINES?.huggingface?.delegateDownloadToIframe?.(bypassDuplicateCheck, duplicateRecord)) {
+return;
+}
+showToast('❌ Медиа не найдено', true);
+return;
+}
 if (config && config.askAccountIfMissing && typeof mossadEnsureAccountForDownload === 'function' && !mossadGetAccount() && !mossadIsAccountSkipped()) {
 mossadEnsureAccountForDownload().then(ok => {
 if (ok) triggerDownload(bypassDuplicateCheck, duplicateRecord, onDoneCallback, media);
@@ -16877,9 +17064,13 @@ topHfAutoSel.addEventListener('mousedown', (e) => e.stopPropagation());
 topHfAutoSel.onchange = (e) => {
 const val = e.target.value;
 Settings.set('hfAutoSave', val);
-if (val === 'space' && window.MOSSAD_ENGINES?.huggingface?.getSpaceMetadata) {
+if (val === 'space') {
+if (window.MOSSAD_ENGINES?.huggingface?.setSpaceAutoSave) {
+window.MOSSAD_ENGINES.huggingface.setSpaceAutoSave(true);
+} else if (window.MOSSAD_ENGINES?.huggingface?.getSpaceMetadata) {
 const meta = window.MOSSAD_ENGINES.huggingface.getSpaceMetadata();
 if (meta && meta.space) localStorage.setItem(`mossad_hf_autosave_${meta.space}`, 'true');
+}
 }
 const panelSel = document.getElementById('mossad-sel-hf-autosave');
 if (panelSel) panelSel.value = val;
@@ -17373,9 +17564,13 @@ if (selHfAutoSave) {
 selHfAutoSave.onchange = (e) => {
 const val = e.target.value;
 Settings.set('hfAutoSave', val);
-if (val === 'space' && window.MOSSAD_ENGINES?.huggingface) {
+if (val === 'space') {
+if (window.MOSSAD_ENGINES?.huggingface?.setSpaceAutoSave) {
+window.MOSSAD_ENGINES.huggingface.setSpaceAutoSave(true);
+} else if (window.MOSSAD_ENGINES?.huggingface) {
 const meta = window.MOSSAD_ENGINES.huggingface.getSpaceMetadata();
 localStorage.setItem(`mossad_hf_autosave_${meta.space}`, 'true');
+}
 }
 if (topHfAutoSel) topHfAutoSel.value = val;
 showToast(`🤖 HF Автосохранение: ${selHfAutoSave.options[selHfAutoSave.selectedIndex].text}`);
@@ -17863,10 +18058,12 @@ grokGallerySlideshowTick();
 console.error('[MOSSAD] grokGallerySlideshowTick error:', err);
 }
 }
+if (window.top === window.self) {
 if (document.readyState === 'loading') {
 document.addEventListener('DOMContentLoaded', safeInitWidget);
 } else {
 safeInitWidget();
+}
 }
 
 // ── src/ui/watch-pill.js ──
@@ -17922,6 +18119,11 @@ const m = findMediaForDownload();
 if (m && m.urls && m.urls.length) {
 return { url: m.urls[0], postUrl: m.postUrl || location.href, type: m.type || null };
 }
+}
+if (window.top === window.self && hostname.includes('huggingface.co') && window.MOSSAD_ENGINES?.huggingface?.getIframeMediaState) {
+const im = window.MOSSAD_ENGINES.huggingface.getIframeMediaState();
+if (im && im.url) return im;
+window.MOSSAD_ENGINES.huggingface.pingIframeMedia?.();
 }
 } catch (_) {}
 return null;
@@ -18522,6 +18724,7 @@ window.addEventListener('popstate', () => setTimeout(() => evaluateWatchState(tr
 window.addEventListener('hashchange', () => setTimeout(() => evaluateWatchState(true), 250));
 window.addEventListener('mossad:watch-prefixes-changed', () => evaluateWatchState(true));
 window.addEventListener('mossad:history-updated', () => evaluateWatchState(true));
+window.addEventListener('mossad:hf-iframe-media', () => evaluateWatchState(false));
 window.addEventListener('mossad:pills-visibility-changed', (ev) => {
 syncPollTimer();
 if (!ev || !ev.detail || !ev.detail.hidden) evaluateWatchState(true);
@@ -18532,8 +18735,10 @@ syncPollTimer();
 if (!ev || !ev.detail || !ev.detail.paused) evaluateWatchState(true);
 });
 }
+if (window.top === window.self) {
 if (document.body) mountWatchPill();
 else document.addEventListener('DOMContentLoaded', mountWatchPill, { once: true });
+}
 })();
 
 // ── src/ui/todos.js ──
@@ -20574,7 +20779,7 @@ return `
                 </div>
             </details>
             <div style="font-size:10px; color:#6b7280; margin-bottom:8px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-              <span>v${SCRIPT_VERSION} · 2026-12-04</span>
+              <span>v${SCRIPT_VERSION} · 2026-12-05</span>
               <a href="https://raw.githubusercontent.com/eldmans/tm-scripts/grok/mossad.user.js" 
                  title="Обновить скрипт в Tampermonkey" 
                  style="color:#60a5fa; text-decoration:none; font-size:13px; font-weight:bold; cursor:pointer;" data-mossad-label="updateLink">${LH('updateLink')}</a>
@@ -22476,6 +22681,10 @@ if (!other) { mossadDebug('hotkey', 'хоткей слайдшоу без сла
 if (hotkeyMatches(e, config.hk.help)) {
 e.preventDefault();
 e.stopImmediatePropagation();
+if (typeof mossadIsHfHostedIframe === 'function' && mossadIsHfHostedIframe()) {
+try { window.top.postMessage({ type: 'MOSSAD_HF_UI_CMD', cmd: 'help' }, '*'); } catch (_) {}
+return;
+}
 if (document.getElementById('mossad-hk-modal')) { closeSettingsWindow(true); return; }
 openSettingsWindow();
 return;
@@ -22483,12 +22692,20 @@ return;
 if (config.hk.openTodos && config.hk.openTodos.key && hotkeyMatches(e, config.hk.openTodos)) {
 e.preventDefault();
 e.stopImmediatePropagation();
+if (typeof mossadIsHfHostedIframe === 'function' && mossadIsHfHostedIframe()) {
+try { window.top.postMessage({ type: 'MOSSAD_HF_UI_CMD', cmd: 'openTodos' }, '*'); } catch (_) {}
+return;
+}
 toggleSettingsWindow('todos');
 return;
 }
 if (hotkeyMatches(e, config.hk.slideshowPanel)) {
 e.preventDefault();
 e.stopImmediatePropagation();
+if (typeof mossadIsHfHostedIframe === 'function' && mossadIsHfHostedIframe()) {
+try { window.top.postMessage({ type: 'MOSSAD_HF_UI_CMD', cmd: 'slideshowPanel' }, '*'); } catch (_) {}
+return;
+}
 if (typeof window.cycleWidgetMenuState === 'function') {
 window.cycleWidgetMenuState();
 } else {
@@ -22598,13 +22815,17 @@ return;
 }
 if (hotkeyMatches(e, config.hk.snapWidget)) {
 e.preventDefault();
-if (typeof window.snapWidgetToCorner === 'function') {
+if (typeof mossadIsHfHostedIframe === 'function' && mossadIsHfHostedIframe()) {
+try { window.top.postMessage({ type: 'MOSSAD_HF_UI_CMD', cmd: 'snapWidget' }, '*'); } catch (_) {}
+} else if (typeof window.snapWidgetToCorner === 'function') {
 window.snapWidgetToCorner();
 }
 }
 if (hotkeyMatches(e, config.hk.updateScript)) {
 e.preventDefault();
-if (typeof window.mossadCheckOrWaitUpdate === 'function') {
+if (typeof mossadIsHfHostedIframe === 'function' && mossadIsHfHostedIframe()) {
+try { window.top.postMessage({ type: 'MOSSAD_HF_UI_CMD', cmd: 'updateScript' }, '*'); } catch (_) {}
+} else if (typeof window.mossadCheckOrWaitUpdate === 'function') {
 window.mossadCheckOrWaitUpdate();
 } else {
 const updateUrl = 'https://raw.githubusercontent.com/eldmans/tm-scripts/grok/mossad.user.js?t=' + Date.now();

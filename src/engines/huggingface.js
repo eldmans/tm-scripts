@@ -76,6 +76,7 @@
             }
             const sig = getMediaSignature(media);
             if (sig) _downloadedSignatures.add(sig);
+            notifyTopMediaState();
         }
 
         function isMediaDownloaded(media) {
@@ -465,6 +466,107 @@
             return null;
         }
 
+        let _iframeMediaState = null;
+        let _lastSentMediaKey = '__unset__';
+
+        function isTopHfHost() {
+            return window.top === window.self && hostname.includes('huggingface.co');
+        }
+
+        function isIframeHfSpace() {
+            return window.top !== window.self && hostname.includes('hf.space');
+        }
+
+        function getSpaceAutoSaveKey(spaceName) {
+            const norm = String(spaceName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+            return norm ? `mossad_hf_autosave_${norm}` : '';
+        }
+
+        function setSpaceAutoSave(enabled = true) {
+            const meta = getSpaceMetadata();
+            const gmKey = getSpaceAutoSaveKey(meta.space);
+            const lsKey = meta.space ? `mossad_hf_autosave_${meta.space}` : '';
+            if (gmKey && typeof GM_setValue === 'function') {
+                try { GM_setValue(gmKey, Boolean(enabled)); } catch (_) {}
+            }
+            if (lsKey) {
+                try {
+                    if (enabled) localStorage.setItem(lsKey, 'true');
+                    else localStorage.removeItem(lsKey);
+                } catch (_) {}
+            }
+        }
+
+        function postToHfIframes(payload) {
+            if (!isTopHfHost()) return false;
+            const iframes = Array.from(document.querySelectorAll('iframe'));
+            const hfFrames = iframes.filter(f => {
+                const src = (f.getAttribute('src') || f.src || '').toLowerCase();
+                return src.includes('.hf.space') || src.includes('huggingface.co');
+            });
+            const targets = hfFrames.length ? hfFrames : iframes;
+            let sent = 0;
+            for (const f of targets) {
+                try {
+                    if (f.contentWindow) {
+                        f.contentWindow.postMessage(payload, '*');
+                        sent++;
+                    }
+                } catch (_) {}
+            }
+            return sent > 0;
+        }
+
+        function notifyTopMediaState(force = false) {
+            if (!isIframeHfSpace()) return;
+            let summary = null;
+            try {
+                const m = findMedia();
+                if (m && m.urls && m.urls.length) {
+                    summary = {
+                        url: m.urls[0],
+                        postUrl: m.postUrl || location.href,
+                        type: m.type || null
+                    };
+                }
+            } catch (_) {}
+            const key = summary ? `${summary.url}|${summary.type || ''}` : '';
+            if (!force && key === _lastSentMediaKey) return;
+            _lastSentMediaKey = key;
+            try {
+                window.top.postMessage({ type: 'MOSSAD_HF_MEDIA', media: summary }, '*');
+            } catch (_) {}
+        }
+
+        function delegateDownloadToIframe(bypassDuplicateCheck = false, duplicateRecord = null) {
+            if (!isTopHfHost()) return false;
+            let safeDup = null;
+            if (duplicateRecord && typeof duplicateRecord === 'object') {
+                safeDup = {
+                    filename: duplicateRecord.filename || '',
+                    rootFilename: duplicateRecord.rootFilename || '',
+                    date: duplicateRecord.date || '',
+                    url: duplicateRecord.url || '',
+                    postUrl: duplicateRecord.postUrl || '',
+                    hash: duplicateRecord.hash || '',
+                    type: duplicateRecord.type || ''
+                };
+            }
+            return postToHfIframes({
+                type: 'MOSSAD_HF_DOWNLOAD',
+                bypassDuplicateCheck: Boolean(bypassDuplicateCheck),
+                duplicateRecord: safeDup
+            });
+        }
+
+        function getIframeMediaState() {
+            return _iframeMediaState;
+        }
+
+        function pingIframeMedia() {
+            return postToHfIframes({ type: 'MOSSAD_HF_PING' });
+        }
+
         /**
          * Запуск генерации по кнопке
          */
@@ -485,6 +587,9 @@
                 }
                 return true;
             }
+            if (isTopHfHost() && postToHfIframes({ type: 'MOSSAD_HF_GENERATE' })) {
+                return true;
+            }
             return false;
         }
 
@@ -497,8 +602,14 @@
             if (mode === 'page') return true;
             if (mode === 'space') {
                 const meta = getSpaceMetadata();
+                const gmKey = getSpaceAutoSaveKey(meta.space);
+                if (gmKey && typeof GM_getValue === 'function') {
+                    try {
+                        if (GM_getValue(gmKey, false) === true) return true;
+                    } catch (_) {}
+                }
                 const key = `mossad_hf_autosave_${meta.space}`;
-                return localStorage.getItem(key) === 'true';
+                try { return localStorage.getItem(key) === 'true'; } catch (_) { return false; }
             }
             return false;
         }
@@ -818,8 +929,13 @@
             }, true);
 
             // 3. Наблюдатель за появлением статуса генерации Gradio
+            let _mediaSyncTimer = null;
             try {
                 const observer = new MutationObserver((mutations) => {
+                    if (isIframeHfSpace()) {
+                        clearTimeout(_mediaSyncTimer);
+                        _mediaSyncTimer = setTimeout(() => notifyTopMediaState(), 400);
+                    }
                     if (!isAutoSaveEnabled() || _isWaitingForGeneration) return;
                     if (!mutations.some(m => m.type === 'childList' || m.type === 'attributes')) return;
                     const isGen = document.querySelector('.generating, .loading, .progress-bar, div[data-testid="status-tracker"].generating, div[data-testid="status-tracker"] .progress-bar, div[data-testid="status-tracker"] .loading, [aria-busy="true"]');
@@ -831,8 +947,59 @@
                         startWatcher();
                     }
                 });
-                observer.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-testid', 'aria-busy'] });
+                observer.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-testid', 'aria-busy', 'src'] });
             } catch(e) {}
+
+            // 5. v1.4.63: Кросс-доменный мост huggingface.co (top) <-> *.hf.space (iframe)
+            window.addEventListener('message', (e) => {
+                const d = e && e.data;
+                if (!d || typeof d !== 'object' || typeof d.type !== 'string' || !d.type.startsWith('MOSSAD_HF_')) return;
+                if (isIframeHfSpace()) {
+                    if (e.source !== window.top) return;
+                    if (typeof window.mossadSetHfBridgeReady === 'function') window.mossadSetHfBridgeReady();
+                    if (d.type === 'MOSSAD_HF_PING') {
+                        notifyTopMediaState(true);
+                    } else if (d.type === 'MOSSAD_HF_GENERATE') {
+                        triggerGenerate();
+                    } else if (d.type === 'MOSSAD_HF_DOWNLOAD') {
+                        if (typeof triggerDownload === 'function') {
+                            triggerDownload(Boolean(d.bypassDuplicateCheck), d.duplicateRecord || null);
+                        }
+                    }
+                } else if (isTopHfHost()) {
+                    if (!/^https:\/\/[^/]+\.hf\.space$/i.test(e.origin || '')) return;
+                    if (d.type === 'MOSSAD_HF_MEDIA') {
+                        _iframeMediaState = d.media || null;
+                        try { window.dispatchEvent(new CustomEvent('mossad:hf-iframe-media')); } catch (_) {}
+                    } else if (d.type === 'MOSSAD_HF_TOAST') {
+                        if (typeof showToast === 'function') showToast(d.message, Boolean(d.isError), d.durationMs || 3500);
+                    } else if (d.type === 'MOSSAD_HF_HIDE_TOAST') {
+                        if (typeof hideToast === 'function') hideToast();
+                    } else if (d.type === 'MOSSAD_HF_UI_CMD') {
+                        if (d.cmd === 'help') {
+                            if (document.getElementById('mossad-hk-modal')) {
+                                if (typeof closeSettingsWindow === 'function') closeSettingsWindow(true);
+                            } else if (typeof openSettingsWindow === 'function') {
+                                openSettingsWindow();
+                            }
+                        } else if (d.cmd === 'openTodos') {
+                            if (typeof toggleSettingsWindow === 'function') toggleSettingsWindow('todos');
+                        } else if (d.cmd === 'slideshowPanel') {
+                            if (typeof window.cycleWidgetMenuState === 'function') window.cycleWidgetMenuState();
+                        } else if (d.cmd === 'snapWidget') {
+                            if (typeof window.snapWidgetToCorner === 'function') window.snapWidgetToCorner();
+                        } else if (d.cmd === 'updateScript') {
+                            if (typeof window.mossadCheckOrWaitUpdate === 'function') window.mossadCheckOrWaitUpdate();
+                        }
+                    }
+                }
+            });
+
+            if (isIframeHfSpace()) {
+                setTimeout(() => notifyTopMediaState(true), 800);
+            } else if (isTopHfHost()) {
+                setTimeout(() => pingIframeMedia(), 1000);
+            }
 
             // 4. v1.4.33: Отслеживание кликов по нативным кнопкам скачивания Gradio
             document.addEventListener('click', (e) => {
@@ -860,9 +1027,13 @@
             id: 'huggingface',
             isSupported,
             getSpaceMetadata,
+            setSpaceAutoSave,
             findSubmitButton,
             findMedia,
             triggerGenerate,
+            delegateDownloadToIframe,
+            getIframeMediaState,
+            pingIframeMedia,
             startWatcher,
             isAutoSaveEnabled,
             init: initAutoDlListeners

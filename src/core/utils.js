@@ -33,7 +33,26 @@
     // TOAST NOTIFICATIONS
     // ============================================
     let _toastTimer = null;
+    let _mossadHfBridgeReady = false;
+    function mossadIsHfHostedIframe() {
+        try {
+            if (window.top === window.self || !hostname.includes('hf.space')) return false;
+            if (_mossadHfBridgeReady) return true;
+            const anc = location.ancestorOrigins && location.ancestorOrigins[0];
+            if (anc && anc.includes('huggingface.co')) return true;
+            if (document.referrer && document.referrer.includes('huggingface.co')) return true;
+        } catch (_) {}
+        return false;
+    }
+    window.mossadSetHfBridgeReady = () => { _mossadHfBridgeReady = true; };
+
     function showToast(message, isError = false, durationMs = 3500) {
+        if (mossadIsHfHostedIframe()) {
+            try {
+                window.top.postMessage({ type: 'MOSSAD_HF_TOAST', message, isError: Boolean(isError), durationMs }, '*');
+                return;
+            } catch (_) {}
+        }
         let toast = document.getElementById('mossad-toast');
         if (!toast) {
             toast = document.createElement('div');
@@ -58,6 +77,9 @@
     }
 
     function hideToast() {
+        if (mossadIsHfHostedIframe()) {
+            try { window.top.postMessage({ type: 'MOSSAD_HF_HIDE_TOAST' }, '*'); } catch (_) {}
+        }
         if (_toastTimer) { clearTimeout(_toastTimer); _toastTimer = null; }
         const toast = document.getElementById('mossad-toast');
         if (toast) toast.style.opacity = '0';
@@ -607,7 +629,8 @@
      * Сквозной счетчик скачиваний для текущего домена/сайта.
      */
     function mossadSiteCounterKey(domain = rootDomain) {
-        const d = (domain || rootDomain || 'site').replace(/[^a-z0-9._-]/gi, '_').toLowerCase();
+        let d = (domain || rootDomain || 'site').replace(/[^a-z0-9._-]/gi, '_').toLowerCase();
+        if (d === 'hf.space' || d.endsWith('.hf.space')) d = 'huggingface.co';
         return `mossad_site_dl_count_${d}`;
     }
 

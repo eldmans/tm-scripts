@@ -500,9 +500,13 @@
             topHfAutoSel.onchange = (e) => {
                 const val = e.target.value;
                 Settings.set('hfAutoSave', val);
-                if (val === 'space' && window.MOSSAD_ENGINES?.huggingface?.getSpaceMetadata) {
-                    const meta = window.MOSSAD_ENGINES.huggingface.getSpaceMetadata();
-                    if (meta && meta.space) localStorage.setItem(`mossad_hf_autosave_${meta.space}`, 'true');
+                if (val === 'space') {
+                    if (window.MOSSAD_ENGINES?.huggingface?.setSpaceAutoSave) {
+                        window.MOSSAD_ENGINES.huggingface.setSpaceAutoSave(true);
+                    } else if (window.MOSSAD_ENGINES?.huggingface?.getSpaceMetadata) {
+                        const meta = window.MOSSAD_ENGINES.huggingface.getSpaceMetadata();
+                        if (meta && meta.space) localStorage.setItem(`mossad_hf_autosave_${meta.space}`, 'true');
+                    }
                 }
                 const panelSel = document.getElementById('mossad-sel-hf-autosave');
                 if (panelSel) panelSel.value = val;
@@ -1044,9 +1048,13 @@
                 selHfAutoSave.onchange = (e) => {
                     const val = e.target.value;
                     Settings.set('hfAutoSave', val);
-                    if (val === 'space' && window.MOSSAD_ENGINES?.huggingface) {
-                        const meta = window.MOSSAD_ENGINES.huggingface.getSpaceMetadata();
-                        localStorage.setItem(`mossad_hf_autosave_${meta.space}`, 'true');
+                    if (val === 'space') {
+                        if (window.MOSSAD_ENGINES?.huggingface?.setSpaceAutoSave) {
+                            window.MOSSAD_ENGINES.huggingface.setSpaceAutoSave(true);
+                        } else if (window.MOSSAD_ENGINES?.huggingface) {
+                            const meta = window.MOSSAD_ENGINES.huggingface.getSpaceMetadata();
+                            localStorage.setItem(`mossad_hf_autosave_${meta.space}`, 'true');
+                        }
                     }
                     if (topHfAutoSel) topHfAutoSel.value = val;
                     showToast(`🤖 HF Автосохранение: ${selHfAutoSave.options[selHfAutoSave.selectedIndex].text}`);
@@ -1569,8 +1577,10 @@
         }
     }
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', safeInitWidget);
-    } else {
-        safeInitWidget();
+    if (window.top === window.self) {
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', safeInitWidget);
+        } else {
+            safeInitWidget();
+        }
     }

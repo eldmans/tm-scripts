@@ -217,7 +217,13 @@
         }
 
         const media = presetMedia || findMediaForDownload();
-        if (!media || !media.urls || media.urls.length === 0) { showToast('❌ Медиа не найдено', true); return; }
+        if (!media || !media.urls || media.urls.length === 0) {
+            if (window.top === window.self && hostname.includes('huggingface.co') && window.MOSSAD_ENGINES?.huggingface?.delegateDownloadToIframe?.(bypassDuplicateCheck, duplicateRecord)) {
+                return;
+            }
+            showToast('❌ Медиа не найдено', true);
+            return;
+        }
 
         // v1.4.36: Запрос/автоопределение аккаунта контейнера перед первым скачиванием (все сайты)
         if (config && config.askAccountIfMissing && typeof mossadEnsureAccountForDownload === 'function' && !mossadGetAccount() && !mossadIsAccountSkipped()) {

@@ -153,4 +153,4 @@
         p.querySelector('[data-x]').onclick = () => p.remove();
         mossadLightRenderSettings(p.querySelector('[data-body]'));
     }
-    try { if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
+    try { if (window.top === window.self && typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}

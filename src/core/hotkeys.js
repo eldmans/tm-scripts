@@ -832,6 +832,10 @@
         if (hotkeyMatches(e, config.hk.help)) {
             e.preventDefault();
             e.stopImmediatePropagation();
+            if (typeof mossadIsHfHostedIframe === 'function' && mossadIsHfHostedIframe()) {
+                try { window.top.postMessage({ type: 'MOSSAD_HF_UI_CMD', cmd: 'help' }, '*'); } catch (_) {}
+                return;
+            }
             // Ctrl+F1 (и любые переназначенные слоты help): открыть/закрыть окно настроек.
             // Если окно открыто — закрыть с сохранением (с любой вкладки), как раньше.
             if (document.getElementById('mossad-hk-modal')) { closeSettingsWindow(true); return; }
@@ -843,6 +847,10 @@
         if (config.hk.openTodos && config.hk.openTodos.key && hotkeyMatches(e, config.hk.openTodos)) {
             e.preventDefault();
             e.stopImmediatePropagation();
+            if (typeof mossadIsHfHostedIframe === 'function' && mossadIsHfHostedIframe()) {
+                try { window.top.postMessage({ type: 'MOSSAD_HF_UI_CMD', cmd: 'openTodos' }, '*'); } catch (_) {}
+                return;
+            }
             toggleSettingsWindow('todos');
             return;
         }
@@ -855,6 +863,10 @@
         if (hotkeyMatches(e, config.hk.slideshowPanel)) {
             e.preventDefault();
             e.stopImmediatePropagation();
+            if (typeof mossadIsHfHostedIframe === 'function' && mossadIsHfHostedIframe()) {
+                try { window.top.postMessage({ type: 'MOSSAD_HF_UI_CMD', cmd: 'slideshowPanel' }, '*'); } catch (_) {}
+                return;
+            }
             if (typeof window.cycleWidgetMenuState === 'function') {
                 window.cycleWidgetMenuState();
             } else {
@@ -991,7 +1003,9 @@
         // Привязать виджет к левому верхнему краю
         if (hotkeyMatches(e, config.hk.snapWidget)) {
             e.preventDefault();
-            if (typeof window.snapWidgetToCorner === 'function') {
+            if (typeof mossadIsHfHostedIframe === 'function' && mossadIsHfHostedIframe()) {
+                try { window.top.postMessage({ type: 'MOSSAD_HF_UI_CMD', cmd: 'snapWidget' }, '*'); } catch (_) {}
+            } else if (typeof window.snapWidgetToCorner === 'function') {
                 window.snapWidgetToCorner();
             }
         }
@@ -999,7 +1013,9 @@
         // Обновить скрипт (Ctrl+Shift+F5 по умолчанию, проверка и ожидание в фоне) / Мотать в начало (Alt+R)
         if (hotkeyMatches(e, config.hk.updateScript)) {
             e.preventDefault();
-            if (typeof window.mossadCheckOrWaitUpdate === 'function') {
+            if (typeof mossadIsHfHostedIframe === 'function' && mossadIsHfHostedIframe()) {
+                try { window.top.postMessage({ type: 'MOSSAD_HF_UI_CMD', cmd: 'updateScript' }, '*'); } catch (_) {}
+            } else if (typeof window.mossadCheckOrWaitUpdate === 'function') {
                 window.mossadCheckOrWaitUpdate();
             } else {
                 const updateUrl = 'https://raw.githubusercontent.com/eldmans/tm-scripts/grok/mossad.user.js?t=' + Date.now();
