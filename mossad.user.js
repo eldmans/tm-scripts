@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.63
+// @version      1.4.64
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (window.top === window.self && typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.63';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.64';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -12097,15 +12097,17 @@ notifyTopMediaState();
 function isMediaDownloaded(media) {
 if (!media) return true;
 const src = (media.urls && media.urls[0]) || '';
-if (src && (_downloadedUrls.has(src) || src === _lastDownloadedSrc)) return true;
 const ch = getMediaContentHash(media);
 if (media.element && media.element.dataset) {
-if (media.element.dataset.mossadDownloaded === 'true') return true;
+if (media.element.dataset.mossadDownloaded === 'true') {
+if (!ch || !media.element.dataset.mossadHash || media.element.dataset.mossadHash === ch) return true;
+}
 if (media.element.dataset.mossadHash && ch && media.element.dataset.mossadHash === ch) return true;
 }
 if (ch && _downloadedContentHashes.has(ch)) return true;
 const sig = getMediaSignature(media);
 if (sig && _downloadedSignatures.has(sig)) return true;
+if ((!ch || ch.startsWith('media_')) && src && (_downloadedUrls.has(src) || src === _lastDownloadedSrc)) return true;
 return false;
 }
 function isSupported() {
@@ -12163,7 +12165,50 @@ space: space || 'space',
 subtype: subtype || 'model'
 };
 }
+function hasCrossOriginHfIframe() {
+if (!isTopHfHost()) return false;
+try {
+return Array.from(document.querySelectorAll('iframe')).some(f => {
+const src = (f.getAttribute('src') || f.src || '').toLowerCase();
+if (!src.includes('.hf.space') && !src.includes('huggingface.co')) return false;
+try { return !(f.contentDocument && f.contentDocument.body); } catch (_) { return true; }
+});
+} catch (_) {
+return false;
+}
+}
+function isElementVisible(el, checkOpacity = false) {
+if (!el || !el.isConnected) return false;
+const rectOk = (el.offsetWidth > 0 || el.offsetHeight > 0 || (el.getClientRects && el.getClientRects().length > 0));
+if (!rectOk) return false;
+let node = el;
+while (node && node.nodeType === 1) {
+if (node.hasAttribute('hidden') || node.getAttribute('aria-hidden') === 'true') return false;
+try {
+const st = getComputedStyle(node);
+if (st.display === 'none' || st.visibility === 'hidden') return false;
+if (checkOpacity && parseFloat(st.opacity) <= 0.01) return false;
+} catch (_) {}
+if (node === document.body || node === document.documentElement) break;
+node = node.parentElement;
+}
+return true;
+}
+function getGradioBlock(el) {
+if (!el || !el.closest) return null;
+return el.closest('.block, .gradio-image, .gradio-video, .gradio-gallery')
+|| el.closest('div[data-testid="image"], div[data-testid="video"], div[data-testid="gallery"], .image-container, .gallery-container');
+}
+function getGradioBlockLabel(block) {
+if (!block) return '';
+const labelEl = block.querySelector('[data-testid="block-label"]')
+|| block.querySelector('[data-testid="block-info"]')
+|| block.querySelector('.block-title, label');
+if (!labelEl || labelEl.closest('[data-testid="status-tracker"]')) return '';
+return (labelEl.textContent || '').trim().toLowerCase();
+}
 function findSubmitButton() {
+if (hasCrossOriginHfIframe()) return null;
 const docRoots = [document];
 try {
 document.querySelectorAll('iframe').forEach(f => {
@@ -12172,10 +12217,16 @@ if (f.contentDocument && f.contentDocument.body) docRoots.push(f.contentDocument
 } catch (_) {}
 });
 } catch (_) {}
+const isGenCandidate = (b) => {
+if (!isElementVisible(b)) return false;
+if (b.getAttribute('role') === 'tab') return false;
+if (b.closest('[role="tablist"], .tab-wrapper, .tab-container, .icon-button-wrapper, .source-selection, footer, header, nav')) return false;
+if (b.classList && b.classList.contains('icon-button')) return false;
+return true;
+};
 for (const doc of docRoots) {
-const buttons = Array.from(doc.querySelectorAll('button, input[type="submit"], input[type="button"], [role="button"]'));
+const buttons = Array.from(doc.querySelectorAll('button, input[type="submit"], input[type="button"], [role="button"]')).filter(isGenCandidate);
 const byGradioId = buttons.find(b => {
-if (b.offsetWidth === 0 && b.offsetHeight === 0 && (!b.getClientRects || !b.getClientRects().length)) return false;
 const id = (b.id || '').toLowerCase();
 const cls = (b.className || '').toLowerCase();
 const variant = (b.getAttribute('variant') || '').toLowerCase();
@@ -12190,7 +12241,6 @@ const submitKeywords = [
 'изменить', 'обработать', 'анимировать', 'улучшить'
 ];
 const byText = buttons.find(b => {
-if (b.offsetWidth === 0 && b.offsetHeight === 0 && (!b.getClientRects || !b.getClientRects().length)) return false;
 const txt = (b.textContent || '').trim().toLowerCase();
 const aria = (b.getAttribute('aria-label') || '').toLowerCase();
 const title = (b.getAttribute('title') || '').toLowerCase();
@@ -12198,7 +12248,6 @@ return submitKeywords.some(kw => txt === kw || aria === kw || title === kw || tx
 });
 if (byText) return byText;
 const partial = buttons.find(b => {
-if (b.offsetWidth === 0 && b.offsetHeight === 0 && (!b.getClientRects || !b.getClientRects().length)) return false;
 const txt = (b.textContent || '').trim().toLowerCase();
 return submitKeywords.some(kw => txt.includes(kw));
 });
@@ -12243,40 +12292,70 @@ return s.includes('.svg') || s.startsWith('data:image/svg') || s.includes('image
 function extractItemId(src) {
 if (!src) return String(Date.now()).slice(-8);
 const m = src.match(/\/([a-zA-Z0-9_-]{6,36})\.(?:png|jpe?g|webp|mp4|webm)/i);
+if (m && m[1] && !/^(?:image|output|result|video|edited)$/i.test(m[1])) return m[1].slice(0, 12);
+const gradioDir = src.match(/\/gradio\/([a-zA-Z0-9_-]{8,})\//i);
+if (gradioDir && gradioDir[1]) return gradioDir[1].slice(0, 12);
 if (m && m[1]) return m[1].slice(0, 12);
 return String(Date.now()).slice(-8);
 }
+const INPUT_LABEL_RE = /^(?:main|base|init|source|input|upload|ref(?:erence)?s?|extra\s*refs?|control|style|mask|inpaint|sketch|pose|depth|canny|subject|character|face|foreground|background|examples?)\b|\b(?:input|source|upload|main\s*image|base\s*image|init\s*image|extra\s*refs?|ref(?:erence)?\s*(?:image|photo|img|video)|control\s*(?:image|net)|prompt\s*(?:image|video))\b|входн|исходн|загруз|референс|маска|примеры/i;
+const OUTPUT_LABEL_RE = /\b(?:output|result|generated|edited|upscaled|enhanced|restored)\b|сгенерир|выходн|результат/i;
+function isExcludedGradioElement(el) {
+if (!el) return true;
+if (el.closest('.empty, .placeholder, [data-testid="empty-image"], .examples, [data-testid="examples"], .gradio-dataset')) return true;
+const block = getGradioBlock(el);
+if (block) {
+const lbl = getGradioBlockLabel(block);
+if (/^(?:examples?|примеры)$/i.test(lbl)) return true;
+}
+return false;
+}
 function isInputMediaElement(el) {
 if (!el) return false;
-if (el.closest('.input-image, .input-video, .input-container, .drop-area, .dropzone, [data-testid="upload"], [data-testid="dropzone"], [data-testid="empty-image"]')) {
+if (el.closest('.input-image, .input-video, .input-container, .drop-area, .dropzone, [data-testid="upload"], [data-testid="dropzone"], [data-testid="empty-image"], .upload-container, .upload-wrapper, .examples, [data-testid="examples"], .gradio-dataset')) {
 return true;
 }
-if (el.closest('.output-image, .output-video, [data-testid="gallery"], .gallery, div[id*="output" i], div[class*="output" i], .modern-out-img, .modern-out-video')) {
+if (el.closest('.output-image, .output-video, #output-image-container, #output-video-container, div[id*="output" i], div[class*="output" i], .modern-out-img, .modern-out-video')) {
 return false;
 }
-const block = el.closest('.gradio-image, .gradio-video, div[data-testid="image"], div[data-testid="video"], .block');
+const block = getGradioBlock(el);
 if (block) {
-const label = block.querySelector('[data-testid="block-label"], .block-title, label, span');
-if (label) {
-const txt = (label.textContent || '').toLowerCase();
-if (/output|result|generated|сгенерир|выходн|результат/i.test(txt)) {
-return false;
-}
-if (/input|source|upload|prompt\s*image|prompt\s*video|входн|исходн|загруз/i.test(txt)) {
+const inputControls = block.querySelectorAll(
+'input[type="file"], [data-testid="upload"], .upload-button, .upload-container, .upload-wrapper, .source-selection, ' +
+'button[aria-label*="Clear" i], button[title*="Clear" i], button[aria-label*="Upload" i], button[title*="Upload" i], ' +
+'button[aria-label*="Remove" i], button[title*="Remove" i], button[aria-label*="Delete" i], button[title*="Delete" i], button.delete-button'
+);
+for (const ctrl of inputControls) {
+if (!ctrl.closest('[data-testid="status-tracker"]')) {
 return true;
 }
 }
-if (block.querySelector('input[type="file"], [data-testid="upload"], .upload-button, button[aria-label*="Clear" i], button[aria-label*="Upload" i], button[title*="Clear" i]')) {
+const labelTxt = getGradioBlockLabel(block);
+if (labelTxt) {
+if (INPUT_LABEL_RE.test(labelTxt)) {
 return true;
 }
-if (block.querySelector('a[download], button[aria-label*="Download" i], button[title*="Download" i]')) {
+if (OUTPUT_LABEL_RE.test(labelTxt)) {
 return false;
+}
+}
+if (block.querySelector('a[download], a[data-testid="download-link"]')) {
+return false;
+}
+const submitBtn = findSubmitButton();
+if (submitBtn) {
+const blockCol = block.closest('.column, .tabitem, [role="tabpanel"]');
+const btnCol = submitBtn.closest('.column, .tabitem, [role="tabpanel"]');
+if (blockCol && btnCol && blockCol === btnCol && (block.compareDocumentPosition(submitBtn) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+return true;
+}
 }
 }
 return false;
 }
 function findMedia(options = {}) {
 if (!isSupported()) return null;
+if (hasCrossOriginHfIframe()) return null;
 const allowInput = options.allowInput !== undefined ? options.allowInput : Boolean(config && config.hfDownloadInput);
 const docRoots = [document];
 try {
@@ -12290,6 +12369,7 @@ let foundInputMedia = null;
 for (const doc of docRoots) {
 const videos = Array.from(doc.querySelectorAll('.output-video video, #output-video-container video, .modern-out-video, .gradio-video video, div[data-testid="video"] video, video'));
 for (const v of videos) {
+if (!isElementVisible(v) || isExcludedGradioElement(v)) continue;
 const src = v.src || (v.querySelector('source') && v.querySelector('source').src) || v.currentSrc;
 if (!src || src.startsWith('blob:http') || src.includes('tampermonkey') || isSvgMedia(src)) continue;
 if (v.videoWidth <= 100 && v.offsetWidth <= 150) continue;
@@ -12312,19 +12392,23 @@ return mediaObj;
 foundInputMedia = mediaObj;
 }
 }
-const dlLinks = Array.from(doc.querySelectorAll('a[download], a.download-button, a[title*="Download" i]'));
+const dlLinks = Array.from(doc.querySelectorAll('a[download], a[data-testid="download-link"], a.download-button, a[title*="Download" i]'));
 for (const a of dlLinks) {
+if (!isElementVisible(a) || isExcludedGradioElement(a)) continue;
 const href = a.href || '';
 const dlAttr = a.getAttribute('download') || '';
 if (isSvgMedia(href) || isSvgMedia(dlAttr)) continue;
-if (a.closest('.empty, .placeholder, [data-testid="empty-image"]')) continue;
 if (href && (href.startsWith('http') || href.startsWith('blob:'))) {
 const isVid = /\.(mp4|webm)(\?|$)/i.test(href) || /\.(mp4|webm)$/i.test(dlAttr);
 const isInput = isInputMediaElement(a);
+const block = getGradioBlock(a);
+const previewEl = block
+? Array.from(block.querySelectorAll(isVid ? 'video' : 'img')).find(m => isElementVisible(m) && !isSvgMedia(m.currentSrc || m.src || ''))
+: null;
 const meta = getSpaceMetadata();
 const mediaObj = {
 urls: [href],
-element: a,
+element: previewEl || a,
 type: isVid ? 'video' : 'image',
 userName: meta.author,
 spaceName: meta.space,
@@ -12344,20 +12428,23 @@ const imgSelectors = [
 '.output-image img',
 '#output-image-container img',
 '.modern-out-img',
+'div.image-container:not([data-testid="image"]) img',
+'img[data-testid="detailed-image"]',
+'.preview img',
 'div[data-testid="image"]:not(.input-image) img',
 '.image-preview img',
-'.gallery img',
 'div[data-testid="stImage"] img',
 '.gradio-image:not(.input-image) img',
-'div.image-container img'
+'div.image-container img',
+'.gallery img'
 ];
 for (const sel of imgSelectors) {
 const imgs = Array.from(doc.querySelectorAll(sel));
 for (const i of imgs) {
+if (!isElementVisible(i) || isExcludedGradioElement(i)) continue;
 const src = i.currentSrc || i.src || '';
 if (!src || isSvgMedia(src)) continue;
 if (src.includes('avatar') || src.includes('icon') || src.includes('logo') || src.includes('badge')) continue;
-if (i.closest('.empty, .placeholder, [data-testid="empty-image"]')) continue;
 if (i.naturalWidth > 0 && i.naturalWidth < 120) continue;
 if (i.naturalWidth === 0 && (i.offsetWidth < 120 || i.offsetHeight < 120)) continue;
 const isInput = isInputMediaElement(i);
@@ -12381,11 +12468,11 @@ foundInputMedia = mediaObj;
 }
 }
 const allImgs = Array.from(doc.querySelectorAll('img')).filter(i => {
-if (i.naturalWidth < 200 && i.width < 200) return false;
+if (!isElementVisible(i) || isExcludedGradioElement(i)) return false;
+if (i.naturalWidth < 200 && i.offsetWidth < 200) return false;
 const src = i.currentSrc || i.src || '';
 if (!src || isSvgMedia(src)) return false;
 if (src.includes('logo') || src.includes('avatar') || src.includes('badge') || src.includes('icon')) return false;
-if (i.closest('.empty, .placeholder, [data-testid="empty-image"]')) return false;
 return true;
 });
 for (let idx = allImgs.length - 1; idx >= 0; idx--) {
@@ -12546,6 +12633,26 @@ try { return localStorage.getItem(key) === 'true'; } catch (_) { return false; }
 }
 return false;
 }
+function isGradioGenerating() {
+const trackers = Array.from(document.querySelectorAll('div[data-testid="status-tracker"]'));
+for (const st of trackers) {
+if (!isElementVisible(st)) continue;
+if (st.classList.contains('hide')) continue;
+if (st.querySelector('.error, .validation-error, .clear-status')) continue;
+if (isInputMediaElement(st)) continue;
+if (st.classList.contains('generating') || st.querySelector('.eta-bar, .progress-bar, .progress-level, .progress-text, .loading, [role="progressbar"], svg')) {
+return true;
+}
+}
+const activeIndicators = Array.from(document.querySelectorAll('.generating, .loading, .progress-bar, [role="progressbar"], [aria-busy="true"]'));
+for (const el of activeIndicators) {
+if (!isElementVisible(el)) continue;
+if (el.closest('.hide, .error, .validation-error')) continue;
+if (isInputMediaElement(el)) continue;
+return true;
+}
+return false;
+}
 function startWatcher() {
 if (_isWaitingForGeneration) {
 console.log('[MOSSAD HF] Ждун уже активен, проверка продолжается...');
@@ -12555,16 +12662,24 @@ _isWaitingForGeneration = true;
 showToast('⏳ Ждун HF Авто-DL активен...');
 const startMedia = findMedia({ allowInput: false });
 const initialSrc = startMedia && startMedia.urls ? startMedia.urls[0] : null;
+const initialHash = startMedia ? getMediaContentHash(startMedia) : null;
+let sawGenerating = isGradioGenerating();
 let checkCount = 0;
 const maxChecks = 500;
 if (_autoSaveTimer) clearInterval(_autoSaveTimer);
 _autoSaveTimer = setInterval(() => {
 if (window._mossadPaused) return;
 checkCount++;
-const isGenerating = Boolean(document.querySelector('.generating, .loading, .progress-bar, div[data-testid="status-tracker"].generating, div[data-testid="status-tracker"] .progress-bar, div[data-testid="status-tracker"] .loading, [aria-busy="true"]'));
+const isGenerating = isGradioGenerating();
+if (isGenerating) sawGenerating = true;
 const curMedia = findMedia({ allowInput: false });
 const curSrc = curMedia && curMedia.urls ? curMedia.urls[0] : null;
-if (curMedia && !curMedia.isInput && (!isMediaDownloaded(curMedia) || (curSrc && curSrc !== initialSrc)) && !isGenerating) {
+const curHash = curMedia ? getMediaContentHash(curMedia) : null;
+const changedFromStart = !startMedia
+|| (curHash && initialHash && curHash !== initialHash)
+|| (curSrc && curSrc !== initialSrc)
+|| (sawGenerating && !isMediaDownloaded(curMedia));
+if (curMedia && !curMedia.isInput && !isGenerating && (changedFromStart || checkCount >= 3) && (!isMediaDownloaded(curMedia) || (curHash && initialHash && curHash !== initialHash) || (curSrc && curSrc !== initialSrc))) {
 clearInterval(_autoSaveTimer);
 _autoSaveTimer = null;
 _isWaitingForGeneration = false;
@@ -12650,7 +12765,7 @@ if (ke.key === 'Escape') {
 ke.preventDefault();
 ke.stopPropagation();
 close();
-const ta = document.querySelector('textarea, input[type="text"]');
+const ta = Array.from(document.querySelectorAll('textarea, input[type="text"]')).find(el => isElementVisible(el));
 if (ta) ta.focus();
 return;
 }
@@ -12691,30 +12806,31 @@ if (typeof proceedCallback === 'function') proceedCallback();
 };
 btnCancel.onclick = () => {
 close();
-const ta = document.querySelector('textarea, input[type="text"]');
+const ta = Array.from(document.querySelectorAll('textarea, input[type="text"]')).find(el => isElementVisible(el));
 if (ta) ta.focus();
 };
 }
 let _hfCycleStep = 0;
 function cycleHfSections() {
+const firstVisible = (sel) => Array.from(document.querySelectorAll(sel)).find(el => isElementVisible(el));
 const targets = [
 {
 name: 'Промпт',
-el: document.querySelector('textarea[data-testid="textbox"], textarea, input[type="text"]')
+el: firstVisible('textarea[data-testid="textbox"], textarea, input[type="text"]')
 },
 {
 name: 'Пресеты качества',
-el: document.querySelector('.gradio-dropdown input, select, fieldset, div[data-testid="radio-group"]')
+el: firstVisible('.gradio-dropdown input, select, fieldset, div[data-testid="radio-group"]')
 },
 {
 name: 'Продолжительность',
-el: document.querySelector('input[type="range"], div[data-testid="slider"] input, input[type="number"]')
+el: firstVisible('input[type="range"], div[data-testid="slider"] input, input[type="number"]')
 },
 {
 name: '2input (в инпут)',
-el: Array.from(document.querySelectorAll('button, a')).find(b => /2input|to\s*input|send\s*to|image\s*to|результат\s*в\s*инпут/i.test((b.textContent || '') + (b.id || '')))
+el: Array.from(document.querySelectorAll('button, a')).find(b => isElementVisible(b) && /2input|to\s*input|send\s*to|image\s*to|результат\s*в\s*инпут/i.test((b.textContent || '') + (b.id || '')))
 }
-].filter(t => t.el && t.el.isConnected && t.el.offsetWidth > 0);
+].filter(t => t.el && isElementVisible(t.el));
 if (!targets.length) {
 showToast('ℹ️ Поля ввода для слэша не найдены', true);
 return;
@@ -12743,8 +12859,18 @@ const target = e.target;
 if (!target) return;
 const btn = target.closest('button, input[type="submit"], input[type="button"], [role="button"]');
 if (!btn) return;
+if (btn.getAttribute('role') === 'tab' || btn.closest('[role="tablist"], .tab-wrapper, .tab-container, .icon-button-wrapper, .source-selection, footer, header, nav')) {
+if (isIframeHfSpace()) {
+setTimeout(() => notifyTopMediaState(true), 80);
+}
+return;
+}
+if (btn.classList && btn.classList.contains('icon-button')) return;
 const submitBtn = findSubmitButton();
-const isGenBtn = btn === submitBtn || /generate|submit|run|queue|render|start|create|edit|animate|process|enhance|upscale|старт|создать|запуск|изменить|обработать|анимировать|улучшить/i.test((btn.textContent || '') + ' ' + (btn.getAttribute('aria-label') || '') + ' ' + (btn.id || '') + ' ' + (btn.className || ''));
+const isGenBtn = btn === submitBtn || (
+!btn.closest('[data-testid="image"], [data-testid="gallery"], .gallery-container, .image-container') &&
+/generate|submit|run|queue|render|start|create|edit|animate|process|enhance|upscale|старт|создать|запуск|изменить|обработать|анимировать|улучшить/i.test((btn.textContent || '') + ' ' + (btn.getAttribute('aria-label') || '') + ' ' + (btn.id || '') + ' ' + (btn.className || ''))
+);
 if (!isGenBtn) return;
 const curMedia = findMedia({ allowInput: false });
 if (config && config.hfWarnUnsaved !== false && curMedia && !isMediaDownloaded(curMedia) && !btn.dataset.mossadConfirmed) {
@@ -12806,19 +12932,20 @@ try {
 const observer = new MutationObserver((mutations) => {
 if (isIframeHfSpace()) {
 clearTimeout(_mediaSyncTimer);
-_mediaSyncTimer = setTimeout(() => notifyTopMediaState(), 400);
+_mediaSyncTimer = setTimeout(() => notifyTopMediaState(), 300);
 }
 if (!isAutoSaveEnabled() || _isWaitingForGeneration) return;
 if (!mutations.some(m => m.type === 'childList' || m.type === 'attributes')) return;
-const isGen = document.querySelector('.generating, .loading, .progress-bar, div[data-testid="status-tracker"].generating, div[data-testid="status-tracker"] .progress-bar, div[data-testid="status-tracker"] .loading, [aria-busy="true"]');
-if (isGen) {
-if (isInputMediaElement(isGen) || (isGen.closest && isGen.closest('.input-image, .input-video, .input-container, [data-testid="upload"], .dropzone'))) {
-return;
-}
+if (isGradioGenerating()) {
 startWatcher();
 }
 });
-observer.observe(document.body || document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-testid', 'aria-busy', 'src'] });
+observer.observe(document.body || document.documentElement, {
+childList: true,
+subtree: true,
+attributes: true,
+attributeFilter: ['class', 'style', 'hidden', 'aria-selected', 'data-testid', 'aria-busy', 'src', 'href']
+});
 } catch(e) {}
 window.addEventListener('message', (e) => {
 const d = e && e.data;
@@ -12840,6 +12967,8 @@ if (!/^https:\/\/[^/]+\.hf\.space$/i.test(e.origin || '')) return;
 if (d.type === 'MOSSAD_HF_MEDIA') {
 _iframeMediaState = d.media || null;
 try { window.dispatchEvent(new CustomEvent('mossad:hf-iframe-media')); } catch (_) {}
+} else if (d.type === 'MOSSAD_HF_HISTORY_UPDATED') {
+try { window.dispatchEvent(new CustomEvent('mossad:history-updated')); } catch (_) {}
 } else if (d.type === 'MOSSAD_HF_TOAST') {
 if (typeof showToast === 'function') showToast(d.message, Boolean(d.isError), d.durationMs || 3500);
 } else if (d.type === 'MOSSAD_HF_HIDE_TOAST') {
@@ -12865,8 +12994,15 @@ if (typeof window.mossadCheckOrWaitUpdate === 'function') window.mossadCheckOrWa
 });
 if (isIframeHfSpace()) {
 setTimeout(() => notifyTopMediaState(true), 800);
+setTimeout(() => notifyTopMediaState(true), 2500);
+window.addEventListener('mossad:history-updated', () => {
+setTimeout(() => {
+try { window.top.postMessage({ type: 'MOSSAD_HF_HISTORY_UPDATED' }, '*'); } catch (_) {}
+}, 60);
+});
 } else if (isTopHfHost()) {
 setTimeout(() => pingIframeMedia(), 1000);
+setTimeout(() => pingIframeMedia(), 2800);
 }
 document.addEventListener('click', (e) => {
 const target = e.target;

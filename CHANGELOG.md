@@ -2,6 +2,20 @@
 
 Все ключевые изменения, решения и обновления версий фиксируются здесь на понятном человеческом языке.
 
+## [v1.4.64] — 2026-12-05
+### 🤖 Hugging Face Spaces (Gradio 6.28): фикс автоскачивания и ручного скачивания
+* **Gradio 6 DOM и различение input/output (`src/engines/huggingface.js`):**
+  * Убран безусловный `return false` для `[data-testid="gallery"], .gallery` в `isInputMediaElement()`: входные галереи (например, `Extra refs (optional, up to 9)` на `rdata92/qwen-image-21-uncensored`) больше не принимаются за готовый результат.
+  * Исправлен поиск внешнего блока `.block` и приоритетный поиск подписи (`[data-testid="block-label"]` -> `[data-testid="block-info"]` -> `.block-title` -> `label`), чтобы внутренний `div[data-testid="image"]` и случайные `<span>` в статус-трекере не скрывали лейбл (`Main image`, `Extra refs`, `Edited`, `Image`).
+  * Добавлено распознавание интерактивных контролов Gradio 6 (`Remove Image`, `Delete image`, `.upload-container`, `.source-selection`, `input[type="file"]` вне `status-tracker`), а также выходной ссылки `<a data-testid="download-link" download>` (`ImagePreview`).
+  * Приоритет селекторов изображений обновлён под Gradio 6: выходные `div.image-container:not([data-testid="image"]) img` и `img[data-testid="detailed-image"]` проверяются раньше `.gallery img`; блоки `Examples` полностью исключены.
+* **Видимость вкладок и отслеживание генерации:**
+  * `findMedia()`, `findSubmitButton()` и `cycleHfSections()` теперь строго отфильтровывают скрытые вкладки (`role="tabpanel"` с `display: none` / `hidden` / `aria-hidden`).
+  * `isGradioGenerating()` распознаёт активный статус-трекер Gradio 6 (`div[data-testid="status-tracker"]:not(.hide)` с `.eta-bar` / `.progress-text` / `.progress-bar` / спиннером), а `startWatcher()` сравнивает контент-хеш, исключая преждевременный захват старого результата или входных рефов.
+  * Клик по вкладке `<button role="tab">Edit</button>` больше не триггерит предупреждение о нескачанном результате; `MutationObserver` отслеживает `style`, `hidden`, `aria-selected`, `href` для мгновенного обновления статуса при смене вкладки.
+* **Кросс-доменный мост `huggingface.co` <-> `*.hf.space`:**
+  * На `huggingface.co` при наличии кросс-доменного `*.hf.space` iframe `findMedia()` и `findSubmitButton()` не перехватывают элементы обёртки `huggingface.co`, гарантированно делегируя скачивание (`MOSSAD_HF_DOWNLOAD`) и генерацию (`MOSSAD_HF_GENERATE`) внутрь фрейма; событие `MOSSAD_HF_HISTORY_UPDATED` синхронизирует статус плашки-слушателя (`↓ Download` -> `✓`).
+
 ## [v1.4.63] — 2026-12-05
 ### 🖼 Исправление двойного виджета на Hugging Face Spaces и в iframe
 * **Убран второй UI во вложенных `<iframe>` (`src/ui/panel.js`, `src/ui/watch-pill.js`, `src/core/domain.js`, `src/light/ui.js`):**
