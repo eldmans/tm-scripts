@@ -126,7 +126,8 @@
         btnTogglePills.onmouseenter = () => { btnTogglePills.style.color = '#38bdf8'; };
         btnTogglePills.onmouseleave = () => { btnTogglePills.style.color = '#6b7280'; };
         window.mossadShowPillsIfHidden = function() {
-            if (typeof config !== 'undefined' && config && config.checkHistory === false && rootDomain !== 'grok.com') return;
+            const hfActive = (typeof isHfQuotaHost === 'function' && isHfQuotaHost()) && (!config || config.hfQuotaEnabled !== false);
+            if (typeof config !== 'undefined' && config && config.checkHistory === false && rootDomain !== 'grok.com' && !hfActive) return;
             if (!_pillsHidden) return;
             _pillsHidden = false;
             if (typeof mossadSetPillsHidden === 'function') mossadSetPillsHidden(false);

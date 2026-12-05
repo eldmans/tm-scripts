@@ -533,6 +533,9 @@
         config.grokPillsCompact = !config.grokPillsCompact;
         Settings.save();
         updateGrokQuotaPill();
+        if (typeof updateHfQuotaPill === 'function') {
+            updateHfQuotaPill();
+        }
         if (typeof updateGrokHistoryPill === 'function') {
             updateGrokHistoryPill();
         }
@@ -608,8 +611,9 @@
         }
         const watchVisible = Boolean(document.getElementById('mossad-watch-pill')) && (!config || config.checkHistory !== false);
         const quotaVisible = rootDomain === 'grok.com' && config.grokQuotaEnabled !== false;
+        const hfQuotaVisible = (typeof isHfQuotaHost === 'function' && isHfQuotaHost()) && config.hfQuotaEnabled !== false;
         const histVisible = rootDomain === 'grok.com' && config.grokHistPillEnabled !== false;
-        _grokPillsWrapEl.style.display = (quotaVisible || histVisible || watchVisible) ? 'inline-flex' : 'none';
+        _grokPillsWrapEl.style.display = (quotaVisible || hfQuotaVisible || histVisible || watchVisible) ? 'inline-flex' : 'none';
     }
     window.getOrCreateMossadPillsWrap = getOrCreateGrokPillsWrap;
     window.checkMossadPillsWrapVisibility = _checkGrokPillsWrapVisibility;

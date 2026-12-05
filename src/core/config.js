@@ -51,6 +51,10 @@
         grokNoPromptKeys: 'RWEZXGVCF',     // v1.3.79: + F (⛶ развернуть); v1.3.64: Grok — клавиши, которые не кидают в промт (символ = физ. клавиша, {Имя} — именованная); v1.3.67: + клавиши скорости
         grokKeepSound: true, // v1.3.80: BSH — звук/громкость не сбрасываются при смене слайда
         grokQuotaEnabled: true,            // v1.3.87: плашка расхода лимита на Grok
+        hfQuotaEnabled: true,              // v1.4.65: плашка расхода ZeroGPU и $ credits на Hugging Face
+        hfQuotaBillingIntervalSec: 8,      // v1.4.65: интервал опроса (сек) на вкладке huggingface.co/settings/billing
+        hfQuotaApiFallback: true,          // v1.4.65: 1 вкладка читает /api/spaces/zero-gpu/quota, если billing не открыт
+        hfQuotaPushToI2Any: true,          // v1.4.65: передавать квоту и $ credits в I2ANY (127.0.0.1:7860)
         grokHistPillEnabled: true,         // v1.3.91: плашка позиции в истории на Grok
         grokPillsCompact: false,           // v1.3.91: компактный вид плашек (по dblclick: только % и только номер)
         grokQuotaSep: ' · ',               // v1.3.87: разделитель между частями плашки
@@ -157,7 +161,8 @@
         'deleteAutoconfirm', 'deleteHoldpost', 'allowDuplicates', 'checkHistory', 'askAccountIfMissing', 'hfWarnUnsaved', 'hfDownloadInput', 'dblPosition',
         'autoFS', 'widgetZoom', 'closePanelOnOutsideClick', 'showSoundToast',
         'playlistRows', 'playlistWidth', 'collectWatchSec',
-        'grokQuotaEnabled', 'grokHistPillEnabled', 'grokPillsCompact', 'grokQuotaSep', 'grokQuotaTimeMode',
+        'grokQuotaEnabled', 'hfQuotaEnabled', 'hfQuotaBillingIntervalSec', 'hfQuotaApiFallback', 'hfQuotaPushToI2Any',
+        'grokHistPillEnabled', 'grokPillsCompact', 'grokQuotaSep', 'grokQuotaTimeMode',
         'grokCollapsePromptOnNav', 'grokHistoryDwellSec',
         'pinterestMode', 'pinterestFilterType', 'pinterestPhotoPercent', 'pinterestMaxVideoDuration', 'pinterestAutoFS', 'pinterestJumpKeys',
         'relatedNavPreset', 'relatedNavArrows',

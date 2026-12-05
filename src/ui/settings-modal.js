@@ -550,11 +550,18 @@
                 const cbEnabled = pane.querySelector('#mossad-grok-quota-enabled');
                 const inputSep = pane.querySelector('#mossad-grok-quota-sep');
                 const selectTime = pane.querySelector('#mossad-grok-quota-timemode');
+                const cbHfEnabled = pane.querySelector('#mossad-hf-quota-enabled');
+                const cbHfApi = pane.querySelector('#mossad-hf-quota-api-fallback');
+                const cbHfI2Any = pane.querySelector('#mossad-hf-quota-i2any');
                 if (cbEnabled) config.grokQuotaEnabled = cbEnabled.checked;
                 if (inputSep) config.grokQuotaSep = inputSep.value;
                 if (selectTime) config.grokQuotaTimeMode = selectTime.value;
+                if (cbHfEnabled) config.hfQuotaEnabled = cbHfEnabled.checked;
+                if (cbHfApi) config.hfQuotaApiFallback = cbHfApi.checked;
+                if (cbHfI2Any) config.hfQuotaPushToI2Any = cbHfI2Any.checked;
                 Settings.save();
                 if (typeof updateGrokQuotaPill === 'function') updateGrokQuotaPill();
+                if (typeof updateHfQuotaPill === 'function') updateHfQuotaPill();
             }
         };
         status.textContent = `Своих подписей: ${Object.keys(mossadGetLabelOverrides()).length}`;
@@ -570,7 +577,50 @@
         }
         pane._inited = true;
 
-        pane.innerHTML = `
+        const isHf = (typeof isHfQuotaHost === 'function' && isHfQuotaHost()) || rootDomain.includes('huggingface') || rootDomain.includes('hf.space');
+        const curHfInt = Number(config.hfQuotaBillingIntervalSec) || 8;
+        const hfCardHtml = `
+            <div style="background:#1f2937;border:1px solid #374151;border-radius:8px;padding:12px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+                    <h4 style="margin:0;font-size:14px;color:#f3f4f6;">🤗 Квота Hugging Face (ZeroGPU + Credits)</h4>
+                    <span style="font-size:11px;color:#fbbf24;background:rgba(251,191,36,0.14);padding:2px 6px;border-radius:4px;">huggingface.co / hf.space</span>
+                </div>
+                <div style="font-size:12px;color:#9ca3af;margin-bottom:10px;line-height:1.4;">
+                    Показывает только <b>израсходованные минуты ZeroGPU</b> и остаток <b>$ credits</b>. Считывает <b>ровно одна</b> активная вкладка (приоритет у <code>huggingface.co/settings/billing</code>), остальные вкладки только получают готовое значение без нагрузки на браузер и передают его в I2ANY (<code>:7860</code>).
+                </div>
+
+                <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:#e5e7eb;cursor:pointer;margin-bottom:8px;">
+                    <input type="checkbox" id="mossad-hf-quota-enabled" ${config.hfQuotaEnabled !== false ? 'checked' : ''} style="accent-color:#fbbf24;">
+                    Показывать плашку ZeroGPU / $ на Hugging Face
+                </label>
+                <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:#e5e7eb;cursor:pointer;margin-bottom:8px;" title="Если вкладка huggingface.co/settings/billing не открыта, одна вкладка будет легковесно читать минуты ZeroGPU через /api/spaces/zero-gpu/quota">
+                    <input type="checkbox" id="mossad-hf-quota-api-fallback" ${config.hfQuotaApiFallback !== false ? 'checked' : ''} style="accent-color:#10b981;">
+                    Опрос ZeroGPU API одной вкладкой, если Billing закрыт (раз в 30с)
+                </label>
+                <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:#e5e7eb;cursor:pointer;margin-bottom:10px;" title="Отправлять актуальные минуты ZeroGPU и $ credits в локальный I2ANY (http://127.0.0.1:7860)">
+                    <input type="checkbox" id="mossad-hf-quota-i2any" ${config.hfQuotaPushToI2Any !== false ? 'checked' : ''} style="accent-color:#38bdf8;">
+                    Синхронизировать с I2ANY (<code>localhost:7860</code>)
+                </label>
+
+                <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:#d1d5db;margin-bottom:10px;flex-wrap:wrap;">
+                    <span style="white-space:nowrap;">Интервал чтения на Billing:</span>
+                    ${[5, 8, 15, 30].map(sec => `<button type="button" class="mossad-hf-int-btn" data-hf-int="${sec}" style="padding:2px 8px;border-radius:4px;border:1px solid ${curHfInt === sec ? '#fbbf24' : '#4b5563'};background:${curHfInt === sec ? 'rgba(251,191,36,0.2)' : '#111827'};color:${curHfInt === sec ? '#fde68a' : '#9ca3af'};cursor:pointer;font-size:11px;font-weight:700;">${sec}с</button>`).join('')}
+                </div>
+
+                <div id="mossad-hf-quota-status" style="font-size:11px;color:#9ca3af;background:#111827;border:1px solid #374151;border-radius:6px;padding:8px;margin-bottom:10px;line-height:1.45;"></div>
+
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+                    <button id="mossad-hf-quota-claim" type="button" style="background:#1e3a8a;border:1px solid #3b82f6;border-radius:4px;color:#dbeafe;padding:4px 10px;cursor:pointer;font-size:12px;">🎯 Считывать на этой вкладке</button>
+                    <button id="mossad-hf-quota-open-billing" type="button" style="background:#374151;border:1px solid #4b5563;border-radius:4px;color:#fde68a;padding:4px 10px;cursor:pointer;font-size:12px;">💳 Открыть Billing</button>
+                    <button id="mossad-hf-quota-refresh" type="button" style="background:#10b981;border:none;border-radius:4px;color:#fff;padding:4px 10px;cursor:pointer;font-size:12px;">🔄 Обновить HF</button>
+                </div>
+
+                <div style="border-top:1px solid #374151;padding-top:8px;">
+                    <div style="font-size:11px;color:#9ca3af;margin-bottom:6px;">Предпросмотр плашки HF:</div>
+                    <div id="mossad-hf-quota-preview" style="display:flex;align-items:center;justify-content:center;padding:10px;background:#111827;border-radius:6px;min-height:34px;"></div>
+                </div>
+            </div>`;
+        const grokCardHtml = `
             <div style="background:#1f2937;border:1px solid #374151;border-radius:8px;padding:12px;">
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
                     <h4 style="margin:0;font-size:14px;color:#f3f4f6;">📊 Расход квоты Grok (Лимит)</h4>
@@ -618,8 +668,8 @@
                     <div id="mossad-grok-quota-preview" style="display:flex;align-items:center;justify-content:center;padding:12px;background:#111827;border-radius:6px;min-height:36px;">
                     </div>
                 </div>
-            </div>
-        `;
+            </div>`;
+        pane.innerHTML = isHf ? (hfCardHtml + grokCardHtml) : (grokCardHtml + hfCardHtml);
 
         const cbEnabled = pane.querySelector('#mossad-grok-quota-enabled');
         const cbHistPill = pane.querySelector('#mossad-grok-hist-pill-enabled');
@@ -629,8 +679,46 @@
         const btnResetPos = pane.querySelector('#mossad-grok-quota-resetpos');
         const btnRefresh = pane.querySelector('#mossad-grok-quota-refresh');
         const previewEl = pane.querySelector('#mossad-grok-quota-preview');
+        const cbHfEnabled = pane.querySelector('#mossad-hf-quota-enabled');
+        const cbHfApi = pane.querySelector('#mossad-hf-quota-api-fallback');
+        const cbHfI2Any = pane.querySelector('#mossad-hf-quota-i2any');
+        const hfIntBtns = Array.from(pane.querySelectorAll('.mossad-hf-int-btn'));
+        const hfStatusEl = pane.querySelector('#mossad-hf-quota-status');
+        const hfClaimBtn = pane.querySelector('#mossad-hf-quota-claim');
+        const hfOpenBillingBtn = pane.querySelector('#mossad-hf-quota-open-billing');
+        const hfRefreshBtn = pane.querySelector('#mossad-hf-quota-refresh');
+        const hfPreviewEl = pane.querySelector('#mossad-hf-quota-preview');
 
         const updatePreview = () => {
+            if (hfStatusEl) {
+                const st = (typeof window.hfQuotaGetReaderStatus === 'function') ? window.hfQuotaGetReaderStatus() : null;
+                if (st && st.leader) {
+                    const who = st.isThisTabLeader ? 'Эта вкладка (активный считыватель)' : (st.leader.isBilling ? 'Вкладка Billing' : 'Другая вкладка HF');
+                    const upd = st.data && st.data.updatedAt ? new Date(st.data.updatedAt).toLocaleTimeString() : '—';
+                    hfStatusEl.innerHTML = `📡 <b>Считыватель:</b> ${who} · <b>Обновлено:</b> ${upd}`;
+                } else if (st && st.data) {
+                    const upd = st.data.updatedAt ? new Date(st.data.updatedAt).toLocaleTimeString() : '—';
+                    hfStatusEl.innerHTML = `💾 <b>Кэш квоты HF:</b> обновлён ${upd} (активный считыватель не запущен)`;
+                } else {
+                    hfStatusEl.innerHTML = '💤 Считыватель не активен — откройте <code>huggingface.co/settings/billing</code> или любую вкладку HF';
+                }
+            }
+            if (hfPreviewEl) {
+                const hfOn = cbHfEnabled ? cbHfEnabled.checked : true;
+                if (!hfOn) {
+                    hfPreviewEl.innerHTML = '<span style="color:#9ca3af;font-size:12px;font-style:italic;">Плашка HF выключена в настройках</span>';
+                } else {
+                    const cachedHf = (typeof window.hfGetCachedQuota === 'function' && window.hfGetCachedQuota());
+                    const sampleHf = cachedHf || { usedSec: 1920, baseSec: 2400, overquotaSec: 0, creditsUsd: 2.0 };
+                    const sep = inputSep ? inputSep.value : ' · ';
+                    if (typeof window.renderHfQuotaHtml === 'function') {
+                        hfPreviewEl.innerHTML = `<div style="display:inline-flex;align-items:center;gap:4px;padding:4px 12px;background:rgba(17,24,39,0.9);border:1px solid rgba(75,85,99,0.65);border-radius:9999px;box-shadow:0 4px 12px rgba(0,0,0,0.5);color:#e5e7eb;font-size:12px;font-weight:600;">` +
+                            window.renderHfQuotaHtml(sampleHf, { grokQuotaSep: sep, grokPillsCompact: cbCompact ? cbCompact.checked : false }) + `</div>`;
+                    } else {
+                        hfPreviewEl.innerHTML = `<span style="color:#10b981;font-weight:bold;">32м${sep}$2.00</span>`;
+                    }
+                }
+            }
             if (!previewEl) return;
             const enabled = cbEnabled ? cbEnabled.checked : true;
             const sep = inputSep ? inputSep.value : ' · ';
@@ -664,9 +752,13 @@
             config.grokPillsCompact = cbCompact ? cbCompact.checked : false;
             config.grokQuotaSep = inputSep ? inputSep.value : ' · ';
             config.grokQuotaTimeMode = selectTime ? selectTime.value : 'auto';
+            config.hfQuotaEnabled = cbHfEnabled ? cbHfEnabled.checked : true;
+            config.hfQuotaApiFallback = cbHfApi ? cbHfApi.checked : true;
+            config.hfQuotaPushToI2Any = cbHfI2Any ? cbHfI2Any.checked : true;
             Settings.save();
             updatePreview();
             if (typeof updateGrokQuotaPill === 'function') updateGrokQuotaPill();
+            if (typeof updateHfQuotaPill === 'function') updateHfQuotaPill();
         };
 
         if (cbEnabled) cbEnabled.onchange = saveChanges;
@@ -674,6 +766,64 @@
         if (cbCompact) cbCompact.onchange = saveChanges;
         if (inputSep) inputSep.oninput = saveChanges;
         if (selectTime) selectTime.onchange = saveChanges;
+        if (cbHfEnabled) cbHfEnabled.onchange = saveChanges;
+        if (cbHfApi) cbHfApi.onchange = saveChanges;
+        if (cbHfI2Any) cbHfI2Any.onchange = saveChanges;
+        hfIntBtns.forEach(btn => {
+            btn.onclick = (e) => {
+                e.preventDefault();
+                const sec = parseInt(btn.dataset.hfInt, 10) || 8;
+                config.hfQuotaBillingIntervalSec = sec;
+                hfIntBtns.forEach(b => {
+                    const active = parseInt(b.dataset.hfInt, 10) === sec;
+                    b.style.borderColor = active ? '#fbbf24' : '#4b5563';
+                    b.style.background = active ? 'rgba(251,191,36,0.2)' : '#111827';
+                    b.style.color = active ? '#fde68a' : '#9ca3af';
+                });
+                Settings.save();
+                if (typeof window.hfQuotaRestartPoll === 'function') window.hfQuotaRestartPoll();
+                showToast(`⏱ Интервал опроса Billing: ${sec}с`);
+            };
+        });
+        if (hfClaimBtn) {
+            hfClaimBtn.disabled = !(typeof window.isHfQuotaHost === 'function' && window.isHfQuotaHost());
+            hfClaimBtn.style.opacity = hfClaimBtn.disabled ? '0.5' : '1';
+            hfClaimBtn.onclick = async (e) => {
+                e.preventDefault();
+                if (typeof window.hfQuotaClaimReader === 'function') {
+                    await window.hfQuotaClaimReader();
+                    updatePreview();
+                    showToast('📡 Эта вкладка назначена считывателем квоты HF');
+                }
+            };
+        }
+        if (hfOpenBillingBtn) {
+            hfOpenBillingBtn.onclick = (e) => {
+                e.preventDefault();
+                window.open('https://huggingface.co/settings/billing', '_blank', 'noopener');
+            };
+        }
+        if (hfRefreshBtn) {
+            hfRefreshBtn.onclick = async (e) => {
+                e.preventDefault();
+                hfRefreshBtn.disabled = true;
+                hfRefreshBtn.textContent = '⏳ ...';
+                try {
+                    if (typeof window.hfFetchQuotaOnce === 'function') {
+                        await window.hfFetchQuotaOnce({ fetchBillingHtml: true, force: true });
+                        updatePreview();
+                        showToast('✓ Квота HF обновлена');
+                    } else {
+                        showToast('Доступно на huggingface.co / hf.space');
+                    }
+                } catch (_) {
+                    showToast('Ошибка обновления HF квоты');
+                } finally {
+                    hfRefreshBtn.disabled = false;
+                    hfRefreshBtn.textContent = '🔄 Обновить HF';
+                }
+            };
+        }
 
         if (btnResetPos) {
             btnResetPos.onclick = (e) => {
@@ -800,7 +950,7 @@
               <button data-tab="general" style="padding:5px 10px;border-radius:6px 6px 0 0;border:1px solid #374151;border-bottom:none;cursor:pointer;font-weight:bold;font-size:15px;line-height:1;" title="${LH('tabGeneral')}" data-mossad-label="tabGeneral" data-mossad-icon="1">${mossadLabelIcon(LH('tabGeneral'))}</button>
               <button data-tab="hotkeys" style="padding:5px 10px;border-radius:6px 6px 0 0;border:1px solid #374151;border-bottom:none;cursor:pointer;font-weight:bold;font-size:15px;line-height:1;" title="${LH('tabHotkeys')}" data-mossad-label="tabHotkeys" data-mossad-icon="1">${mossadLabelIcon(LH('tabHotkeys'))}</button>
               <button data-tab="video" style="padding:5px 10px;border-radius:6px 6px 0 0;border:1px solid #374151;border-bottom:none;cursor:pointer;font-weight:bold;font-size:15px;line-height:1;" title="${LH('tabVideo')} — Лёгкий слой на всех сайтах: DND-скачивание, скорость видео" data-mossad-label="tabVideo" data-mossad-icon="1" data-mossad-tip="Лёгкий слой на всех сайтах: DND-скачивание, скорость видео">${mossadLabelIcon(LH('tabVideo'))}</button>
-              <button data-tab="quota" style="padding:5px 10px;border-radius:6px 6px 0 0;border:1px solid #374151;border-bottom:none;cursor:pointer;font-weight:bold;font-size:15px;line-height:1;" title="${LH('tabQuota')} — Расход квоты, время сброса и тариф Grok" data-mossad-label="tabQuota" data-mossad-icon="1" data-mossad-tip="Расход квоты, время сброса и тариф Grok">${mossadLabelIcon(LH('tabQuota'))}</button>
+              <button data-tab="quota" style="padding:5px 10px;border-radius:6px 6px 0 0;border:1px solid #374151;border-bottom:none;cursor:pointer;font-weight:bold;font-size:15px;line-height:1;" title="${LH('tabQuota')} — Расход квоты Grok и Hugging Face (ZeroGPU + Credits)" data-mossad-label="tabQuota" data-mossad-icon="1" data-mossad-tip="Расход квоты Grok и Hugging Face (ZeroGPU + Credits)">${mossadLabelIcon(LH('tabQuota'))}</button>
               <button data-tab="defaults" style="padding:5px 10px;border-radius:6px 6px 0 0;border:1px solid #374151;border-bottom:none;cursor:pointer;font-weight:bold;font-size:15px;line-height:1;" title="${LH('tabDefaults')} — Общие умолчания для всех сайтов без своих сохранённых настроек" data-mossad-label="tabDefaults" data-mossad-icon="1" data-mossad-tip="Общие умолчания для всех сайтов без своих сохранённых настроек">${mossadLabelIcon(LH('tabDefaults'))}</button>
               <button data-tab="labels" style="padding:5px 10px;border-radius:6px 6px 0 0;border:1px solid #374151;border-bottom:none;cursor:pointer;font-weight:bold;font-size:15px;line-height:1;" title="${LH('tabLabels')} — Свои подписи кнопок MOSSAD (для всех сайтов)" data-mossad-label="tabLabels" data-mossad-icon="1" data-mossad-tip="Свои подписи кнопок MOSSAD (для всех сайтов)">${mossadLabelIcon(LH('tabLabels'))}</button>
               <button data-tab="todos" style="padding:5px 10px;border-radius:6px 6px 0 0;border:1px solid #374151;border-bottom:none;cursor:pointer;font-weight:bold;font-size:15px;line-height:1;" title="${LH('tabTodos')} — Задачи для ассистента (текст + фото)" data-mossad-label="tabTodos" data-mossad-icon="1" data-mossad-tip="Задачи для ассистента (текст + фото)">${mossadLabelIcon(LH('tabTodos'))}</button>
@@ -1090,7 +1240,7 @@
                 </div>
             </details>
             <div style="font-size:10px; color:#6b7280; margin-bottom:8px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-              <span>v${SCRIPT_VERSION} · 2026-12-05</span>
+              <span>v${SCRIPT_VERSION} · 2026-12-06</span>
               <a href="https://raw.githubusercontent.com/eldmans/tm-scripts/grok/mossad.user.js" 
                  title="Обновить скрипт в Tampermonkey" 
                  style="color:#60a5fa; text-decoration:none; font-size:13px; font-weight:bold; cursor:pointer;" data-mossad-label="updateLink">${LH('updateLink')}</a>

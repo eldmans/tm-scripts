@@ -1,4 +1,4 @@
-# MOSSAD (Media Objects Slideshow and Download)
+# MOSSAD (Media Objects Slideshow and Download) — v1.4.65
 
 🇺🇸 **English** | 🇷🇺 **Русский** (ниже)
 
@@ -18,6 +18,7 @@ It replaces the older `grok_hotkeys_plus_slideshow` and `universal_media_enhance
   - Configurable post-download actions (e.g., download and auto-delete on Grok).
 - **Per-Domain Settings**: Settings are saved locally per root domain. What happens on Grok stays on Grok.
 - **NoodleMagazine Enhancer**: Expands video to 100% width and hides "Join Now" popups automatically.
+- **Grok & Hugging Face Quota Pills**: Live quota usage badge for Grok (`grok.com`) and ZeroGPU used minutes + `$ credits` badge for Hugging Face (`huggingface.co`, `*.hf.space`) with single-reader cross-tab sync and local I2ANY (`:7860`) bridge.
 - **Customizable Hotkeys**: Rebind any action via F1.
 
 ## 📦 Installation
@@ -44,6 +45,7 @@ MOSSAD — это универсальный юзерскрипт, объеди�
   - Действия после скачивания (например, перелистнуть на +1 или удалить пост на Grok).
 - **Изолированные настройки**: Настройки сохраняются для каждого домена отдельно.
 - **NoodleMagazine Enhancer**: Автоматически растягивает плеер на 100% и вырезает рекламу "Join Now".
+- **Плашка квоты Grok и Hugging Face**: Отображение расхода лимита на Grok и израсходованных минут ZeroGPU + `$ credits` на Hugging Face с одно-вкладочным считывателем (приоритет у `huggingface.co/settings/billing`) и мостом в I2ANY (`:7860`).
 - **Настройка горячих клавиш**: Переназначение любых кнопок через меню (F1).
 
 ## 📦 Установка
