@@ -473,7 +473,7 @@
                 }
                 const navBtn = findGrokNavButton(dir);
                 if (navBtn) {
-                    triggerClick(navBtn, `Grok Library Nav (${dir})`);
+                    try { navBtn.click(); } catch (_) {}
                     return true;
                 }
                 sendDpadKeyEvent(getArrowKey(dir));

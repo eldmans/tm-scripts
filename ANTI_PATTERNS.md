@@ -1014,5 +1014,18 @@
   * *Что произошло:* В Gradio 6 (`rdata92/qwen-image-21-uncensored`) у `ImageUploader` (`Main image`) `div[data-testid="image"]` лежит внутри `.block`, а `<label data-testid="block-label">` — его сосед снаружи; `el.closest('..., div[data-testid="image"], .block')` обрывался раньше времени и не видел подпись блока. При этом `gr.Gallery` может использоваться как вход (`Extra refs (optional, up to 9)`), а безусловный `return false` для `.gallery` сразу отдавал входной реф за результат. Кроме того, без фильтра видимости `findMedia()` захватывал загруженную картинку из скрытой вкладки `Generate`/`Edit`, а кнопка вкладки `<button role="tab">Edit</button>` срабатывала на regex `edit` как запуск генерации.
   * *Как надо:* Искать внешний `.block`, читать подпись с приоритетом `[data-testid="block-label"]`, проверять интерактивные контролы (`Remove Image`, `Delete image`, `.upload-container`, `.source-selection`, `input[type="file"]`) для всех компонентов включая `Gallery`, строго фильтровать элементы по видимости (активный `tabpanel`), а в `isGradioGenerating()` отслеживать `status-tracker:not(.hide)` (с `.eta-bar` / `.progress-text` / `.progress-bar`).
 
+## 77. Grok Library (`/library`): самоподдерживающийся MutationObserver, скрытие контента модалки, клик за оверлеем Radix и static URL guard (v1.4.75)
+
+* ❌ **Перезаписывать `badge.innerHTML` внутри `MutationObserver` без исключения `[data-mossad-lib-badge]`, скрывать медиа внутри `[role="dialog"]` и привязывать 60с guard авто-DL к `location.href`:**
+  * *Что произошло:*
+    1. На карточках без длительности `_grokUpdateCardBadge` каждый скан перезаписывал `badge.innerHTML`, а `badge` не имел `id^="mossad"`, из-за чего `_grokLibObserver` ловил собственную мутацию и запускал бесконечный 140мс цикл DOM/стилей/лейаута на всех вкладках `/library` (GPU-процесс и вкладка уходили в 100% CPU и утечку RAM, декодеры видео глохли и экран чернел).
+    2. При `rect.width <= 300` (подгрузка) `_grokFindLibraryCard` не отбрасывал медиа внутри `div[role="dialog"]` и вешал `data-mossad-lib-hidden="1"` (`display: none !important`) на обёртку постера/просмотрщика, оставляя чёрный бэкдроп Radix (`pointer-events: none` на `body` — ничего не кликабельно).
+    3. `grokLibraryStepFiltered` при открытой модалке кликал по фоновой карточке под оверлеем (причём через `targetCard.querySelector('a, button')`, попадая в кнопки действий и двойной `triggerClick`), ломая состояние модалки, а 60-секундный guard автоскачивания проверял `normUrlKey(location.href)` (всегда `/library`) и блокировал скачивание всех следующих видео (`⚠️ Nс назад уже скачано`).
+    4. `_grokExtractVideoSrc` читал `video.currentSrc` раньше `video.src`, возвращая старый URL при смене `src` на переиспользованном `<video>`.
+  * *Как надо:*
+    1. Игнорировать `[data-mossad-lib-badge]` в `_grokLibObserver`, кешировать `dataset.mossadBadgeState`, защищаться реентерабельностью + `takeRecords()` и ставить на паузу `<video>` в скрытых карточках и фоновой сетке при открытой модалке.
+    2. Безусловно исключать `[role="dialog"]`, `[aria-modal="true"]`, `GROK_FILMSTRIP_SEL`, `position: fixed` и крупные контейнеры (`>55%` viewport) из `_grokFindLibraryCard`.
+    3. При открытой модалке листать только нативными кнопками/стрелками просмотрщика, использовать одиночный `.click()`, в `getGrokMedia`/`grokPickBestVideo` не утекать в фоновую сетку, в `_grokExtractVideoSrc` ставить `video.src` приоритетнее `video.currentSrc`, а guard автоскачивания в `/library` строить по URL активного медиа.
+
 
 

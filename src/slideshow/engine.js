@@ -43,6 +43,7 @@
     let _lastCycleSlideKey = '';
     let _lastDownloadUrl = null;     // защита от повторного скачивания одного файла
     let _lastDownloadTime = 0;
+    let _grokLibMismatchSkips = 0;  // защита от бесконечного пропуска при активном фильтре Library
 
     // v1.3.38: ЕДИНСТВЕННЫЙ отложенный запуск цикла слайда. Раньше цикл запускали независимо
     // тик галереи (setTimeout 300 мс без id), монитор URL (150 мс) и др. — каждый перезапуск
@@ -85,6 +86,7 @@
         _endedConsumed = false;
         _videoDetachedSince = 0;
         currentVideoNode = null;
+        _grokLibMismatchSkips = 0;
     }
 
     /** Живая длительность видео (videoInitialDuration — только запасной вариант, пока duration ещё NaN). */
@@ -298,15 +300,21 @@
             // 2. Grok: кнопка Full Screen (Expand video / lucide-expand)
             if (rootDomain === 'grok.com') {
                 const fsKeywords = ['expand video', 'expand', 'во весь экран', 'полноэкран', 'full screen', 'fullscreen'];
-                const btn = grokFindExpandButton() || document.querySelector('button[aria-label*="Expand" i]')
-                    || (findGrokButton(fsKeywords))
-                    || Array.from(document.querySelectorAll('button, [role="button"]')).find(b => {
-                        const aria = (b.getAttribute('aria-label') || '').toLowerCase();
-                        const title = (b.getAttribute('title') || '').toLowerCase();
-                        return fsKeywords.some(k => aria.includes(k) || title.includes(k)) || b.querySelector('svg.lucide-expand');
-                    });
-                if (btn) {
-                    triggerClick(btn, 'Grok FullScreen');
+                const openDlg = Array.from(document.querySelectorAll('div[role="dialog"], [aria-modal="true"]'))
+                    .reverse().find(d => !d.closest('[id^="mossad"]') && (d.offsetWidth > 0 || d.offsetHeight > 0));
+                const searchRoot = openDlg || document;
+                const isExpandBtn = (b) => {
+                    if (!b || (b.closest && b.closest('[id^="mossad"]'))) return false;
+                    if (b.offsetWidth === 0 && b.offsetHeight === 0 && (!b.getClientRects || !b.getClientRects().length)) return false;
+                    const aria = (b.getAttribute('aria-label') || '').toLowerCase();
+                    const title = (b.getAttribute('title') || '').toLowerCase();
+                    if (/sidebar|боков/.test(aria + ' ' + title)) return false;
+                    return fsKeywords.some(k => aria.includes(k) || title.includes(k)) || !!b.querySelector('svg.lucide-expand');
+                };
+                const btn = Array.from(searchRoot.querySelectorAll('button, [role="button"]')).find(isExpandBtn)
+                    || (!openDlg ? grokFindExpandButton() : null);
+                if (btn && isExpandBtn(btn)) {
+                    try { btn.click(); } catch (_) {}
                     return true;
                 }
             }
@@ -537,7 +545,7 @@
                 return false;
             };
 
-            const sendSlideStep = () => {
+            const sendSlideStep = (withFs = true) => {
                 if (typeof performDpadStep === 'function') {
                     performDpadStep(dPadDir, true);
                 } else {
@@ -549,11 +557,13 @@
                         document.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }));
                     }
                 }
-                triggerUniversalFullScreen();
+                if (withFs) triggerUniversalFullScreen();
             };
 
+            const libFilterActive = isGrokLib && typeof grokGetLibraryFilter === 'function' && grokGetLibraryFilter() !== 'all';
+
             // Попытка 1: исходное нажатие (если фокус застрял в плеере на Grok — сразу снимем его перед шагом)
-            if (rootDomain === 'grok.com' && typeof grokIsFocusTrappedInPlayer === 'function' && grokIsFocusTrappedInPlayer() && typeof grokRecoverFilmstripStep === 'function') {
+            if (!isGrokLib && rootDomain === 'grok.com' && typeof grokIsFocusTrappedInPlayer === 'function' && grokIsFocusTrappedInPlayer() && typeof grokRecoverFilmstripStep === 'function') {
                 grokRecoverFilmstripStep(dPadDir, 'refocus');
             } else {
                 sendSlideStep();
@@ -564,12 +574,12 @@
                 if (!slideshowActive || slideshowPaused || _isRewinding) return;
                 if (didAdvance()) return; // Успешно перелистнулось с 1-й попытки
 
-                // Попытка 2: не торопимся в конец ленты — имитируем клик по текущему кадру киноплёнки + стрелка по направлению
-                console.log('[MOSSAD] Слайд не сменился — попытка 2 (фокус на киноплёнку + стрелка)...');
-                if (rootDomain === 'grok.com' && typeof grokRecoverFilmstripStep === 'function') {
+                // Попытка 2: не торопимся в конец ленты
+                console.log('[MOSSAD] Слайд не сменился — попытка 2...');
+                if (!isGrokLib && !libFilterActive && rootDomain === 'grok.com' && typeof grokRecoverFilmstripStep === 'function') {
                     grokRecoverFilmstripStep(dPadDir, 'refocus');
                 } else {
-                    sendSlideStep();
+                    sendSlideStep(false);
                 }
 
                 // Проверяем через 1.5 секунды
@@ -577,13 +587,13 @@
                     if (!slideshowActive || slideshowPaused || _isRewinding) return;
                     if (didAdvance()) return; // Успешно перелистнулось со 2-й попытки
 
-                    // Попытка 3: прямой переход по следующему кадру киноплёнки в нужном направлении
-                    console.log('[MOSSAD] Слайд не сменился — попытка 3 (клик по следующему кадру киноплёнки)...');
-                    if (rootDomain === 'grok.com' && typeof grokRecoverFilmstripStep === 'function') {
+                    // Попытка 3
+                    console.log('[MOSSAD] Слайд не сменился — попытка 3...');
+                    if (!isGrokLib && !libFilterActive && rootDomain === 'grok.com' && typeof grokRecoverFilmstripStep === 'function') {
                         const nxtRes = grokRecoverFilmstripStep(dPadDir, 'next');
-                        if (nxtRes !== true) sendSlideStep();
+                        if (nxtRes !== true) sendSlideStep(false);
                     } else {
-                        sendSlideStep();
+                        sendSlideStep(false);
                     }
 
                     // Даем 2 секунды на завершение 3-й попытки перед признанием конца ленты
@@ -614,8 +624,10 @@
             const hasVideo = getActiveVideo() !== null;
             const typeMatch = !(config.downloadType === 'photo' && hasVideo) && !(config.downloadType === 'video' && !hasVideo);
             if (typeMatch) {
-                // 60-секундный guard от повторного скачивания одной страницы
-                const _dlPageUrl = normUrlKey(location.href);
+                // 60-секундный guard от повторного скачивания одной страницы/медиа (в /library URL один и тот же, поэтому берём ключ активного медиа)
+                const _isLibDl = (rootDomain === 'grok.com' && typeof isGrokLibraryPage === 'function' && isGrokLibraryPage());
+                const _libDlMedia = (_isLibDl && typeof getGrokMedia === 'function') ? getGrokMedia() : null;
+                const _dlPageUrl = (_libDlMedia && _libDlMedia.url) ? stripUrlQuery(_libDlMedia.url) : normUrlKey(location.href);
                 const _dlLastUrl = sessionStorage.getItem('mossad_auto_dl_url');
                 const _dlLastTime = parseInt(sessionStorage.getItem('mossad_auto_dl_time') || '0', 10);
                 const _dlNow = Date.now();
@@ -742,6 +754,20 @@
             const libMedia = (typeof getGrokMedia === 'function') ? getGrokMedia() : null;
             if (libMedia) {
                 lastLibMediaKey = `${libMedia.type}:${libMedia.url}`;
+                if (typeof grokLibraryFilterAllowsType === 'function' && !grokLibraryFilterAllowsType(libMedia.type)) {
+                    if (_grokLibMismatchSkips < 20) {
+                        _grokLibMismatchSkips++;
+                        slideshowTimeoutId = setTimeout(() => {
+                            if (!slideshowActive || slideshowPaused) return;
+                            const dirs = config.slideshowDirections;
+                            const dPadDir = (dirs && dirs.length) ? dirs[0] : 'down';
+                            if (typeof performDpadStep === 'function') performDpadStep(dPadDir, true);
+                        }, 180);
+                        return;
+                    }
+                } else {
+                    _grokLibMismatchSkips = 0;
+                }
                 if (libMedia.type === 'photo') {
                     startPhotoCountdown(initSec, 'grok-library:photo');
                     return;
@@ -749,6 +775,9 @@
                 if (libMedia.type === 'video') {
                     grokVideo = getActiveVideo();
                 }
+            } else if (retryCount < 25 && document.querySelector('div[role="dialog"], [aria-modal="true"]')) {
+                slideshowTimeoutId = setTimeout(() => scheduleNextSlideCycle(initSec, retryCount + 1), 150);
+                return;
             }
         }
 

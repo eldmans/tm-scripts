@@ -79,8 +79,8 @@
         for (const s of sources) {
             if (s.src) { src = s.src; break; }
         }
-        if (!src && video.currentSrc) src = video.currentSrc;
         if (!src && video.src) src = video.src;
+        if (!src && (sources.length || video.srcObject) && video.currentSrc) src = video.currentSrc;
         return src;
     }
 
@@ -144,6 +144,8 @@
             for (let i = dialogs.length - 1; i >= 0; i--) {
                 const inDlg = _grokFindActiveMediaInContainer(dialogs[i], false);
                 if (inDlg) return inDlg;
+                // Если диалог открыт и в нём идёт подгрузка медиа — не перескакивать на фоновую сетку под модалкой
+                if (dialogs[i].querySelector('video, img')) return null;
             }
             const inViewport = _grokFindActiveMediaInContainer(document, true);
             if (inViewport) return inViewport;
@@ -270,6 +272,11 @@
 
     function grokPickBestVideo(videos) {
         if (!videos || !videos.length) return null;
+        const dlgVideos = videos.filter(v => {
+            const d = v.closest && v.closest('div[role="dialog"], [aria-modal="true"]');
+            return d && !d.closest('[id^="mossad"]') && _grokIsVisibleEl(d);
+        });
+        if (dlgVideos.length) videos = dlgVideos;
         if (videos.length === 1) return videos[0];
         const uuid = grokExtractUuid(location.pathname);
         let best = null, bestScore = -1;

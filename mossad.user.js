@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.74
+// @version      1.4.75
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (window.top === window.self && typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.74';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.75';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -2703,7 +2703,7 @@ return grokLibraryStepFiltered(dir, isSlideshow);
 }
 const navBtn = findGrokNavButton(dir);
 if (navBtn) {
-triggerClick(navBtn, `Grok Library Nav (${dir})`);
+try { navBtn.click(); } catch (_) {}
 return true;
 }
 sendDpadKeyEvent(getArrowKey(dir));
@@ -6626,8 +6626,8 @@ const sources = Array.from(video.querySelectorAll('source'));
 for (const s of sources) {
 if (s.src) { src = s.src; break; }
 }
-if (!src && video.currentSrc) src = video.currentSrc;
 if (!src && video.src) src = video.src;
+if (!src && (sources.length || video.srcObject) && video.currentSrc) src = video.currentSrc;
 return src;
 }
 function _grokIsValidMediaImg(img) {
@@ -6681,6 +6681,7 @@ const dialogs = Array.from(document.querySelectorAll('div[role="dialog"], [aria-
 for (let i = dialogs.length - 1; i >= 0; i--) {
 const inDlg = _grokFindActiveMediaInContainer(dialogs[i], false);
 if (inDlg) return inDlg;
+if (dialogs[i].querySelector('video, img')) return null;
 }
 const inViewport = _grokFindActiveMediaInContainer(document, true);
 if (inViewport) return inViewport;
@@ -6771,6 +6772,11 @@ return !!(m && m[1] !== uuid);
 }
 function grokPickBestVideo(videos) {
 if (!videos || !videos.length) return null;
+const dlgVideos = videos.filter(v => {
+const d = v.closest && v.closest('div[role="dialog"], [aria-modal="true"]');
+return d && !d.closest('[id^="mossad"]') && _grokIsVisibleEl(d);
+});
+if (dlgVideos.length) videos = dlgVideos;
 if (videos.length === 1) return videos[0];
 const uuid = grokExtractUuid(location.pathname);
 let best = null, bestScore = -1;
@@ -7393,6 +7399,20 @@ let _grokLibFilterTimer = null;
 let _grokLibScanTimer = null;
 let _grokLibObserver = null;
 let _grokLibSkipTimer = null;
+let _grokLibIsApplying = false;
+function _grokHasOpenViewer() {
+const dlgs = document.querySelectorAll('div[role="dialog"], [aria-modal="true"]');
+for (const d of dlgs) {
+if (!d.isConnected || (d.closest && d.closest('[id^="mossad"]'))) continue;
+try {
+const st = getComputedStyle(d);
+if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) continue;
+const r = d.getBoundingClientRect();
+if (r.width > 50 && r.height > 50) return d;
+} catch (_) {}
+}
+return null;
+}
 function isGrokLibraryMediaView() {
 if (rootDomain !== 'grok.com') return false;
 const p = location.pathname || '';
@@ -7458,32 +7478,39 @@ el.querySelectorAll('img').forEach(im => { if (_grokIsValidLibImg(im)) validImgs
 if (vids === 1 && validImgs <= 1) return 1;
 return vids + validImgs;
 }
+function _grokIsLargeOrFixedViewer(el) {
+if (!el || !el.getBoundingClientRect) return false;
+try {
+const st = getComputedStyle(el);
+if (st.position === 'fixed') return true;
+const r = el.getBoundingClientRect();
+if (r.width > window.innerWidth * 0.55 && r.height > window.innerHeight * 0.55) return true;
+} catch (_) {}
+return false;
+}
 function _grokFindLibraryCard(mediaEl) {
 if (!mediaEl || !mediaEl.isConnected) return null;
-if (mediaEl.closest && mediaEl.closest('[id^="mossad"]')) return null;
-const dlg = mediaEl.closest ? mediaEl.closest('div[role="dialog"], [aria-modal="true"]') : null;
-if (dlg) {
-const rect = mediaEl.getBoundingClientRect ? mediaEl.getBoundingClientRect() : { width: 0, height: 0 };
-const isFilmstrip = !!(mediaEl.closest && mediaEl.closest(GROK_FILMSTRIP_SEL));
-if (!isFilmstrip && rect.width > 300 && rect.height > 300) {
-return null;
-}
-}
-const explicit = mediaEl.closest ? mediaEl.closest('[role="listitem"], [data-masonry-key], [data-index], [data-filmstrip-item="true"]') : null;
-if (explicit && !explicit.closest('[id^="mossad"]') && _grokCountDistinctMedia(explicit) <= 1) {
+if (mediaEl.closest && mediaEl.closest('[id^="mossad"], div[role="dialog"], [aria-modal="true"], ' + GROK_FILMSTRIP_SEL)) return null;
+if (_grokIsLargeOrFixedViewer(mediaEl)) return null;
+const explicit = mediaEl.closest ? mediaEl.closest('[role="listitem"], [data-masonry-key], [data-index]') : null;
+if (explicit && !explicit.closest('[id^="mossad"], div[role="dialog"], [aria-modal="true"]') && !_grokIsLargeOrFixedViewer(explicit) && _grokCountDistinctMedia(explicit) <= 1) {
 return explicit;
 }
 let cur = mediaEl.parentElement;
 let best = mediaEl.parentElement;
 for (let depth = 0; depth < 6 && cur && cur !== document.body && cur !== document.documentElement; depth++) {
 const tag = cur.tagName;
-if (tag === 'MAIN' || cur.getAttribute('role') === 'main' || cur.getAttribute('role') === 'list' || cur.getAttribute('role') === 'grid') {
+if (tag === 'MAIN' || cur.getAttribute('role') === 'main' || cur.getAttribute('role') === 'list' || cur.getAttribute('role') === 'grid' || cur.getAttribute('role') === 'dialog' || cur.getAttribute('aria-modal') === 'true') {
 break;
 }
+if (_grokIsLargeOrFixedViewer(cur)) break;
 const cnt = _grokCountDistinctMedia(cur);
 if (cnt > 1) break;
 if (cnt === 1) best = cur;
 cur = cur.parentElement;
+}
+if (!best || best === document.body || best === document.documentElement || best.tagName === 'MAIN' || best.getAttribute('role') === 'main' || _grokIsLargeOrFixedViewer(best)) {
+return null;
 }
 return best;
 }
@@ -7600,6 +7627,10 @@ if (!dur && isFilmstrip && _grokFilmstripHasNativePlayIcon(card)) {
 if (existing) existing.remove();
 return;
 }
+const nextState = dur ? (`dur:${dur}`) : (isFilmstrip ? 'play:fs' : 'play:card');
+if (existing && existing.dataset && existing.dataset.mossadBadgeState === nextState) {
+return;
+}
 try {
 if (getComputedStyle(card).position === 'static') card.style.position = 'relative';
 } catch (_) {
@@ -7608,6 +7639,7 @@ if (!card.style.position) card.style.position = 'relative';
 const badge = existing || document.createElement('div');
 badge.setAttribute('data-mossad-lib-badge', '1');
 badge.className = 'mossad-lib-badge';
+badge.dataset.mossadBadgeState = nextState;
 if (dur) {
 badge.textContent = dur;
 badge.style.cssText = isFilmstrip ? [
@@ -7686,7 +7718,9 @@ if (type) entries.push({ card, type });
 return entries;
 }
 function grokApplyLibraryFilterAndBadges() {
-if (rootDomain !== 'grok.com') return;
+if (rootDomain !== 'grok.com' || _grokLibIsApplying) return;
+_grokLibIsApplying = true;
+try {
 _grokLearnFilmstripDurFromActive();
 const inMediaView = isGrokLibraryMediaView();
 const fsItems = (typeof grokGetFilmstripItems === 'function') ? grokGetFilmstripItems() : [];
@@ -7709,22 +7743,42 @@ return;
 _grokEnsureLibraryStyles();
 const mode = grokGetLibraryFilter();
 const entries = _grokCollectLibraryCardEntries();
+const openViewer = _grokHasOpenViewer();
 for (const { card, type } of entries) {
 _grokUpdateCardBadge(card, type);
 const show = (mode === 'all') || (mode === type);
+const wasHidden = card.getAttribute('data-mossad-lib-hidden') === '1';
 if (show) {
+if (wasHidden) {
 card.removeAttribute('data-mossad-lib-hidden');
 if (card.dataset) delete card.dataset.mossadLibHidden;
+}
 } else {
+if (!wasHidden) {
 card.setAttribute('data-mossad-lib-hidden', '1');
 if (card.dataset) card.dataset.mossadLibHidden = '1';
 }
+card.querySelectorAll('video').forEach(v => {
+if (!v.paused) { try { v.pause(); } catch (_) {} }
+});
+}
+}
+if (openViewer) {
+document.querySelectorAll('video').forEach(v => {
+if (!v.isConnected || v.paused) return;
+if (v.closest && (v.closest('div[role="dialog"], [aria-modal="true"]') || v.closest('[id^="mossad"]'))) return;
+try { v.pause(); } catch (_) {}
+});
 }
 for (const fsEl of fsItems) {
 if (fsEl.closest && fsEl.closest('[id^="mossad"]')) continue;
 if (entries.some(e => e.card === fsEl) || !fsSet.has(fsEl)) continue;
 const ftype = grokClassifyLibraryCard(fsEl);
 _grokUpdateCardBadge(fsEl, ftype);
+}
+} finally {
+try { if (_grokLibObserver && _grokLibObserver.takeRecords) _grokLibObserver.takeRecords(); } catch (_) {}
+_grokLibIsApplying = false;
 }
 }
 window.grokApplyLibraryFilterAndBadges = grokApplyLibraryFilterAndBadges;
@@ -7757,6 +7811,7 @@ window.grokSetLibraryFilter = grokSetLibraryFilter;
 function _grokFindActiveLibraryEntryIndex(entries) {
 const activeMedia = (typeof getGrokMedia === 'function') ? getGrokMedia() : null;
 const activeUrl = activeMedia && activeMedia.url ? stripUrlQuery(activeMedia.url) : '';
+const activeUuid = (activeUrl && typeof grokExtractUuid === 'function') ? grokExtractUuid(activeUrl) : '';
 for (let i = 0; i < entries.length; i++) {
 const c = entries[i].card;
 if (c.getAttribute('aria-current') === 'true' || c.getAttribute('aria-selected') === 'true' || c.getAttribute('data-active') === 'true') {
@@ -7766,7 +7821,9 @@ if (activeUrl) {
 const mediaEls = c.querySelectorAll('video, source, img, a[href]');
 for (const m of mediaEls) {
 const u = m.currentSrc || m.src || m.getAttribute('src') || m.getAttribute('href') || '';
-if (u && stripUrlQuery(u) === activeUrl) return i;
+if (!u) continue;
+if (activeUuid && typeof grokExtractUuid === 'function' && grokExtractUuid(u) === activeUuid) return i;
+if (stripUrlQuery(u) === activeUrl) return i;
 }
 }
 }
@@ -7774,7 +7831,7 @@ return -1;
 }
 function _grokAutoSkipHiddenLibrarySlide(dir, prevMediaKey, attempt = 1) {
 if (_grokLibSkipTimer) { clearTimeout(_grokLibSkipTimer); _grokLibSkipTimer = null; }
-if (attempt > 12 || !isGrokLibraryMediaView()) return;
+if (attempt > 25 || !isGrokLibraryMediaView()) return;
 const mode = grokGetLibraryFilter();
 if (mode === 'all') return;
 _grokLibSkipTimer = setTimeout(() => {
@@ -7784,10 +7841,13 @@ const curMedia = (typeof getGrokMedia === 'function') ? getGrokMedia() : null;
 if (!curMedia || !curMedia.url) return;
 const curKey = `${curMedia.type}:${curMedia.url}`;
 if (curMedia.type && curMedia.type !== mode) {
-if (attempt > 1 && curKey === prevMediaKey) return;
+if (attempt > 2 && curKey === prevMediaKey) return;
 const navBtn = (typeof findGrokNavButton === 'function') ? findGrokNavButton(dir) : null;
-if (navBtn && typeof triggerClick === 'function') triggerClick(navBtn, `Grok Library Filter Skip (${dir})`);
-else if (typeof sendDpadKeyEvent === 'function' && typeof getArrowKey === 'function') sendDpadKeyEvent(getArrowKey(dir));
+if (navBtn) {
+try { navBtn.click(); } catch (_) {}
+} else if (typeof sendDpadKeyEvent === 'function' && typeof getArrowKey === 'function') {
+sendDpadKeyEvent(getArrowKey(dir));
+}
 _grokAutoSkipHiddenLibrarySlide(dir, curKey, attempt + 1);
 }
 }, 180);
@@ -7796,11 +7856,16 @@ function grokLibraryStepFiltered(dir = 'down', isSlideshow = false) {
 if (!isGrokLibraryMediaView()) return false;
 const mode = grokGetLibraryFilter();
 const isFwd = (dir === 'down' || dir === 'right');
-if (mode !== 'all') {
+const openViewer = _grokHasOpenViewer();
+const viewerNavBtn = (typeof findGrokNavButton === 'function') ? findGrokNavButton(dir) : null;
+if (mode !== 'all' && !openViewer && !viewerNavBtn) {
 grokApplyLibraryFilterAndBadges();
 const visibleEntries = _grokCollectLibraryCardEntries().filter(e => e.type === mode && e.card.getAttribute('data-mossad-lib-hidden') !== '1');
-const activeIdx = _grokFindActiveLibraryEntryIndex(visibleEntries);
-if (activeIdx !== -1 && visibleEntries.length > 0) {
+let activeIdx = _grokFindActiveLibraryEntryIndex(visibleEntries);
+if (activeIdx === -1 && isSlideshow && visibleEntries.length > 0) {
+activeIdx = isFwd ? -1 : visibleEntries.length;
+}
+if (visibleEntries.length > 0 && (activeIdx !== -1 || isSlideshow)) {
 let nextIdx = isFwd ? activeIdx + 1 : activeIdx - 1;
 if (isSlideshow && typeof config !== 'undefined' && config && config.loopFeed) {
 if (nextIdx >= visibleEntries.length) nextIdx = 0;
@@ -7808,9 +7873,9 @@ if (nextIdx < 0) nextIdx = visibleEntries.length - 1;
 }
 if (nextIdx >= 0 && nextIdx < visibleEntries.length) {
 const targetCard = visibleEntries[nextIdx].card;
-const clickTarget = targetCard.querySelector('a[href], button, [role="button"]') || targetCard;
-if (typeof triggerClick === 'function') triggerClick(clickTarget, `Grok Library Filtered (${dir})`);
-else clickTarget.click();
+const clickTarget = targetCard.querySelector('a[href]') || targetCard.querySelector('video, img') || targetCard;
+try { if (targetCard.scrollIntoView) targetCard.scrollIntoView({ block: 'nearest' }); } catch (_) {}
+try { clickTarget.click(); } catch (_) {}
 return true;
 }
 return false;
@@ -7818,9 +7883,8 @@ return false;
 }
 const prevMedia = (typeof getGrokMedia === 'function') ? getGrokMedia() : null;
 const prevKey = prevMedia && prevMedia.url ? `${prevMedia.type}:${prevMedia.url}` : '';
-const navBtn = (typeof findGrokNavButton === 'function') ? findGrokNavButton(dir) : null;
-if (navBtn && typeof triggerClick === 'function') {
-triggerClick(navBtn, `Grok Library Nav (${dir})`);
+if (viewerNavBtn) {
+try { viewerNavBtn.click(); } catch (_) {}
 } else if (typeof sendDpadKeyEvent === 'function' && typeof getArrowKey === 'function') {
 sendDpadKeyEvent(getArrowKey(dir));
 }
@@ -7830,16 +7894,28 @@ _grokAutoSkipHiddenLibrarySlide(dir, prevKey, 1);
 return true;
 }
 window.grokLibraryStepFiltered = grokLibraryStepFiltered;
+function _grokIsOwnMutationNode(node) {
+if (!node || node.nodeType !== 1) return false;
+if (node.id && node.id.startsWith('mossad')) return true;
+if (node.getAttribute && node.getAttribute('data-mossad-lib-badge') === '1') return true;
+return !!(node.closest && node.closest('[id^="mossad"], [data-mossad-lib-badge="1"]'));
+}
 if (rootDomain === 'grok.com' && typeof document !== 'undefined') {
 const initLibObserver = () => {
 if (_grokLibObserver) return;
 const target = document.body || document.documentElement;
 if (!target || typeof MutationObserver !== 'function') return;
 _grokLibObserver = new MutationObserver((mutations) => {
+if (_grokLibIsApplying) return;
 const hasFs = (typeof grokGetFilmstripItems === 'function') && grokGetFilmstripItems().length > 0;
 if (!isGrokLibraryMediaView() && !hasFs) return;
 for (const m of mutations) {
-if (m.target && m.target.closest && m.target.closest('[id^="mossad"]')) continue;
+if (_grokIsOwnMutationNode(m.target)) continue;
+const added = m.addedNodes ? Array.from(m.addedNodes) : [];
+const removed = m.removedNodes ? Array.from(m.removedNodes) : [];
+if ((added.length || removed.length) && added.every(_grokIsOwnMutationNode) && removed.every(_grokIsOwnMutationNode)) {
+continue;
+}
 grokScheduleLibraryScan(140);
 break;
 }
@@ -16001,6 +16077,7 @@ let _lastCycleVideoSrc = '';
 let _lastCycleSlideKey = '';
 let _lastDownloadUrl = null;
 let _lastDownloadTime = 0;
+let _grokLibMismatchSkips = 0;
 let _cycleStartTimer = null;
 function requestSlideCycle(delayMs, source) {
 if (_cycleStartTimer) { clearTimeout(_cycleStartTimer); _cycleStartTimer = null; }
@@ -16036,6 +16113,7 @@ _videoReachedEndZone = false;
 _endedConsumed = false;
 _videoDetachedSince = 0;
 currentVideoNode = null;
+_grokLibMismatchSkips = 0;
 }
 function liveVideoDuration(v) {
 const d = v ? v.duration : NaN;
@@ -16209,15 +16287,21 @@ return true;
 }
 if (rootDomain === 'grok.com') {
 const fsKeywords = ['expand video', 'expand', 'во весь экран', 'полноэкран', 'full screen', 'fullscreen'];
-const btn = grokFindExpandButton() || document.querySelector('button[aria-label*="Expand" i]')
-|| (findGrokButton(fsKeywords))
-|| Array.from(document.querySelectorAll('button, [role="button"]')).find(b => {
+const openDlg = Array.from(document.querySelectorAll('div[role="dialog"], [aria-modal="true"]'))
+.reverse().find(d => !d.closest('[id^="mossad"]') && (d.offsetWidth > 0 || d.offsetHeight > 0));
+const searchRoot = openDlg || document;
+const isExpandBtn = (b) => {
+if (!b || (b.closest && b.closest('[id^="mossad"]'))) return false;
+if (b.offsetWidth === 0 && b.offsetHeight === 0 && (!b.getClientRects || !b.getClientRects().length)) return false;
 const aria = (b.getAttribute('aria-label') || '').toLowerCase();
 const title = (b.getAttribute('title') || '').toLowerCase();
-return fsKeywords.some(k => aria.includes(k) || title.includes(k)) || b.querySelector('svg.lucide-expand');
-});
-if (btn) {
-triggerClick(btn, 'Grok FullScreen');
+if (/sidebar|боков/.test(aria + ' ' + title)) return false;
+return fsKeywords.some(k => aria.includes(k) || title.includes(k)) || !!b.querySelector('svg.lucide-expand');
+};
+const btn = Array.from(searchRoot.querySelectorAll('button, [role="button"]')).find(isExpandBtn)
+|| (!openDlg ? grokFindExpandButton() : null);
+if (btn && isExpandBtn(btn)) {
+try { btn.click(); } catch (_) {}
 return true;
 }
 }
@@ -16402,7 +16486,7 @@ if (curM && curM.url && startGrokUrl && curM.url !== startGrokUrl) return true;
 }
 return false;
 };
-const sendSlideStep = () => {
+const sendSlideStep = (withFs = true) => {
 if (typeof performDpadStep === 'function') {
 performDpadStep(dPadDir, true);
 } else {
@@ -16414,9 +16498,10 @@ document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
 document.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }));
 }
 }
-triggerUniversalFullScreen();
+if (withFs) triggerUniversalFullScreen();
 };
-if (rootDomain === 'grok.com' && typeof grokIsFocusTrappedInPlayer === 'function' && grokIsFocusTrappedInPlayer() && typeof grokRecoverFilmstripStep === 'function') {
+const libFilterActive = isGrokLib && typeof grokGetLibraryFilter === 'function' && grokGetLibraryFilter() !== 'all';
+if (!isGrokLib && rootDomain === 'grok.com' && typeof grokIsFocusTrappedInPlayer === 'function' && grokIsFocusTrappedInPlayer() && typeof grokRecoverFilmstripStep === 'function') {
 grokRecoverFilmstripStep(dPadDir, 'refocus');
 } else {
 sendSlideStep();
@@ -16424,21 +16509,21 @@ sendSlideStep();
 setTimeout(() => {
 if (!slideshowActive || slideshowPaused || _isRewinding) return;
 if (didAdvance()) return;
-console.log('[MOSSAD] Слайд не сменился — попытка 2 (фокус на киноплёнку + стрелка)...');
-if (rootDomain === 'grok.com' && typeof grokRecoverFilmstripStep === 'function') {
+console.log('[MOSSAD] Слайд не сменился — попытка 2...');
+if (!isGrokLib && !libFilterActive && rootDomain === 'grok.com' && typeof grokRecoverFilmstripStep === 'function') {
 grokRecoverFilmstripStep(dPadDir, 'refocus');
 } else {
-sendSlideStep();
+sendSlideStep(false);
 }
 setTimeout(() => {
 if (!slideshowActive || slideshowPaused || _isRewinding) return;
 if (didAdvance()) return;
-console.log('[MOSSAD] Слайд не сменился — попытка 3 (клик по следующему кадру киноплёнки)...');
-if (rootDomain === 'grok.com' && typeof grokRecoverFilmstripStep === 'function') {
+console.log('[MOSSAD] Слайд не сменился — попытка 3...');
+if (!isGrokLib && !libFilterActive && rootDomain === 'grok.com' && typeof grokRecoverFilmstripStep === 'function') {
 const nxtRes = grokRecoverFilmstripStep(dPadDir, 'next');
-if (nxtRes !== true) sendSlideStep();
+if (nxtRes !== true) sendSlideStep(false);
 } else {
-sendSlideStep();
+sendSlideStep(false);
 }
 setTimeout(() => {
 if (!slideshowActive || slideshowPaused || _isRewinding) return;
@@ -16463,7 +16548,9 @@ if (config.downloadType !== 'none') {
 const hasVideo = getActiveVideo() !== null;
 const typeMatch = !(config.downloadType === 'photo' && hasVideo) && !(config.downloadType === 'video' && !hasVideo);
 if (typeMatch) {
-const _dlPageUrl = normUrlKey(location.href);
+const _isLibDl = (rootDomain === 'grok.com' && typeof isGrokLibraryPage === 'function' && isGrokLibraryPage());
+const _libDlMedia = (_isLibDl && typeof getGrokMedia === 'function') ? getGrokMedia() : null;
+const _dlPageUrl = (_libDlMedia && _libDlMedia.url) ? stripUrlQuery(_libDlMedia.url) : normUrlKey(location.href);
 const _dlLastUrl = sessionStorage.getItem('mossad_auto_dl_url');
 const _dlLastTime = parseInt(sessionStorage.getItem('mossad_auto_dl_time') || '0', 10);
 const _dlNow = Date.now();
@@ -16564,6 +16651,20 @@ grokVideo = res;
 const libMedia = (typeof getGrokMedia === 'function') ? getGrokMedia() : null;
 if (libMedia) {
 lastLibMediaKey = `${libMedia.type}:${libMedia.url}`;
+if (typeof grokLibraryFilterAllowsType === 'function' && !grokLibraryFilterAllowsType(libMedia.type)) {
+if (_grokLibMismatchSkips < 20) {
+_grokLibMismatchSkips++;
+slideshowTimeoutId = setTimeout(() => {
+if (!slideshowActive || slideshowPaused) return;
+const dirs = config.slideshowDirections;
+const dPadDir = (dirs && dirs.length) ? dirs[0] : 'down';
+if (typeof performDpadStep === 'function') performDpadStep(dPadDir, true);
+}, 180);
+return;
+}
+} else {
+_grokLibMismatchSkips = 0;
+}
 if (libMedia.type === 'photo') {
 startPhotoCountdown(initSec, 'grok-library:photo');
 return;
@@ -16571,6 +16672,9 @@ return;
 if (libMedia.type === 'video') {
 grokVideo = getActiveVideo();
 }
+} else if (retryCount < 25 && document.querySelector('div[role="dialog"], [aria-modal="true"]')) {
+slideshowTimeoutId = setTimeout(() => scheduleNextSlideCycle(initSec, retryCount + 1), 150);
+return;
 }
 }
 const detectedType = grokVideo ? 'video' : getPinMediaType();
