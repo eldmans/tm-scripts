@@ -178,7 +178,17 @@
     // Свежие видео (< 700 мс) игнорируются — так Grok, глушащий новый слайд, не перезапишет выбор.
     const GROK_SOUND_PREF_KEY = 'mossad_grok_sound_pref';
     const _soundVideoBorn = new WeakMap();
-    let _soundGestureAt = 0, _soundApplyingUntil = 0;
+    let _soundGestureAt = 0, _soundGestureOnControlAt = 0, _soundApplyingUntil = 0;
+
+    function _isGrokFilmstripVideo(v) {
+        if (!v || !v.closest) return false;
+        if (v.closest('[data-filmstrip-item="true"], button[aria-label*="Thumbnail" i]')) return true;
+        try {
+            const r = v.getBoundingClientRect();
+            if (r.width > 0 && r.height > 0 && r.width <= 80 && r.height <= 80 && v.closest('button')) return true;
+        } catch (_) {}
+        return false;
+    }
 
     function grokReadSoundPref() {
         try { const p = JSON.parse(sessionStorage.getItem(GROK_SOUND_PREF_KEY) || 'null'); return (p && typeof p.muted === 'boolean') ? p : null; } catch (e) { return null; }
@@ -188,13 +198,12 @@
         try { sessionStorage.setItem(GROK_SOUND_PREF_KEY, JSON.stringify({ muted: !!v.muted, volume: (typeof v.volume === 'number' && isFinite(v.volume)) ? v.volume : 1, t: Date.now() })); } catch (e) {}
     }
     function _grokSoundPersistOn() {
-        return rootDomain === 'grok.com' && config.grokKeepSound !== false
-            && typeof isSlideshowActiveOrPaused === 'function' && isSlideshowActiveOrPaused();
+        return rootDomain === 'grok.com' && config.grokKeepSound !== false;
     }
     /** Привести видео к запомненному звуку. Возвращает true, если что-то меняли. */
     function grokApplySoundPref(v) {
         const p = grokReadSoundPref();
-        if (!p || !v || !v.isConnected) return false;
+        if (!p || !v || !v.isConnected || _isGrokFilmstripVideo(v)) return false;
         let changed = false;
         if (typeof p.volume === 'number' && p.volume >= 0 && p.volume <= 1 && Math.abs((v.volume || 0) - p.volume) > 0.01) { _soundApplyingUntil = Date.now() + 600; try { v.volume = p.volume; changed = true; } catch (e) {} }
         if (!!v.muted !== p.muted) {
@@ -203,23 +212,45 @@
             // ANTI_PATTERNS §2: сначала кнопка плеера (иконка Grok остаётся в синхроне), затем — проверка.
             const active = (typeof getActiveVideo === 'function') ? getActiveVideo() : null;
             const btn = (active === v) ? findGrokSoundToggleButton({ includeHidden: true }) : null;
-            if (btn) triggerClick(btn);
-            setTimeout(() => {
-                if (v.isConnected && !!v.muted !== p.muted) { _soundApplyingUntil = Date.now() + 300; v.muted = p.muted; }
-            }, 150);
+            if (btn) {
+                const lbl = (btn.getAttribute('aria-label') || btn.getAttribute('title') || '').toLowerCase();
+                const btnShowsMuted = lbl.includes('unmute') || lbl.includes('включить');
+                if (btnShowsMuted !== p.muted) triggerClick(btn);
+            }
+            [150, 450].forEach(delay => {
+                setTimeout(() => {
+                    if (v.isConnected && !!v.muted !== p.muted) { _soundApplyingUntil = Date.now() + 300; v.muted = p.muted; }
+                }, delay);
+            });
         }
         return changed;
     }
     /** Настоящий клик / клавиша пользователя (синтетические события скриптов — не считаются). */
-    function grokSoundMarkGesture(e) { if (!e || e.isTrusted !== false) _soundGestureAt = Date.now(); }
+    function grokSoundMarkGesture(e) {
+        if (!e || e.isTrusted !== false) {
+            const now = Date.now();
+            _soundGestureAt = now;
+            const t = e && e.target;
+            if (t && t.closest && t.closest('button[aria-label*="mute" i], button[aria-label*="sound" i], button[aria-label*="volume" i], button[aria-label*="звук" i], [role="slider"]')) {
+                _soundGestureOnControlAt = now;
+            }
+        }
+    }
     function _grokSoundOnVideoStart(e) {
         const v = e.target;
         if (!v || v.tagName !== 'VIDEO') return;
+        if (_isGrokFilmstripVideo(v)) {
+            if (!v.muted) v.muted = true;
+            if (!v.paused) { try { v.pause(); } catch (_) {} }
+            return;
+        }
         if (!_soundVideoBorn.has(v)) _soundVideoBorn.set(v, Date.now());
         if (!_grokSoundPersistOn()) return;
-        if (v._mossadSoundApplied) return;
+        const curSrc = v.currentSrc || v.src || '';
         const at = Date.now();
-        v._mossadSoundApplied = at;
+        if (v._mossadSoundAppliedSrc === curSrc && (at - (v._mossadSoundAppliedAt || 0)) < 1500) return;
+        v._mossadSoundAppliedSrc = curSrc;
+        v._mossadSoundAppliedAt = at;
         grokApplySoundPref(v);
         // Grok может перезаписать звук после старта — повторная проверка. Если пользователь уже сам
         // нажимал что-то после старта слайда — не вмешиваемся (его выбор запишется сам).
@@ -234,13 +265,13 @@
         document.addEventListener('loadeddata', _grokSoundOnVideoStart, true);
         document.addEventListener('volumechange', (e) => {
             const v = e.target;
-            if (!v || v.tagName !== 'VIDEO') return;
+            if (!v || v.tagName !== 'VIDEO' || _isGrokFilmstripVideo(v)) return;
             const now = Date.now();
             if (now < _soundApplyingUntil) return;
             if (now - _soundGestureAt > 800) return;
             const born = _soundVideoBorn.get(v);
-            if (born === undefined) { _soundVideoBorn.set(v, now); return; } // видео без play/loadeddata — считаем новым
-            if (now - born < 700) return;
+            if (born === undefined) { _soundVideoBorn.set(v, now); if (now - _soundGestureOnControlAt > 800) return; }
+            if (born !== undefined && (now - born < 700) && (now - _soundGestureOnControlAt > 800)) return;
             grokSaveSoundPref(v);
         }, true);
     }

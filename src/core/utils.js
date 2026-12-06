@@ -581,7 +581,7 @@
             performDpadStep(dPadDir, false);
         };
         if (act === 'wait_end') {
-            if (mossadSlideshowDlActive) { mossadDebug('step', 'После скачивания +1 пропущен: скачивание запустило слайдшоу'); return; }
+            if (mossadSlideshowDlActive || mossadAnySlideshowActive()) { mossadDebug('step', 'После скачивания +1 пропущен: активно слайдшоу'); return; }
             const vid = (typeof getActiveVideo === 'function') ? getActiveVideo() : null;
             if (vid && vid.isConnected && isFinite(vid.duration) && vid.duration > 0 && !vid.ended && !vid.paused) {
                 const startSrc = vid.currentSrc || vid.src || '';
@@ -613,7 +613,7 @@
             }
             setTimeout(stepNext, 600);
         } else if (act === 'always') {
-            if (mossadSlideshowDlActive) { mossadDebug('step', 'После скачивания +1 пропущен: скачивание запустило слайдшоу'); return; }
+            if (mossadSlideshowDlActive || mossadAnySlideshowActive()) { mossadDebug('step', 'После скачивания +1 пропущен: активно слайдшоу'); return; }
             setTimeout(stepNext, 600);
         } else if (act === 'del' && rootDomain === 'grok.com') {
             setTimeout(() => {

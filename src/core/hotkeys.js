@@ -1039,14 +1039,16 @@
             return;
         }
 
-        // Привязать виджет к левому верхнему краю
+        // Выровнять / вернуть виджеты в текущее окно (F8)
         if (hotkeyMatches(e, config.hk.snapWidget)) {
             e.preventDefault();
+            e.stopImmediatePropagation();
             if (typeof mossadIsHfHostedIframe === 'function' && mossadIsHfHostedIframe()) {
                 try { window.top.postMessage({ type: 'MOSSAD_HF_UI_CMD', cmd: 'snapWidget' }, '*'); } catch (_) {}
             } else if (typeof window.snapWidgetToCorner === 'function') {
                 window.snapWidgetToCorner();
             }
+            return;
         }
 
         // Обновить скрипт (Ctrl+Shift+F5 по умолчанию, проверка и ожидание в фоне) / Мотать в начало (Alt+R)

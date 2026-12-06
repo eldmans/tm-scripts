@@ -1416,7 +1416,7 @@
             slideshowPanel:   'Меню: полное / краткое / скрыть',
             help:             'Настройки клавиш',
             history:          'Перейти на домашнюю страницу сайта', 
-            snapWidget:       'Привязать виджет к верхнему краю',
+            snapWidget:       'Выровнять виджеты в окне (край / центр / середина / middle)',
             openTodos:        'Открыть «📝 Тудушки»',
             grokCycle:        'Grok — цикл промпта'
         };
@@ -2240,15 +2240,25 @@
             });
         }
 
+        const _RU_EN_FROM = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`йцукенгшщзхъфывапролджэячсмитьбюё";
+        const _RU_EN_TO   = "йцукенгшщзхъфывапролджэячсмитьбюёqwertyuiop[]asdfghjkl;'zxcvbnm,.`";
+        const _flipLayout = (s) => String(s || '').toLowerCase().split('').map(ch => {
+            const i = _RU_EN_FROM.indexOf(ch);
+            return i !== -1 ? _RU_EN_TO[i] : ch;
+        }).join('');
+        const _bilingualMatch = (haystack, q) => {
+            if (!q) return true;
+            const h = String(haystack || '').toLowerCase();
+            const q2 = _flipLayout(q);
+            return h.includes(q) || (q2 !== q && h.includes(q2));
+        };
+
         function applySearchFilter() {
             const q = (searchInput ? searchInput.value : '').trim().toLowerCase();
             if (searchClear) searchClear.style.display = q ? 'block' : 'none';
 
             // Находим активную вкладку
-            let activeTab = 'hotkeys';
-            modal.querySelectorAll('#mossad-settings-tabs [data-tab]').forEach(b => {
-                if (b.style.background === 'rgb(31, 41, 55)' || b.style.color === 'rgb(255, 255, 255)') activeTab = b.dataset.tab;
-            });
+            let activeTab = modal.dataset.tab || 'hotkeys';
 
             // 1. Фильтруем текущую активную панель
             const activePane = modal.querySelector(`[data-pane="${activeTab}"]`);
@@ -2260,7 +2270,7 @@
                         const hkKey = r.dataset.hk;
                         const labelText = (keysMap[hkKey] || '').toLowerCase();
                         const keyBinding = (r.querySelector('.mossad-hk-key')?.textContent || '').toLowerCase();
-                        const matches = !q || labelText.includes(q) || keyBinding.includes(q) || hkKey.toLowerCase().includes(q);
+                        const matches = _bilingualMatch(`${labelText} ${keyBinding} ${hkKey}`, q);
                         r.style.display = matches ? 'flex' : 'none';
                         const catId = r.dataset.cat;
                         if (catId && matches) catHasVisible[catId] = true;
@@ -2273,7 +2283,7 @@
                     const directChildren = Array.from(activePane.children);
                     directChildren.forEach(el => {
                         const text = (el.textContent || '').toLowerCase() + ' ' + (el.title || '').toLowerCase();
-                        const matches = !q || text.includes(q);
+                        const matches = _bilingualMatch(text, q);
                         el.style.display = matches ? '' : 'none';
                     });
                 }
@@ -2294,7 +2304,7 @@
                 let hkCount = 0;
                 Object.keys(keysMap).forEach(k => {
                     const txt = (keysMap[k] + ' ' + k + ' ' + formatHotkey(config.hk[k])).toLowerCase();
-                    if (txt.includes(q)) hkCount++;
+                    if (_bilingualMatch(txt, q)) hkCount++;
                 });
                 if (hkCount > 0) otherCounts['hotkeys'] = hkCount;
             }
@@ -2303,10 +2313,15 @@
                 const paneName = p.dataset.pane;
                 if (paneName === activeTab || paneName === 'hotkeys') return;
                 const fullText = (p.textContent || '').toLowerCase();
+                const q2 = _flipLayout(q);
+                let count = 0;
                 if (fullText.includes(q)) {
-                    const count = (fullText.match(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length;
-                    if (count > 0) otherCounts[paneName] = count;
+                    count += (fullText.match(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length;
                 }
+                if (q2 !== q && fullText.includes(q2)) {
+                    count += (fullText.match(new RegExp(q2.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')) || []).length;
+                }
+                if (count > 0) otherCounts[paneName] = count;
             });
 
             const foundTabs = Object.keys(otherCounts);
