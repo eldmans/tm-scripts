@@ -579,6 +579,7 @@
 
         const isHf = (typeof isHfQuotaHost === 'function' && isHfQuotaHost()) || rootDomain.includes('huggingface') || rootDomain.includes('hf.space');
         const curHfInt = Number(config.hfQuotaBillingIntervalSec) || 8;
+        const curHfMode = config.hfQuotaDisplayMode || 'rem';
         const hfCardHtml = `
             <div style="background:#1f2937;border:1px solid #374151;border-radius:8px;padding:12px;">
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
@@ -586,13 +587,21 @@
                     <span style="font-size:11px;color:#fbbf24;background:rgba(251,191,36,0.14);padding:2px 6px;border-radius:4px;">huggingface.co / hf.space</span>
                 </div>
                 <div style="font-size:12px;color:#9ca3af;margin-bottom:10px;line-height:1.4;">
-                    Показывает только <b>израсходованные минуты ZeroGPU</b> и остаток <b>$ credits</b>. Считывает <b>ровно одна</b> активная вкладка (приоритет у <code>huggingface.co/settings/billing</code>), остальные вкладки только получают готовое значение без нагрузки на браузер и передают его в I2ANY (<code>:7860</code>).
+                    Показывает остаток/расход <b>ZeroGPU</b> (по умолчанию остаток <code>-8м</code>, клик по цифре переключает <code>-остаток</code> ⇄ <code>+прошло</code> ⇄ <code>32/40м</code>) и <b>$ credits</b>. Считывает <b>ровно одна</b> вкладка с вколотой кнопкой 📌 (приоритет у <code>huggingface.co/settings/billing</code>).
                 </div>
 
                 <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:#e5e7eb;cursor:pointer;margin-bottom:8px;">
                     <input type="checkbox" id="mossad-hf-quota-enabled" ${config.hfQuotaEnabled !== false ? 'checked' : ''} style="accent-color:#fbbf24;">
                     Показывать плашку ZeroGPU / $ на Hugging Face
                 </label>
+                <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:#d1d5db;margin-bottom:8px;flex-wrap:wrap;">
+                    <span style="white-space:nowrap;">Формат минут:</span>
+                    ${[
+                        ['rem', '-8м (остаток)'],
+                        ['used', '+32м (прошло)'],
+                        ['ratio', '32/40м (всего)']
+                    ].map(([val, lbl]) => `<button type="button" class="mossad-hf-mode-btn" data-hf-mode="${val}" style="padding:2px 8px;border-radius:4px;border:1px solid ${curHfMode === val ? '#10b981' : '#4b5563'};background:${curHfMode === val ? 'rgba(16,185,129,0.2)' : '#111827'};color:${curHfMode === val ? '#6ee7b7' : '#9ca3af'};cursor:pointer;font-size:11px;font-weight:700;">${lbl}</button>`).join('')}
+                </div>
                 <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:#e5e7eb;cursor:pointer;margin-bottom:8px;" title="Если вкладка huggingface.co/settings/billing не открыта, одна вкладка будет легковесно читать минуты ZeroGPU через /api/spaces/zero-gpu/quota">
                     <input type="checkbox" id="mossad-hf-quota-api-fallback" ${config.hfQuotaApiFallback !== false ? 'checked' : ''} style="accent-color:#10b981;">
                     Опрос ZeroGPU API одной вкладкой, если Billing закрыт (раз в 30с)
@@ -682,6 +691,7 @@
         const cbHfEnabled = pane.querySelector('#mossad-hf-quota-enabled');
         const cbHfApi = pane.querySelector('#mossad-hf-quota-api-fallback');
         const cbHfI2Any = pane.querySelector('#mossad-hf-quota-i2any');
+        const hfModeBtns = Array.from(pane.querySelectorAll('.mossad-hf-mode-btn'));
         const hfIntBtns = Array.from(pane.querySelectorAll('.mossad-hf-int-btn'));
         const hfStatusEl = pane.querySelector('#mossad-hf-quota-status');
         const hfClaimBtn = pane.querySelector('#mossad-hf-quota-claim');
@@ -709,13 +719,13 @@
                     hfPreviewEl.innerHTML = '<span style="color:#9ca3af;font-size:12px;font-style:italic;">Плашка HF выключена в настройках</span>';
                 } else {
                     const cachedHf = (typeof window.hfGetCachedQuota === 'function' && window.hfGetCachedQuota());
-                    const sampleHf = cachedHf || { usedSec: 1920, baseSec: 2400, overquotaSec: 0, creditsUsd: 2.0 };
+                    const sampleHf = cachedHf || { usedSec: 1920, remainingSec: 480, baseSec: 2400, overquotaSec: 0, creditsUsd: 2.0 };
                     const sep = inputSep ? inputSep.value : ' · ';
                     if (typeof window.renderHfQuotaHtml === 'function') {
                         hfPreviewEl.innerHTML = `<div style="display:inline-flex;align-items:center;gap:4px;padding:4px 12px;background:rgba(17,24,39,0.9);border:1px solid rgba(75,85,99,0.65);border-radius:9999px;box-shadow:0 4px 12px rgba(0,0,0,0.5);color:#e5e7eb;font-size:12px;font-weight:600;">` +
-                            window.renderHfQuotaHtml(sampleHf, { grokQuotaSep: sep, grokPillsCompact: cbCompact ? cbCompact.checked : false }) + `</div>`;
+                            window.renderHfQuotaHtml(sampleHf, { grokQuotaSep: sep, grokPillsCompact: cbCompact ? cbCompact.checked : false, hfQuotaDisplayMode: config.hfQuotaDisplayMode || 'rem' }) + `</div>`;
                     } else {
-                        hfPreviewEl.innerHTML = `<span style="color:#10b981;font-weight:bold;">32м${sep}$2.00</span>`;
+                        hfPreviewEl.innerHTML = `<span style="color:#10b981;font-weight:bold;">-8м${sep}$2.00</span>`;
                     }
                 }
             }
@@ -769,6 +779,22 @@
         if (cbHfEnabled) cbHfEnabled.onchange = saveChanges;
         if (cbHfApi) cbHfApi.onchange = saveChanges;
         if (cbHfI2Any) cbHfI2Any.onchange = saveChanges;
+        hfModeBtns.forEach(btn => {
+            btn.onclick = (e) => {
+                e.preventDefault();
+                const m = btn.dataset.hfMode || 'rem';
+                config.hfQuotaDisplayMode = m;
+                hfModeBtns.forEach(b => {
+                    const active = b.dataset.hfMode === m;
+                    b.style.borderColor = active ? '#10b981' : '#4b5563';
+                    b.style.background = active ? 'rgba(16,185,129,0.2)' : '#111827';
+                    b.style.color = active ? '#6ee7b7' : '#9ca3af';
+                });
+                Settings.save();
+                updatePreview();
+                if (typeof updateHfQuotaPill === 'function') updateHfQuotaPill();
+            };
+        });
         hfIntBtns.forEach(btn => {
             btn.onclick = (e) => {
                 e.preventDefault();

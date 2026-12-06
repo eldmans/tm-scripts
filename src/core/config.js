@@ -52,6 +52,7 @@
         grokKeepSound: true, // v1.3.80: BSH — звук/громкость не сбрасываются при смене слайда
         grokQuotaEnabled: true,            // v1.3.87: плашка расхода лимита на Grok
         hfQuotaEnabled: true,              // v1.4.65: плашка расхода ZeroGPU и $ credits на Hugging Face
+        hfQuotaDisplayMode: 'rem',         // v1.4.66: режим минут HF: 'rem' (-8м) | 'used' (+32м) | 'ratio' (32/40м)
         hfQuotaBillingIntervalSec: 8,      // v1.4.65: интервал опроса (сек) на вкладке huggingface.co/settings/billing
         hfQuotaApiFallback: true,          // v1.4.65: 1 вкладка читает /api/spaces/zero-gpu/quota, если billing не открыт
         hfQuotaPushToI2Any: true,          // v1.4.65: передавать квоту и $ credits в I2ANY (127.0.0.1:7860)
@@ -161,7 +162,7 @@
         'deleteAutoconfirm', 'deleteHoldpost', 'allowDuplicates', 'checkHistory', 'askAccountIfMissing', 'hfWarnUnsaved', 'hfDownloadInput', 'dblPosition',
         'autoFS', 'widgetZoom', 'closePanelOnOutsideClick', 'showSoundToast',
         'playlistRows', 'playlistWidth', 'collectWatchSec',
-        'grokQuotaEnabled', 'hfQuotaEnabled', 'hfQuotaBillingIntervalSec', 'hfQuotaApiFallback', 'hfQuotaPushToI2Any',
+        'grokQuotaEnabled', 'hfQuotaEnabled', 'hfQuotaDisplayMode', 'hfQuotaBillingIntervalSec', 'hfQuotaApiFallback', 'hfQuotaPushToI2Any',
         'grokHistPillEnabled', 'grokPillsCompact', 'grokQuotaSep', 'grokQuotaTimeMode',
         'grokCollapsePromptOnNav', 'grokHistoryDwellSec',
         'pinterestMode', 'pinterestFilterType', 'pinterestPhotoPercent', 'pinterestMaxVideoDuration', 'pinterestAutoFS', 'pinterestJumpKeys',

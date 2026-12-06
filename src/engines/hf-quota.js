@@ -457,15 +457,42 @@
         return _cachedHfQuota;
     }
 
-    function _hfFormatUsedMinutes(usedSec) {
-        if (usedSec == null || !Number.isFinite(usedSec)) return '—';
-        const mins = usedSec / 60;
-        if (mins <= 0) return '0м';
+    function _hfFormatMinutesNum(sec) {
+        if (sec == null || !Number.isFinite(sec)) return null;
+        const mins = Math.max(0, sec) / 60;
+        if (mins <= 0) return '0';
         if (mins < 10) {
             const rounded = Math.round(mins * 10) / 10;
-            return (rounded % 1 === 0 ? String(Math.round(rounded)) : rounded.toFixed(1)) + 'м';
+            return rounded % 1 === 0 ? String(Math.round(rounded)) : rounded.toFixed(1);
         }
-        return Math.round(mins) + 'м';
+        return String(Math.round(mins));
+    }
+
+    function _hfFormatQuotaText(data, mode = 'rem') {
+        if (!data || (data.usedSec == null && data.remainingSec == null)) return '—';
+        const baseSec = (typeof data.baseSec === 'number' && data.baseSec > 0) ? data.baseSec : null;
+        const usedSec = (typeof data.usedSec === 'number') ? Math.max(0, data.usedSec) : (baseSec != null && typeof data.remainingSec === 'number' ? Math.max(0, baseSec - data.remainingSec) : null);
+        const remSec = (typeof data.remainingSec === 'number') ? Math.max(0, data.remainingSec) : (baseSec != null && usedSec != null ? Math.max(0, baseSec - usedSec) : null);
+        const overSec = Number(data.overquotaSec) || 0;
+
+        if (mode === 'ratio' && usedSec != null && baseSec != null) {
+            const uStr = _hfFormatMinutesNum(usedSec);
+            const bStr = _hfFormatMinutesNum(baseSec);
+            return `${uStr}/${bStr}м`;
+        }
+        if (mode === 'used' && usedSec != null) {
+            return '+' + _hfFormatMinutesNum(usedSec) + 'м';
+        }
+        if (remSec != null) {
+            if (remSec <= 0 && overSec > 0) {
+                return `0м (+${_hfFormatMinutesNum(overSec)}м)`;
+            }
+            return '-' + _hfFormatMinutesNum(remSec) + 'м';
+        }
+        if (usedSec != null) {
+            return '+' + _hfFormatMinutesNum(usedSec) + 'м';
+        }
+        return '—';
     }
 
     function _hfFormatCredits(usd) {
@@ -474,37 +501,64 @@
     }
 
     function _hfGetUsedColor(data) {
-        if (!data || typeof data.usedSec !== 'number') return '#9ca3af';
+        if (!data || (typeof data.usedSec !== 'number' && typeof data.remainingSec !== 'number')) return '#9ca3af';
         if (data.overquotaSec > 0) return '#ef4444';
-        if (data.baseSec && data.baseSec > 0) {
-            const pct = (data.usedSec / data.baseSec) * 100;
+        const baseSec = (typeof data.baseSec === 'number' && data.baseSec > 0) ? data.baseSec : null;
+        const usedSec = (typeof data.usedSec === 'number') ? data.usedSec : (baseSec != null ? Math.max(0, baseSec - data.remainingSec) : 0);
+        if (baseSec) {
+            const pct = (usedSec / baseSec) * 100;
             if (pct >= 90) return '#ef4444';
             if (pct >= 70) return '#f59e0b';
         }
         return '#10b981';
     }
 
+    function _hfCycleDisplayMode() {
+        const order = ['rem', 'used', 'ratio'];
+        const cur = (typeof config !== 'undefined' && config && config.hfQuotaDisplayMode) || 'rem';
+        const idx = order.indexOf(cur);
+        const next = order[(idx + 1) % order.length];
+        if (typeof Settings !== 'undefined' && Settings.set) {
+            Settings.set('hfQuotaDisplayMode', next);
+        } else if (typeof config !== 'undefined' && config) {
+            config.hfQuotaDisplayMode = next;
+        }
+        updateHfQuotaPill();
+        const data = hfGetCachedQuota();
+        const preview = _hfFormatQuotaText(data, next);
+        const labels = { rem: 'Остаток', used: 'Израсходовано', ratio: 'Из лимита' };
+        if (typeof showToast === 'function') {
+            showToast(`⏱ ${labels[next]}: ${preview}`);
+        }
+        return next;
+    }
+
     function renderHfQuotaHtml(data, cfg) {
         const isCompact = Boolean(cfg && cfg.grokPillsCompact);
         const sep = (cfg && cfg.grokQuotaSep != null) ? cfg.grokQuotaSep : ' · ';
-        const usedStr = _hfFormatUsedMinutes(data ? data.usedSec : null);
+        const mode = (cfg && cfg.hfQuotaDisplayMode) || 'rem';
+        const minStr = _hfFormatQuotaText(data, mode);
         const usedColor = _hfGetUsedColor(data);
         const creditsStr = data ? _hfFormatCredits(data.creditsUsd) : '';
         const isLeader = hfIsThisTabLeader();
 
-        const dotHtml = isLeader
-            ? `<span title="Эта вкладка сейчас считывает лимит" style="color:#10b981;font-size:9px;line-height:1;margin-right:2px;">●</span>`
-            : `<span title="Данные получены с другой вкладки (клик — сделать эту вкладку считывателем)" style="color:#6b7280;font-size:9px;line-height:1;margin-right:2px;">○</span>`;
+        const pinStyle = isLeader
+            ? 'display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:9999px;font-size:11px;line-height:1;cursor:pointer;margin-right:3px;background:rgba(16,185,129,0.22);border:1px solid #10b981;box-shadow:inset 0 2px 4px rgba(0,0,0,0.85),0 0 6px rgba(16,185,129,0.45);transform:translateY(1px) scale(0.95);transition:all 0.15s;'
+            : 'display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:9999px;font-size:11px;line-height:1;cursor:pointer;margin-right:3px;background:rgba(55,65,81,0.45);border:1px solid rgba(107,114,128,0.6);box-shadow:0 1px 2px rgba(0,0,0,0.6);opacity:0.65;filter:grayscale(0.75);transform:rotate(-40deg);transition:all 0.15s;';
+        const pinTitle = isLeader
+            ? '📌 Вколота: эта вкладка считывает лимит (клик — обновить сейчас)'
+            : '📌 Отпущена: данные с другой вкладки (клик — вколоть сюда и считывать здесь)';
+        const pinHtml = `<span data-hf-pin="1" title="${pinTitle}" style="${pinStyle}">📌</span>`;
 
         if (isCompact) {
-            let html = `${dotHtml}<span style="color:${usedColor};font-weight:700;">${_hfEsc(usedStr)}</span>`;
+            let html = `${pinHtml}<span style="color:${usedColor};font-weight:700;">${_hfEsc(minStr)}</span>`;
             if (creditsStr) {
                 html += `<span style="color:#6b7280;margin:0 2px;">${_hfEsc(sep)}</span><span style="color:#fbbf24;font-weight:700;">${_hfEsc(creditsStr)}</span>`;
             }
             return html;
         }
 
-        let html = `${dotHtml}<span style="color:${usedColor};font-weight:700;">${_hfEsc(usedStr)}</span>`;
+        let html = `${pinHtml}<span style="color:${usedColor};font-weight:700;">${_hfEsc(minStr)}</span>`;
         if (creditsStr) {
             html += `<span style="color:#6b7280;margin:0 2px;">${_hfEsc(sep)}</span><span style="color:#fbbf24;font-weight:700;">${_hfEsc(creditsStr)}</span>`;
         } else {
@@ -551,24 +605,38 @@
                 transition: border-color 0.15s, box-shadow 0.15s;
             `;
             _hfQuotaPillEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+            let _hfClickTimer = null;
             _hfQuotaPillEl.addEventListener('click', (e) => {
                 e.stopPropagation();
-                if (e.detail !== 1) return;
+                if (e.target && e.target.closest && e.target.closest('[data-hf-pin]')) {
+                    if (_hfClickTimer) { clearTimeout(_hfClickTimer); _hfClickTimer = null; }
+                    const switched = !hfIsThisTabLeader() && _hfCanThisTabRead();
+                    if (switched) {
+                        _hfClaimLeadership(true);
+                        _hfRestartLeaderPoll();
+                    }
+                    hfFetchQuotaOnce({ fetchBillingHtml: isHfBillingPage(), force: true }).then(() => {
+                        showToast(switched ? '📌 Кнопка вколота: эта вкладка считывает квоту HF' : '✓ Квота Hugging Face обновлена');
+                        updateHfQuotaPill();
+                    }).catch(() => {
+                        showToast('⚠️ Не удалось обновить квоту HF');
+                    });
+                    return;
+                }
                 if (e.shiftKey || e.ctrlKey) {
+                    if (_hfClickTimer) { clearTimeout(_hfClickTimer); _hfClickTimer = null; }
                     window.open('https://huggingface.co/settings/billing', '_blank', 'noopener');
                     return;
                 }
-                const switched = !hfIsThisTabLeader() && _hfCanThisTabRead();
-                if (switched) {
-                    _hfClaimLeadership(true);
-                    _hfRestartLeaderPoll();
+                if (e.detail >= 2) {
+                    if (_hfClickTimer) { clearTimeout(_hfClickTimer); _hfClickTimer = null; }
+                    return;
                 }
-                hfFetchQuotaOnce({ fetchBillingHtml: isHfBillingPage(), force: true }).then(() => {
-                    showToast(switched ? '📡 Эта вкладка назначена считывателем квоты HF' : '✓ Квота Hugging Face обновлена');
-                    updateHfQuotaPill();
-                }).catch(() => {
-                    showToast('⚠️ Не удалось обновить квоту HF');
-                });
+                if (_hfClickTimer) clearTimeout(_hfClickTimer);
+                _hfClickTimer = setTimeout(() => {
+                    _hfClickTimer = null;
+                    _hfCycleDisplayMode();
+                }, 220);
             });
             if (wrap.firstChild) wrap.insertBefore(_hfQuotaPillEl, wrap.firstChild);
             else wrap.appendChild(_hfQuotaPillEl);
@@ -579,22 +647,25 @@
 
         const isLeader = hfIsThisTabLeader();
         const leader = _hfReadLeader();
-        const usedStr = _hfFormatUsedMinutes(data ? data.usedSec : null);
-        const remMin = (data && typeof data.remainingSec === 'number') ? `${(data.remainingSec / 60).toFixed(1)}м` : '—';
-        const baseMin = (data && typeof data.baseSec === 'number') ? `${Math.round(data.baseSec / 60)}м` : '—';
+        const usedNum = _hfFormatMinutesNum(data ? data.usedSec : null);
+        const remNum = _hfFormatMinutesNum(data ? data.remainingSec : null);
+        const baseNum = _hfFormatMinutesNum(data ? data.baseSec : null);
+        const usedStr = usedNum != null ? `+${usedNum}м` : '—';
+        const remStr = remNum != null ? `-${remNum}м` : '—';
+        const baseMin = baseNum != null ? `${baseNum}м` : '—';
         const creditsStr = (data && data.creditsUsd != null) ? _hfFormatCredits(data.creditsUsd) : 'не считано (откройте billing)';
         const ageStr = (data && data.updatedAt) ? new Date(data.updatedAt).toLocaleTimeString() : '—';
         const roleStr = isLeader
-            ? (isHfBillingPage() ? 'активный считыватель (Billing)' : 'активный считыватель (API)')
+            ? (isHfBillingPage() ? '📌 вколота (Billing)' : '📌 вколота (API)')
             : (leader && _hfIsLeaderAlive(leader) ? `только вывод (читает ${leader.isBilling ? 'Billing' : 'другая вкладка'})` : 'ожидание считывателя');
 
-        let tip = `ZeroGPU использовано: ${usedStr} (лимит ${baseMin}, осталось ${remMin})`;
-        if (data && data.overquotaSec > 0) tip += `\nСверх квоты (из credits): ${Math.round(data.overquotaSec / 60)}м`;
+        let tip = `ZeroGPU: осталось ${remStr} · израсходовано ${usedStr} (лимит ${baseMin})`;
+        if (data && data.overquotaSec > 0) tip += `\nСверх квоты (из credits): +${_hfFormatMinutesNum(data.overquotaSec)}м`;
         tip += `\nCredits: ${creditsStr}`;
         if (data && data.resetsAt) tip += `\nСброс квоты: ${new Date(data.resetsAt).toLocaleString()}`;
-        tip += `\nРежим вкладки: ${roleStr}`;
+        tip += `\nСчитыватель: ${roleStr}`;
         tip += `\nОбновлено: ${ageStr}`;
-        tip += `\n(Клик — сделать считывателем и обновить · Ctrl+клик — открыть Billing · 2x клик — компактный вид)`;
+        tip += `\n(Клик по цифре — -остаток / +прошло / из 40м · Клик по 📌 — вколоть/обновить · 2x клик — компактный вид · Ctrl+клик — Billing)`;
         _hfQuotaPillEl.title = tip;
 
         if (typeof window.checkMossadPillsWrapVisibility === 'function') {
