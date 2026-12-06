@@ -133,9 +133,13 @@
         btnTogglePills.id = 'mossad-btn-toggle-pills';
         btnTogglePills.textContent = _pillsHidden ? '▶' : '◀';
         btnTogglePills.title = 'Скрыть / показать верхние плашки (квота, история, слушатель)';
-        btnTogglePills.style.cssText = `background: transparent; border: none; color: #6b7280; cursor: pointer; font-size: 10px; padding: 2px 4px; line-height: 1; transition: color 0.2s;`;
-        btnTogglePills.onmouseenter = () => { btnTogglePills.style.color = '#38bdf8'; };
-        btnTogglePills.onmouseleave = () => { btnTogglePills.style.color = '#6b7280'; };
+        const syncTogglePillsStyle = (hover = false) => {
+            btnTogglePills.textContent = _pillsHidden ? '▶' : '◀';
+            btnTogglePills.style.cssText = `background: ${_pillsHidden ? 'rgba(37,99,235,0.34)' : 'rgba(30,58,138,0.28)'}; border: 1px solid ${hover || _pillsHidden ? 'rgba(56,189,248,0.75)' : 'rgba(147,197,253,0.45)'}; border-radius: 9999px; color: ${hover ? '#38bdf8' : '#93c5fd'}; cursor: pointer; font-size: 10px; width: 20px; height: 20px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: none; line-height: 1; transition: all 0.2s;`;
+        };
+        syncTogglePillsStyle(false);
+        btnTogglePills.onmouseenter = () => syncTogglePillsStyle(true);
+        btnTogglePills.onmouseleave = () => syncTogglePillsStyle(false);
         window.mossadShowPillsIfHidden = function() {
             const hfActive = (typeof isHfQuotaHost === 'function' && isHfQuotaHost()) && (!config || config.hfQuotaEnabled !== false);
             if (typeof config !== 'undefined' && config && config.checkHistory === false && rootDomain !== 'grok.com' && !hfActive) return;
@@ -143,7 +147,9 @@
             _pillsHidden = false;
             if (typeof mossadSetPillsHidden === 'function') mossadSetPillsHidden(false);
             else sessionStorage.setItem('mossad_grok_pills_hidden', 'false');
-            btnTogglePills.textContent = '◀';
+            syncTogglePillsStyle(false);
+            const cbWVis = panel ? panel.querySelector('#mossad-cb-widgets-vis') : null;
+            if (cbWVis) cbWVis.checked = true;
             if (typeof window.checkMossadPillsWrapVisibility === 'function') {
                 window.checkMossadPillsWrapVisibility();
             } else {
@@ -157,7 +163,7 @@
             _pillsHidden = !_pillsHidden;
             if (typeof mossadSetPillsHidden === 'function') mossadSetPillsHidden(_pillsHidden);
             else sessionStorage.setItem('mossad_grok_pills_hidden', _pillsHidden ? 'true' : 'false');
-            btnTogglePills.textContent = _pillsHidden ? '▶' : '◀';
+            syncTogglePillsStyle(false);
             const cbWVis = panel ? panel.querySelector('#mossad-cb-widgets-vis') : null;
             if (cbWVis) cbWVis.checked = !_pillsHidden;
             if (typeof window.checkMossadPillsWrapVisibility === 'function') {
@@ -643,6 +649,7 @@
                 showToast(`⭳ Скачивание: ${config.downloadType}`);
             }
             Settings.save();
+            if (window.MOSSAD_ENGINES?.huggingface?.syncConfig) window.MOSSAD_ENGINES.huggingface.syncConfig();
             window.updateSlideshowHud();
         };
 
@@ -699,6 +706,7 @@
                 showToast(`📹 Видео: ${config.videoDuration} с`);
             }
             Settings.save();
+            if (window.MOSSAD_ENGINES?.huggingface?.syncConfig) window.MOSSAD_ENGINES.huggingface.syncConfig();
             window.updateSlideshowHud();
         };
 
@@ -718,6 +726,7 @@
                 showToast(`🖼 Фото: ${config.photoDuration} с`);
             }
             Settings.save();
+            if (window.MOSSAD_ENGINES?.huggingface?.syncConfig) window.MOSSAD_ENGINES.huggingface.syncConfig();
             window.updateSlideshowHud();
         };
 
@@ -737,6 +746,7 @@
                 showToast(`⏸ Пауза: ${config.pauseDuration} с`);
             }
             Settings.save();
+            if (window.MOSSAD_ENGINES?.huggingface?.syncConfig) window.MOSSAD_ENGINES.huggingface.syncConfig();
             window.updateSlideshowHud();
         };
 
@@ -1139,6 +1149,7 @@
                     else if (dt === 'video') next = 'all';
                     else next = 'photo';
                     Settings.set('downloadType', next);
+                    if (window.MOSSAD_ENGINES?.huggingface?.syncConfig) window.MOSSAD_ENGINES.huggingface.syncConfig();
                     updateDlButtonsUI();
                     if (typeof window.updateSlideshowHud === 'function') window.updateSlideshowHud();
                     showToast(`📷 Скачивание фото: ${next === 'photo' || next === 'all' ? 'ВКЛ' : 'ВЫКЛ'}`);
@@ -1153,6 +1164,7 @@
                     else if (dt === 'photo') next = 'all';
                     else next = 'video';
                     Settings.set('downloadType', next);
+                    if (window.MOSSAD_ENGINES?.huggingface?.syncConfig) window.MOSSAD_ENGINES.huggingface.syncConfig();
                     updateDlButtonsUI();
                     if (typeof window.updateSlideshowHud === 'function') window.updateSlideshowHud();
                     showToast(`🎬 Скачивание видео: ${next === 'video' || next === 'all' ? 'ВКЛ' : 'ВЫКЛ'}`);
@@ -1165,6 +1177,7 @@
                 selHfAutoSave.onchange = (e) => {
                     const val = e.target.value;
                     Settings.set('hfAutoSave', val);
+                    if (window.MOSSAD_ENGINES?.huggingface?.syncConfig) window.MOSSAD_ENGINES.huggingface.syncConfig();
                     if (val === 'space') {
                         if (window.MOSSAD_ENGINES?.huggingface?.setSpaceAutoSave) {
                             window.MOSSAD_ENGINES.huggingface.setSpaceAutoSave(true);

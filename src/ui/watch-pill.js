@@ -13,12 +13,19 @@
 
         let _lastHref = '';
         let _lastMediaUrl = '';
+        let _lastHfStateKey = '';
+        let _hfDupConfirmUntil = 0;
+        let _hfDupConfirmTimer = null;
         let _checkToken = 0;
         let _currentState = 'off'; // 'off' | 'loading' | 'new' | 'downloaded'
         let _currentRecord = null;
         let _matchedPrefix = null;
         let _infoOpen = false;
         let _pollTimer = null;
+
+        function isHuggingFaceHost() {
+            return hostname.includes('huggingface.co') || hostname.includes('hf.space');
+        }
 
         function isCheckHistoryEnabled() {
             return !(typeof config !== 'undefined' && config && config.checkHistory === false);
@@ -52,6 +59,31 @@
                         return { url: pm.urls[0], postUrl: pm.postUrl || location.href, type: pm.type || null };
                     }
                     return null;
+                }
+                if (isHuggingFaceHost() && window.MOSSAD_ENGINES?.huggingface) {
+                    const hf = window.MOSSAD_ENGINES.huggingface;
+                    if (window.top === window.self && hostname.includes('huggingface.co') && hf.getIframeMediaState) {
+                        const im = hf.getIframeMediaState();
+                        if (im) return im;
+                        hf.pingIframeMedia?.();
+                        return null;
+                    }
+                    if (hf.isGradioGenerating && hf.isGradioGenerating()) {
+                        return { url: '', postUrl: location.href, type: null, downloaded: false, generating: true, contentHash: '', sig: '' };
+                    }
+                    const hm = hf.findMedia ? hf.findMedia({ allowInput: false }) : null;
+                    if (hm && hm.urls && hm.urls.length) {
+                        return {
+                            url: hm.urls[0],
+                            postUrl: hm.postUrl || location.href,
+                            type: hm.type || null,
+                            downloaded: Boolean(hf.isMediaDownloaded && hf.isMediaDownloaded(hm)),
+                            generating: false,
+                            contentHash: hf.getMediaContentHash ? (hf.getMediaContentHash(hm) || '') : '',
+                            sig: hf.getMediaSignature ? (hf.getMediaSignature(hm) || '') : ''
+                        };
+                    }
+                    return { url: '', postUrl: location.href, type: null, downloaded: false, generating: false, contentHash: '', sig: '' };
                 }
                 if (typeof findMediaForDownload === 'function') {
                     const m = findMediaForDownload();
@@ -264,11 +296,23 @@
             _statusEl.style.display = 'inline-flex';
 
             if (_currentState === 'loading') {
-                _statusEl.innerHTML = '<span style="color:#fbbf24; font-weight:700; font-size:12px;" title="Вычисляется хэш...">?</span>';
+                const loadTitle = (_currentRecord && _currentRecord.hfGenerating)
+                    ? 'Идёт генерация…'
+                    : (_currentRecord && _currentRecord.hfEmpty)
+                        ? 'Выход пуст — ожидается результат генерации'
+                        : 'Вычисляется хэш...';
+                _statusEl.innerHTML = `<span style="color:#fbbf24; font-weight:700; font-size:12px;" title="${loadTitle}">?</span>`;
                 _statusEl.style.cursor = 'default';
                 _infoCardEl.style.display = 'none';
             } else if (_currentState === 'downloaded') {
-                _statusEl.innerHTML = '<span style="color:#10b981; font-weight:800; font-size:14px; line-height:1;" title="Уже скачивался (клик — дата и имя файла)">✓</span>';
+                if (_currentRecord && _currentRecord.hfTabOnly && Date.now() < _hfDupConfirmUntil) {
+                    _statusEl.innerHTML = '<span style="background:rgba(217,119,6,0.28); border:1px solid #f59e0b; color:#fde68a; font-weight:700; font-size:10px; padding:1px 6px; border-radius:9999px; display:inline-flex; align-items:center; gap:3px;" title="Уже скачан в этой вкладке — нажмите ещё раз для повторного скачивания">✓ ⚠️ Качать?</span>';
+                } else {
+                    const okTitle = (_currentRecord && _currentRecord.hfTabOnly)
+                        ? 'Результат уже скачан в этой вкладке (клик — скачать повторно с предупреждением)'
+                        : 'Уже скачивался (клик — дата и имя файла)';
+                    _statusEl.innerHTML = `<span style="color:#10b981; font-weight:800; font-size:14px; line-height:1;" title="${okTitle}">✓</span>`;
+                }
                 _statusEl.style.cursor = 'pointer';
                 if (_infoOpen && _currentRecord) {
                     if (_editPopoverEl) {
@@ -314,7 +358,42 @@
 
             const media = await resolveCurrentMediaUrl();
             if (isPillsHidden() || window._mossadPaused) return;
-            const mediaUrl = media ? media.url : '';
+            const isHf = isHuggingFaceHost();
+            const mediaUrl = media ? (media.url || '') : '';
+            const hfStateKey = isHf
+                ? (media ? `${mediaUrl}|${media.generating ? 1 : 0}|${media.downloaded ? 1 : 0}|${media.contentHash || ''}|${media.sig || ''}` : 'empty')
+                : '';
+
+            if (isHf) {
+                if (!force && href === _lastHref && hfStateKey === _lastHfStateKey) return;
+                _lastHref = href;
+                _lastMediaUrl = mediaUrl;
+                _lastHfStateKey = hfStateKey;
+                _checkToken++;
+                _infoOpen = false;
+                if (!media || media.generating || !mediaUrl) {
+                    _hfDupConfirmUntil = 0;
+                    _currentState = 'loading';
+                    _currentRecord = (media && media.generating) ? { hfGenerating: true } : { hfEmpty: true };
+                } else if (media.downloaded) {
+                    _currentState = 'downloaded';
+                    _currentRecord = {
+                        filename: (mediaUrl.split('/').pop() || 'hf_output').split('?')[0],
+                        url: mediaUrl,
+                        postUrl: media.postUrl || href,
+                        date: 'в этой вкладке',
+                        hfTabOnly: true,
+                        type: media.type || 'image'
+                    };
+                } else {
+                    _hfDupConfirmUntil = 0;
+                    _currentState = 'new';
+                    _currentRecord = null;
+                }
+                renderPill();
+                return;
+            }
+
             if (!force && href === _lastHref && mediaUrl === _lastMediaUrl) return;
 
             _lastHref = href;
@@ -400,6 +479,26 @@
             _statusEl.onclick = (e) => {
                 e.stopPropagation();
                 if (_currentState === 'downloaded' && _currentRecord) {
+                    if (_currentRecord.hfTabOnly) {
+                        if (Date.now() < _hfDupConfirmUntil) {
+                            _hfDupConfirmUntil = 0;
+                            if (_hfDupConfirmTimer) { clearTimeout(_hfDupConfirmTimer); _hfDupConfirmTimer = null; }
+                            renderPill();
+                            if (typeof triggerDownload === 'function') triggerDownload(true);
+                        } else {
+                            _hfDupConfirmUntil = Date.now() + 4500;
+                            renderPill();
+                            if (typeof showToast === 'function') {
+                                showToast('⚠️ Этот результат уже скачан в этой вкладке — нажмите ещё раз для повторного скачивания', false, 4000);
+                            }
+                            if (_hfDupConfirmTimer) clearTimeout(_hfDupConfirmTimer);
+                            _hfDupConfirmTimer = setTimeout(() => {
+                                _hfDupConfirmUntil = 0;
+                                renderPill();
+                            }, 4600);
+                        }
+                        return;
+                    }
                     _infoOpen = !_infoOpen;
                     renderPill();
                 } else if (_currentState === 'new' && typeof triggerDownload === 'function') {

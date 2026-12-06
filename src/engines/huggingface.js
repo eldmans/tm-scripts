@@ -14,6 +14,89 @@
         let _downloadedSignatures = new Set();
         let _autoSaveTimer = null;
         let _isWaitingForGeneration = false;
+        let _topConfigOverride = null;
+        let _preGenSnapshot = null;
+        let _sawOutputMissingDuringCycle = false;
+
+        function readTopHfSiteConfig() {
+            if (!isIframeHfSpace() || typeof GM_getValue !== 'function') return null;
+            try {
+                const raw = GM_getValue('mossad_site_huggingface_co_config', '');
+                if (raw && typeof raw === 'string') return JSON.parse(raw);
+            } catch (_) {}
+            return null;
+        }
+
+        function getEffectiveDownloadType() {
+            if (isIframeHfSpace()) {
+                if (_topConfigOverride && _topConfigOverride.downloadType !== undefined) {
+                    return _topConfigOverride.downloadType || 'none';
+                }
+                const topCfg = readTopHfSiteConfig();
+                if (topCfg && topCfg.downloadType !== undefined) {
+                    return topCfg.downloadType || 'none';
+                }
+            }
+            return (typeof config !== 'undefined' && config && config.downloadType) ? config.downloadType : 'none';
+        }
+
+        function isDownloadTypeAllowed(media) {
+            if (!media) return false;
+            const dt = getEffectiveDownloadType();
+            if (dt === 'none') return false;
+            const isVid = media.type === 'video';
+            if (dt === 'video') return isVid;
+            if (dt === 'photo') return !isVid;
+            return true;
+        }
+
+        function resetTabDownloadTracking() {
+            _lastDownloadedSrc = null;
+            _downloadedUrls.clear();
+            _downloadedContentHashes.clear();
+            _downloadedSignatures.clear();
+        }
+
+        function capturePreGenSnapshot() {
+            if (_preGenSnapshot) return;
+            const cur = findMedia({ allowInput: false });
+            _preGenSnapshot = cur ? {
+                el: cur.element || null,
+                src: (cur.urls && cur.urls[0]) || '',
+                ch: getMediaContentHash(cur) || ''
+            } : { el: null, src: '', ch: '' };
+        }
+
+        function checkAndResetForNewOutput(curMedia) {
+            if (!curMedia) {
+                _sawOutputMissingDuringCycle = true;
+                return false;
+            }
+            const src = (curMedia.urls && curMedia.urls[0]) || '';
+            const ch = getMediaContentHash(curMedia) || '';
+            const el = curMedia.element || null;
+
+            if (_preGenSnapshot) {
+                const isNew = !_preGenSnapshot.el
+                    || el !== _preGenSnapshot.el
+                    || (src && src !== _preGenSnapshot.src)
+                    || (ch && _preGenSnapshot.ch && ch !== _preGenSnapshot.ch);
+                if (isNew) {
+                    resetTabDownloadTracking();
+                    _preGenSnapshot = null;
+                    _sawOutputMissingDuringCycle = false;
+                    return true;
+                }
+                if (!isGradioGenerating()) {
+                    _preGenSnapshot = null;
+                }
+            } else if (_sawOutputMissingDuringCycle) {
+                resetTabDownloadTracking();
+                _sawOutputMissingDuringCycle = false;
+                return true;
+            }
+            return false;
+        }
 
         function getMediaContentHash(media) {
             if (!media) return null;
@@ -76,7 +159,12 @@
             }
             const sig = getMediaSignature(media);
             if (sig) _downloadedSignatures.add(sig);
-            notifyTopMediaState();
+            notifyTopMediaState(true);
+            try {
+                if (window.top === window.self) {
+                    window.dispatchEvent(new CustomEvent('mossad:hf-iframe-media'));
+                }
+            } catch (_) {}
         }
 
         function isMediaDownloaded(media) {
@@ -401,6 +489,7 @@
             if (!isSupported()) return null;
             if (hasCrossOriginHfIframe()) return null;
             const allowInput = options.allowInput !== undefined ? options.allowInput : Boolean(config && config.hfDownloadInput);
+            const onlyType = options.onlyType || null; // 'photo' | 'video' | null
 
             const docRoots = [document];
             try {
@@ -415,7 +504,7 @@
 
             for (const doc of docRoots) {
                 // 1. Проверяем видео в Gradio / Streamlit (только видимые)
-                const videos = Array.from(doc.querySelectorAll('.output-video video, #output-video-container video, .modern-out-video, .gradio-video video, div[data-testid="video"] video, video'));
+                const videos = (onlyType === 'photo') ? [] : Array.from(doc.querySelectorAll('.output-video video, #output-video-container video, .modern-out-video, .gradio-video video, div[data-testid="video"] video, video'));
                 for (const v of videos) {
                     if (!isElementVisible(v) || isExcludedGradioElement(v)) continue;
                     const src = v.src || (v.querySelector('source') && v.querySelector('source').src) || v.currentSrc;
@@ -450,6 +539,8 @@
                     if (isSvgMedia(href) || isSvgMedia(dlAttr)) continue;
                     if (href && (href.startsWith('http') || href.startsWith('blob:'))) {
                         const isVid = /\.(mp4|webm)(\?|$)/i.test(href) || /\.(mp4|webm)$/i.test(dlAttr);
+                        if (onlyType === 'photo' && isVid) continue;
+                        if (onlyType === 'video' && !isVid) continue;
                         const isInput = isInputMediaElement(a);
                         const block = getGradioBlock(a);
                         const previewEl = block
@@ -476,7 +567,7 @@
                 }
 
                 // 3. Выходные изображения Gradio 4/5/6 / Streamlit (строго видимые, без входной галереи впереди)
-                const imgSelectors = [
+                const imgSelectors = (onlyType === 'video') ? [] : [
                     '.output-image img',
                     '#output-image-container img',
                     '.modern-out-img',
@@ -522,7 +613,7 @@
                 }
 
                 // 4. Fallback: крупное видимое растровое изображение
-                const allImgs = Array.from(doc.querySelectorAll('img')).filter(i => {
+                const allImgs = (onlyType === 'video') ? [] : Array.from(doc.querySelectorAll('img')).filter(i => {
                     if (!isElementVisible(i) || isExcludedGradioElement(i)) return false;
                     if (i.naturalWidth < 200 && i.offsetWidth < 200) return false;
                     const src = i.currentSrc || i.src || '';
@@ -618,22 +709,68 @@
         function notifyTopMediaState(force = false) {
             if (!isIframeHfSpace()) return;
             let summary = null;
+            const generating = isGradioGenerating();
             try {
-                const m = findMedia();
-                if (m && m.urls && m.urls.length) {
+                if (generating) {
+                    capturePreGenSnapshot();
                     summary = {
-                        url: m.urls[0],
-                        postUrl: m.postUrl || location.href,
-                        type: m.type || null
+                        url: '',
+                        postUrl: location.href,
+                        type: null,
+                        downloaded: false,
+                        generating: true,
+                        contentHash: '',
+                        sig: ''
                     };
+                } else {
+                    const m = findMedia({ allowInput: false });
+                    if (m && m.urls && m.urls.length) {
+                        checkAndResetForNewOutput(m);
+                        const ch = getMediaContentHash(m) || '';
+                        const sig = getMediaSignature(m) || '';
+                        summary = {
+                            url: m.urls[0],
+                            postUrl: m.postUrl || location.href,
+                            type: m.type || null,
+                            downloaded: Boolean(isMediaDownloaded(m)),
+                            generating: false,
+                            contentHash: ch,
+                            sig
+                        };
+                    } else {
+                        _sawOutputMissingDuringCycle = true;
+                        summary = {
+                            url: '',
+                            postUrl: location.href,
+                            type: null,
+                            downloaded: false,
+                            generating: false,
+                            contentHash: '',
+                            sig: ''
+                        };
+                    }
                 }
             } catch (_) {}
-            const key = summary ? `${summary.url}|${summary.type || ''}` : '';
+            const key = summary
+                ? `${summary.url}|${summary.type || ''}|${summary.downloaded ? 1 : 0}|${summary.generating ? 1 : 0}|${summary.contentHash || ''}|${summary.sig || ''}`
+                : '';
             if (!force && key === _lastSentMediaKey) return;
             _lastSentMediaKey = key;
             try {
                 window.top.postMessage({ type: 'MOSSAD_HF_MEDIA', media: summary }, '*');
             } catch (_) {}
+        }
+
+        function syncConfigToIframes() {
+            if (!isTopHfHost()) return false;
+            return postToHfIframes({
+                type: 'MOSSAD_HF_SET_CONFIG',
+                config: {
+                    downloadType: (typeof config !== 'undefined' && config && config.downloadType) ? config.downloadType : 'none',
+                    hfAutoSave: (typeof config !== 'undefined' && config && config.hfAutoSave) ? config.hfAutoSave : 'off',
+                    hfWarnUnsaved: !(typeof config !== 'undefined' && config && config.hfWarnUnsaved === false)
+                }
+            });
         }
 
         function delegateDownloadToIframe(bypassDuplicateCheck = false, duplicateRecord = null) {
@@ -695,7 +832,15 @@
          * Проверка включен ли режим автосохранения
          */
         function isAutoSaveEnabled() {
-            const mode = config.hfAutoSave || 'off';
+            let mode = (typeof config !== 'undefined' && config && config.hfAutoSave) || 'off';
+            if (isIframeHfSpace()) {
+                if (_topConfigOverride && _topConfigOverride.hfAutoSave !== undefined) {
+                    mode = _topConfigOverride.hfAutoSave || 'off';
+                } else {
+                    const topCfg = readTopHfSiteConfig();
+                    if (topCfg && topCfg.hfAutoSave !== undefined) mode = topCfg.hfAutoSave || 'off';
+                }
+            }
             if (mode === 'always') return true;
             if (mode === 'page') return true;
             if (mode === 'space') {
@@ -757,9 +902,18 @@
                 if (window._mossadPaused) return;
                 checkCount++;
                 const isGenerating = isGradioGenerating();
-                if (isGenerating) sawGenerating = true;
+                if (isGenerating) {
+                    sawGenerating = true;
+                    capturePreGenSnapshot();
+                    if (isIframeHfSpace()) notifyTopMediaState();
+                }
 
-                const curMedia = findMedia({ allowInput: false });
+                const dt = getEffectiveDownloadType();
+                const onlyType = (dt === 'photo' || dt === 'video') ? dt : null;
+                const curMedia = (onlyType ? findMedia({ allowInput: false, onlyType }) : null) || findMedia({ allowInput: false });
+                if (!curMedia) _sawOutputMissingDuringCycle = true;
+                if (!isGenerating && curMedia) checkAndResetForNewOutput(curMedia);
+
                 const curSrc = curMedia && curMedia.urls ? curMedia.urls[0] : null;
                 const curHash = curMedia ? getMediaContentHash(curMedia) : null;
 
@@ -773,10 +927,14 @@
                     clearInterval(_autoSaveTimer);
                     _autoSaveTimer = null;
                     _isWaitingForGeneration = false;
-                    markMediaDownloaded(curMedia);
+                    if (!isDownloadTypeAllowed(curMedia)) {
+                        notifyTopMediaState(true);
+                        showToast(`⏭ HF Авто-DL: ${curMedia.type === 'video' ? 'видео' : 'фото'} отключено в СКАЧИВАНИЯ`, false, 3000);
+                        return;
+                    }
                     showToast('🎉 Генерация завершена! HF Авто-DL...');
-                    // v1.4.34: bypassDuplicateCheck = false, чтобы уважалась настройка «Проверять историю скачиваний» (checkHistory)
-                    triggerDownload(false, null, null, curMedia);
+                    // Передаём bypassDuplicateCheck = true: факт нового результата в этой вкладке уже проверен через !isMediaDownloaded(curMedia)
+                    triggerDownload(true, null, null, curMedia);
                     return;
                 }
 
@@ -1014,10 +1172,12 @@
                     return;
                 }
 
-                if (isAutoSaveEnabled()) {
-                    setTimeout(() => startWatcher(), 200);
-                }
-            }, true);
+                    capturePreGenSnapshot();
+                    if (isAutoSaveEnabled()) {
+                        setTimeout(() => startWatcher(), 200);
+                    }
+                    if (isIframeHfSpace()) setTimeout(() => notifyTopMediaState(true), 60);
+                }, true);
 
             // 2. Нажатия клавиш: слэш (\) для навигации, Enter для генерации с защитой, Ctrl+Shift+Enter для прямого пуска
             document.addEventListener('keydown', (e) => {
@@ -1059,9 +1219,11 @@
                             });
                             return;
                         }
+                        capturePreGenSnapshot();
                         if (isAutoSaveEnabled()) {
                             setTimeout(() => startWatcher(), 300);
                         }
+                        if (isIframeHfSpace()) setTimeout(() => notifyTopMediaState(true), 60);
                     }
                 }
             }, true);
@@ -1097,6 +1259,10 @@
                     if (typeof window.mossadSetHfBridgeReady === 'function') window.mossadSetHfBridgeReady();
                     if (d.type === 'MOSSAD_HF_PING') {
                         notifyTopMediaState(true);
+                    } else if (d.type === 'MOSSAD_HF_SET_CONFIG') {
+                        if (d.config && typeof d.config === 'object') {
+                            _topConfigOverride = d.config;
+                        }
                     } else if (d.type === 'MOSSAD_HF_GENERATE') {
                         triggerGenerate();
                     } else if (d.type === 'MOSSAD_HF_DOWNLOAD') {
@@ -1116,6 +1282,7 @@
                     } else if (d.type === 'MOSSAD_HF_HIDE_TOAST') {
                         if (typeof hideToast === 'function') hideToast();
                     } else if (d.type === 'MOSSAD_HF_IFRAME_HELLO') {
+                        syncConfigToIframes();
                         pingIframeMedia();
                     } else if (d.type === 'MOSSAD_HF_UI_CMD') {
                         if (d.cmd === 'help') {
@@ -1186,6 +1353,13 @@
             delegateDownloadToIframe,
             getIframeMediaState,
             pingIframeMedia,
+            syncConfig: syncConfigToIframes,
+            markMediaDownloaded,
+            isMediaDownloaded,
+            isDownloadTypeAllowed,
+            isGradioGenerating,
+            getMediaContentHash,
+            getMediaSignature,
             startWatcher,
             isAutoSaveEnabled,
             init: initAutoDlListeners

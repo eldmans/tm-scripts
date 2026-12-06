@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.69
+// @version      1.4.70
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (window.top === window.self && typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.69';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.70';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -13357,6 +13357,82 @@ let _downloadedContentHashes = new Set();
 let _downloadedSignatures = new Set();
 let _autoSaveTimer = null;
 let _isWaitingForGeneration = false;
+let _topConfigOverride = null;
+let _preGenSnapshot = null;
+let _sawOutputMissingDuringCycle = false;
+function readTopHfSiteConfig() {
+if (!isIframeHfSpace() || typeof GM_getValue !== 'function') return null;
+try {
+const raw = GM_getValue('mossad_site_huggingface_co_config', '');
+if (raw && typeof raw === 'string') return JSON.parse(raw);
+} catch (_) {}
+return null;
+}
+function getEffectiveDownloadType() {
+if (isIframeHfSpace()) {
+if (_topConfigOverride && _topConfigOverride.downloadType !== undefined) {
+return _topConfigOverride.downloadType || 'none';
+}
+const topCfg = readTopHfSiteConfig();
+if (topCfg && topCfg.downloadType !== undefined) {
+return topCfg.downloadType || 'none';
+}
+}
+return (typeof config !== 'undefined' && config && config.downloadType) ? config.downloadType : 'none';
+}
+function isDownloadTypeAllowed(media) {
+if (!media) return false;
+const dt = getEffectiveDownloadType();
+if (dt === 'none') return false;
+const isVid = media.type === 'video';
+if (dt === 'video') return isVid;
+if (dt === 'photo') return !isVid;
+return true;
+}
+function resetTabDownloadTracking() {
+_lastDownloadedSrc = null;
+_downloadedUrls.clear();
+_downloadedContentHashes.clear();
+_downloadedSignatures.clear();
+}
+function capturePreGenSnapshot() {
+if (_preGenSnapshot) return;
+const cur = findMedia({ allowInput: false });
+_preGenSnapshot = cur ? {
+el: cur.element || null,
+src: (cur.urls && cur.urls[0]) || '',
+ch: getMediaContentHash(cur) || ''
+} : { el: null, src: '', ch: '' };
+}
+function checkAndResetForNewOutput(curMedia) {
+if (!curMedia) {
+_sawOutputMissingDuringCycle = true;
+return false;
+}
+const src = (curMedia.urls && curMedia.urls[0]) || '';
+const ch = getMediaContentHash(curMedia) || '';
+const el = curMedia.element || null;
+if (_preGenSnapshot) {
+const isNew = !_preGenSnapshot.el
+|| el !== _preGenSnapshot.el
+|| (src && src !== _preGenSnapshot.src)
+|| (ch && _preGenSnapshot.ch && ch !== _preGenSnapshot.ch);
+if (isNew) {
+resetTabDownloadTracking();
+_preGenSnapshot = null;
+_sawOutputMissingDuringCycle = false;
+return true;
+}
+if (!isGradioGenerating()) {
+_preGenSnapshot = null;
+}
+} else if (_sawOutputMissingDuringCycle) {
+resetTabDownloadTracking();
+_sawOutputMissingDuringCycle = false;
+return true;
+}
+return false;
+}
 function getMediaContentHash(media) {
 if (!media) return null;
 const el = media.element;
@@ -13415,7 +13491,12 @@ if (ch) media.element.dataset.mossadHash = ch;
 }
 const sig = getMediaSignature(media);
 if (sig) _downloadedSignatures.add(sig);
-notifyTopMediaState();
+notifyTopMediaState(true);
+try {
+if (window.top === window.self) {
+window.dispatchEvent(new CustomEvent('mossad:hf-iframe-media'));
+}
+} catch (_) {}
 }
 function isMediaDownloaded(media) {
 if (!media) return true;
@@ -13680,6 +13761,7 @@ function findMedia(options = {}) {
 if (!isSupported()) return null;
 if (hasCrossOriginHfIframe()) return null;
 const allowInput = options.allowInput !== undefined ? options.allowInput : Boolean(config && config.hfDownloadInput);
+const onlyType = options.onlyType || null;
 const docRoots = [document];
 try {
 document.querySelectorAll('iframe').forEach(f => {
@@ -13690,7 +13772,7 @@ if (f.contentDocument && f.contentDocument.body) docRoots.push(f.contentDocument
 } catch (_) {}
 let foundInputMedia = null;
 for (const doc of docRoots) {
-const videos = Array.from(doc.querySelectorAll('.output-video video, #output-video-container video, .modern-out-video, .gradio-video video, div[data-testid="video"] video, video'));
+const videos = (onlyType === 'photo') ? [] : Array.from(doc.querySelectorAll('.output-video video, #output-video-container video, .modern-out-video, .gradio-video video, div[data-testid="video"] video, video'));
 for (const v of videos) {
 if (!isElementVisible(v) || isExcludedGradioElement(v)) continue;
 const src = v.src || (v.querySelector('source') && v.querySelector('source').src) || v.currentSrc;
@@ -13723,6 +13805,8 @@ const dlAttr = a.getAttribute('download') || '';
 if (isSvgMedia(href) || isSvgMedia(dlAttr)) continue;
 if (href && (href.startsWith('http') || href.startsWith('blob:'))) {
 const isVid = /\.(mp4|webm)(\?|$)/i.test(href) || /\.(mp4|webm)$/i.test(dlAttr);
+if (onlyType === 'photo' && isVid) continue;
+if (onlyType === 'video' && !isVid) continue;
 const isInput = isInputMediaElement(a);
 const block = getGradioBlock(a);
 const previewEl = block
@@ -13747,7 +13831,7 @@ foundInputMedia = mediaObj;
 }
 }
 }
-const imgSelectors = [
+const imgSelectors = (onlyType === 'video') ? [] : [
 '.output-image img',
 '#output-image-container img',
 '.modern-out-img',
@@ -13790,7 +13874,7 @@ foundInputMedia = mediaObj;
 }
 }
 }
-const allImgs = Array.from(doc.querySelectorAll('img')).filter(i => {
+const allImgs = (onlyType === 'video') ? [] : Array.from(doc.querySelectorAll('img')).filter(i => {
 if (!isElementVisible(i) || isExcludedGradioElement(i)) return false;
 if (i.naturalWidth < 200 && i.offsetWidth < 200) return false;
 const src = i.currentSrc || i.src || '';
@@ -13876,22 +13960,67 @@ return sent > 0;
 function notifyTopMediaState(force = false) {
 if (!isIframeHfSpace()) return;
 let summary = null;
+const generating = isGradioGenerating();
 try {
-const m = findMedia();
+if (generating) {
+capturePreGenSnapshot();
+summary = {
+url: '',
+postUrl: location.href,
+type: null,
+downloaded: false,
+generating: true,
+contentHash: '',
+sig: ''
+};
+} else {
+const m = findMedia({ allowInput: false });
 if (m && m.urls && m.urls.length) {
+checkAndResetForNewOutput(m);
+const ch = getMediaContentHash(m) || '';
+const sig = getMediaSignature(m) || '';
 summary = {
 url: m.urls[0],
 postUrl: m.postUrl || location.href,
-type: m.type || null
+type: m.type || null,
+downloaded: Boolean(isMediaDownloaded(m)),
+generating: false,
+contentHash: ch,
+sig
+};
+} else {
+_sawOutputMissingDuringCycle = true;
+summary = {
+url: '',
+postUrl: location.href,
+type: null,
+downloaded: false,
+generating: false,
+contentHash: '',
+sig: ''
 };
 }
+}
 } catch (_) {}
-const key = summary ? `${summary.url}|${summary.type || ''}` : '';
+const key = summary
+? `${summary.url}|${summary.type || ''}|${summary.downloaded ? 1 : 0}|${summary.generating ? 1 : 0}|${summary.contentHash || ''}|${summary.sig || ''}`
+: '';
 if (!force && key === _lastSentMediaKey) return;
 _lastSentMediaKey = key;
 try {
 window.top.postMessage({ type: 'MOSSAD_HF_MEDIA', media: summary }, '*');
 } catch (_) {}
+}
+function syncConfigToIframes() {
+if (!isTopHfHost()) return false;
+return postToHfIframes({
+type: 'MOSSAD_HF_SET_CONFIG',
+config: {
+downloadType: (typeof config !== 'undefined' && config && config.downloadType) ? config.downloadType : 'none',
+hfAutoSave: (typeof config !== 'undefined' && config && config.hfAutoSave) ? config.hfAutoSave : 'off',
+hfWarnUnsaved: !(typeof config !== 'undefined' && config && config.hfWarnUnsaved === false)
+}
+});
 }
 function delegateDownloadToIframe(bypassDuplicateCheck = false, duplicateRecord = null) {
 if (!isTopHfHost()) return false;
@@ -13940,7 +14069,15 @@ return true;
 return false;
 }
 function isAutoSaveEnabled() {
-const mode = config.hfAutoSave || 'off';
+let mode = (typeof config !== 'undefined' && config && config.hfAutoSave) || 'off';
+if (isIframeHfSpace()) {
+if (_topConfigOverride && _topConfigOverride.hfAutoSave !== undefined) {
+mode = _topConfigOverride.hfAutoSave || 'off';
+} else {
+const topCfg = readTopHfSiteConfig();
+if (topCfg && topCfg.hfAutoSave !== undefined) mode = topCfg.hfAutoSave || 'off';
+}
+}
 if (mode === 'always') return true;
 if (mode === 'page') return true;
 if (mode === 'space') {
@@ -13994,8 +14131,16 @@ _autoSaveTimer = setInterval(() => {
 if (window._mossadPaused) return;
 checkCount++;
 const isGenerating = isGradioGenerating();
-if (isGenerating) sawGenerating = true;
-const curMedia = findMedia({ allowInput: false });
+if (isGenerating) {
+sawGenerating = true;
+capturePreGenSnapshot();
+if (isIframeHfSpace()) notifyTopMediaState();
+}
+const dt = getEffectiveDownloadType();
+const onlyType = (dt === 'photo' || dt === 'video') ? dt : null;
+const curMedia = (onlyType ? findMedia({ allowInput: false, onlyType }) : null) || findMedia({ allowInput: false });
+if (!curMedia) _sawOutputMissingDuringCycle = true;
+if (!isGenerating && curMedia) checkAndResetForNewOutput(curMedia);
 const curSrc = curMedia && curMedia.urls ? curMedia.urls[0] : null;
 const curHash = curMedia ? getMediaContentHash(curMedia) : null;
 const changedFromStart = !startMedia
@@ -14006,9 +14151,13 @@ if (curMedia && !curMedia.isInput && !isGenerating && (changedFromStart || check
 clearInterval(_autoSaveTimer);
 _autoSaveTimer = null;
 _isWaitingForGeneration = false;
-markMediaDownloaded(curMedia);
+if (!isDownloadTypeAllowed(curMedia)) {
+notifyTopMediaState(true);
+showToast(`⏭ HF Авто-DL: ${curMedia.type === 'video' ? 'видео' : 'фото'} отключено в СКАЧИВАНИЯ`, false, 3000);
+return;
+}
 showToast('🎉 Генерация завершена! HF Авто-DL...');
-triggerDownload(false, null, null, curMedia);
+triggerDownload(true, null, null, curMedia);
 return;
 }
 if (checkCount >= maxChecks) {
@@ -14207,9 +14356,11 @@ setTimeout(() => { delete btn.dataset.mossadConfirmed; }, 500);
 });
 return;
 }
+capturePreGenSnapshot();
 if (isAutoSaveEnabled()) {
 setTimeout(() => startWatcher(), 200);
 }
+if (isIframeHfSpace()) setTimeout(() => notifyTopMediaState(true), 60);
 }, true);
 document.addEventListener('keydown', (e) => {
 if ((e.code === 'Backslash' || e.key === '\\') && !e.ctrlKey && !e.altKey && !e.metaKey) {
@@ -14244,9 +14395,11 @@ triggerGenerate();
 });
 return;
 }
+capturePreGenSnapshot();
 if (isAutoSaveEnabled()) {
 setTimeout(() => startWatcher(), 300);
 }
+if (isIframeHfSpace()) setTimeout(() => notifyTopMediaState(true), 60);
 }
 }
 }, true);
@@ -14278,6 +14431,10 @@ if (e.source !== window.top) return;
 if (typeof window.mossadSetHfBridgeReady === 'function') window.mossadSetHfBridgeReady();
 if (d.type === 'MOSSAD_HF_PING') {
 notifyTopMediaState(true);
+} else if (d.type === 'MOSSAD_HF_SET_CONFIG') {
+if (d.config && typeof d.config === 'object') {
+_topConfigOverride = d.config;
+}
 } else if (d.type === 'MOSSAD_HF_GENERATE') {
 triggerGenerate();
 } else if (d.type === 'MOSSAD_HF_DOWNLOAD') {
@@ -14297,6 +14454,7 @@ if (typeof showToast === 'function') showToast(d.message, Boolean(d.isError), d.
 } else if (d.type === 'MOSSAD_HF_HIDE_TOAST') {
 if (typeof hideToast === 'function') hideToast();
 } else if (d.type === 'MOSSAD_HF_IFRAME_HELLO') {
+syncConfigToIframes();
 pingIframeMedia();
 } else if (d.type === 'MOSSAD_HF_UI_CMD') {
 if (d.cmd === 'help') {
@@ -14362,6 +14520,13 @@ triggerGenerate,
 delegateDownloadToIframe,
 getIframeMediaState,
 pingIframeMedia,
+syncConfig: syncConfigToIframes,
+markMediaDownloaded,
+isMediaDownloaded,
+isDownloadTypeAllowed,
+isGradioGenerating,
+getMediaContentHash,
+getMediaSignature,
 startWatcher,
 isAutoSaveEnabled,
 init: initAutoDlListeners
@@ -15347,7 +15512,29 @@ return;
 }
 const primaryUrl = media.urls[0];
 const canonicalPostUrl = media.postUrl || location.href;
-if (!bypassDuplicateCheck && !isDuplicateConfirmed(primaryUrl) && !isDuplicateConfirmed(canonicalPostUrl)) {
+const hfEngine = window.MOSSAD_ENGINES?.huggingface;
+const isHfTab = Boolean(hfEngine && hfEngine.isSupported && hfEngine.isSupported());
+if (isHfTab && !bypassDuplicateCheck && !isDuplicateConfirmed(primaryUrl)) {
+if (hfEngine.isMediaDownloaded && hfEngine.isMediaDownloaded(media)) {
+const hfDupRec = {
+filename: (primaryUrl.split('/').pop() || 'hf_output').split('?')[0],
+date: 'в этой вкладке',
+url: primaryUrl,
+postUrl: canonicalPostUrl,
+hfTabOnly: true,
+type: media.type || 'image'
+};
+if (typeof showDuplicateDownloadNotice === 'function') {
+showDuplicateDownloadNotice(hfDupRec, () => triggerDownload(true, null, onDoneCallback, media), canonicalPostUrl, primaryUrl);
+} else {
+showToast('⚠️ Этот результат уже скачан в этой вкладке', true, 3000);
+}
+return;
+}
+triggerDownload(true, null, onDoneCallback, media);
+return;
+}
+if (!isHfTab && !bypassDuplicateCheck && !isDuplicateConfirmed(primaryUrl) && !isDuplicateConfirmed(canonicalPostUrl)) {
 checkFileInHistory(null, primaryUrl, canonicalPostUrl, media.type).then(record => {
 if (record && record.deletedOnDisk) {
 showToast(`🗑 Скачивался (${record.date || 'ранее'}), но удалён с диска — качаю заново`, false, 3500);
@@ -15372,7 +15559,7 @@ triggerDownload(true, null, onDoneCallback, presetMedia);
 return;
 }
 const now = Date.now();
-if (config.checkHistory !== false && primaryUrl === _lastDownloadUrl && (now - _lastDownloadTime) < 5000) {
+if (!isHfTab && config.checkHistory !== false && primaryUrl === _lastDownloadUrl && (now - _lastDownloadTime) < 5000) {
 console.warn('[MOSSAD] Повторное скачивание того же файла за 5сек, запрос подтверждения дубликата.');
 try { mossadBeep('dup'); } catch (e) {}
 const rec = (typeof _cachedUrls !== 'undefined' && _cachedUrls.get(primaryUrl))
@@ -18198,9 +18385,13 @@ const btnTogglePills = document.createElement('button');
 btnTogglePills.id = 'mossad-btn-toggle-pills';
 btnTogglePills.textContent = _pillsHidden ? '▶' : '◀';
 btnTogglePills.title = 'Скрыть / показать верхние плашки (квота, история, слушатель)';
-btnTogglePills.style.cssText = `background: transparent; border: none; color: #6b7280; cursor: pointer; font-size: 10px; padding: 2px 4px; line-height: 1; transition: color 0.2s;`;
-btnTogglePills.onmouseenter = () => { btnTogglePills.style.color = '#38bdf8'; };
-btnTogglePills.onmouseleave = () => { btnTogglePills.style.color = '#6b7280'; };
+const syncTogglePillsStyle = (hover = false) => {
+btnTogglePills.textContent = _pillsHidden ? '▶' : '◀';
+btnTogglePills.style.cssText = `background: ${_pillsHidden ? 'rgba(37,99,235,0.34)' : 'rgba(30,58,138,0.28)'}; border: 1px solid ${hover || _pillsHidden ? 'rgba(56,189,248,0.75)' : 'rgba(147,197,253,0.45)'}; border-radius: 9999px; color: ${hover ? '#38bdf8' : '#93c5fd'}; cursor: pointer; font-size: 10px; width: 20px; height: 20px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: none; line-height: 1; transition: all 0.2s;`;
+};
+syncTogglePillsStyle(false);
+btnTogglePills.onmouseenter = () => syncTogglePillsStyle(true);
+btnTogglePills.onmouseleave = () => syncTogglePillsStyle(false);
 window.mossadShowPillsIfHidden = function() {
 const hfActive = (typeof isHfQuotaHost === 'function' && isHfQuotaHost()) && (!config || config.hfQuotaEnabled !== false);
 if (typeof config !== 'undefined' && config && config.checkHistory === false && rootDomain !== 'grok.com' && !hfActive) return;
@@ -18208,7 +18399,9 @@ if (!_pillsHidden) return;
 _pillsHidden = false;
 if (typeof mossadSetPillsHidden === 'function') mossadSetPillsHidden(false);
 else sessionStorage.setItem('mossad_grok_pills_hidden', 'false');
-btnTogglePills.textContent = '◀';
+syncTogglePillsStyle(false);
+const cbWVis = panel ? panel.querySelector('#mossad-cb-widgets-vis') : null;
+if (cbWVis) cbWVis.checked = true;
 if (typeof window.checkMossadPillsWrapVisibility === 'function') {
 window.checkMossadPillsWrapVisibility();
 } else {
@@ -18221,7 +18414,7 @@ if (e && e.stopPropagation) e.stopPropagation();
 _pillsHidden = !_pillsHidden;
 if (typeof mossadSetPillsHidden === 'function') mossadSetPillsHidden(_pillsHidden);
 else sessionStorage.setItem('mossad_grok_pills_hidden', _pillsHidden ? 'true' : 'false');
-btnTogglePills.textContent = _pillsHidden ? '▶' : '◀';
+syncTogglePillsStyle(false);
 const cbWVis = panel ? panel.querySelector('#mossad-cb-widgets-vis') : null;
 if (cbWVis) cbWVis.checked = !_pillsHidden;
 if (typeof window.checkMossadPillsWrapVisibility === 'function') {
@@ -18662,6 +18855,7 @@ config.downloadType = _lastActiveDownloadType || 'video';
 showToast(`⭳ Скачивание: ${config.downloadType}`);
 }
 Settings.save();
+if (window.MOSSAD_ENGINES?.huggingface?.syncConfig) window.MOSSAD_ENGINES.huggingface.syncConfig();
 window.updateSlideshowHud();
 };
 const hudArrow = document.createElement('span');
@@ -18710,6 +18904,7 @@ config.videoDuration = _savedVideoSec || 15;
 showToast(`📹 Видео: ${config.videoDuration} с`);
 }
 Settings.save();
+if (window.MOSSAD_ENGINES?.huggingface?.syncConfig) window.MOSSAD_ENGINES.huggingface.syncConfig();
 window.updateSlideshowHud();
 };
 let _savedPhotoSec = config.photoDuration || 5;
@@ -18727,6 +18922,7 @@ config.photoDuration = _savedPhotoSec || 5;
 showToast(`🖼 Фото: ${config.photoDuration} с`);
 }
 Settings.save();
+if (window.MOSSAD_ENGINES?.huggingface?.syncConfig) window.MOSSAD_ENGINES.huggingface.syncConfig();
 window.updateSlideshowHud();
 };
 let _savedPauseSec = config.pauseDuration || 2;
@@ -18744,6 +18940,7 @@ config.pauseDuration = _savedPauseSec || 2;
 showToast(`⏸ Пауза: ${config.pauseDuration} с`);
 }
 Settings.save();
+if (window.MOSSAD_ENGINES?.huggingface?.syncConfig) window.MOSSAD_ENGINES.huggingface.syncConfig();
 window.updateSlideshowHud();
 };
 hudRow.append(btnHudDL, hudArrow, btnHudRewind, btnHudLoop, btnHudVideo, btnHudPhoto, btnHudPause);
@@ -19115,6 +19312,7 @@ else if (dt === 'photo') next = 'none';
 else if (dt === 'video') next = 'all';
 else next = 'photo';
 Settings.set('downloadType', next);
+if (window.MOSSAD_ENGINES?.huggingface?.syncConfig) window.MOSSAD_ENGINES.huggingface.syncConfig();
 updateDlButtonsUI();
 if (typeof window.updateSlideshowHud === 'function') window.updateSlideshowHud();
 showToast(`📷 Скачивание фото: ${next === 'photo' || next === 'all' ? 'ВКЛ' : 'ВЫКЛ'}`);
@@ -19129,6 +19327,7 @@ else if (dt === 'video') next = 'none';
 else if (dt === 'photo') next = 'all';
 else next = 'video';
 Settings.set('downloadType', next);
+if (window.MOSSAD_ENGINES?.huggingface?.syncConfig) window.MOSSAD_ENGINES.huggingface.syncConfig();
 updateDlButtonsUI();
 if (typeof window.updateSlideshowHud === 'function') window.updateSlideshowHud();
 showToast(`🎬 Скачивание видео: ${next === 'video' || next === 'all' ? 'ВКЛ' : 'ВЫКЛ'}`);
@@ -19141,6 +19340,7 @@ if (selHfAutoSave) {
 selHfAutoSave.onchange = (e) => {
 const val = e.target.value;
 Settings.set('hfAutoSave', val);
+if (window.MOSSAD_ENGINES?.huggingface?.syncConfig) window.MOSSAD_ENGINES.huggingface.syncConfig();
 if (val === 'space') {
 if (window.MOSSAD_ENGINES?.huggingface?.setSpaceAutoSave) {
 window.MOSSAD_ENGINES.huggingface.setSpaceAutoSave(true);
@@ -19695,12 +19895,18 @@ let _editPopoverEl = null;
 let _editMode = null;
 let _lastHref = '';
 let _lastMediaUrl = '';
+let _lastHfStateKey = '';
+let _hfDupConfirmUntil = 0;
+let _hfDupConfirmTimer = null;
 let _checkToken = 0;
 let _currentState = 'off';
 let _currentRecord = null;
 let _matchedPrefix = null;
 let _infoOpen = false;
 let _pollTimer = null;
+function isHuggingFaceHost() {
+return hostname.includes('huggingface.co') || hostname.includes('hf.space');
+}
 function isCheckHistoryEnabled() {
 return !(typeof config !== 'undefined' && config && config.checkHistory === false);
 }
@@ -19730,6 +19936,31 @@ if (pm && pm.urls && pm.urls.length) {
 return { url: pm.urls[0], postUrl: pm.postUrl || location.href, type: pm.type || null };
 }
 return null;
+}
+if (isHuggingFaceHost() && window.MOSSAD_ENGINES?.huggingface) {
+const hf = window.MOSSAD_ENGINES.huggingface;
+if (window.top === window.self && hostname.includes('huggingface.co') && hf.getIframeMediaState) {
+const im = hf.getIframeMediaState();
+if (im) return im;
+hf.pingIframeMedia?.();
+return null;
+}
+if (hf.isGradioGenerating && hf.isGradioGenerating()) {
+return { url: '', postUrl: location.href, type: null, downloaded: false, generating: true, contentHash: '', sig: '' };
+}
+const hm = hf.findMedia ? hf.findMedia({ allowInput: false }) : null;
+if (hm && hm.urls && hm.urls.length) {
+return {
+url: hm.urls[0],
+postUrl: hm.postUrl || location.href,
+type: hm.type || null,
+downloaded: Boolean(hf.isMediaDownloaded && hf.isMediaDownloaded(hm)),
+generating: false,
+contentHash: hf.getMediaContentHash ? (hf.getMediaContentHash(hm) || '') : '',
+sig: hf.getMediaSignature ? (hf.getMediaSignature(hm) || '') : ''
+};
+}
+return { url: '', postUrl: location.href, type: null, downloaded: false, generating: false, contentHash: '', sig: '' };
 }
 if (typeof findMediaForDownload === 'function') {
 const m = findMediaForDownload();
@@ -19919,11 +20150,23 @@ _toggleBtn.title = 'Убрать слушатель с: ' + _matchedPrefix;
 _toggleBtn.style.color = '#f87171';
 _statusEl.style.display = 'inline-flex';
 if (_currentState === 'loading') {
-_statusEl.innerHTML = '<span style="color:#fbbf24; font-weight:700; font-size:12px;" title="Вычисляется хэш...">?</span>';
+const loadTitle = (_currentRecord && _currentRecord.hfGenerating)
+? 'Идёт генерация…'
+: (_currentRecord && _currentRecord.hfEmpty)
+? 'Выход пуст — ожидается результат генерации'
+: 'Вычисляется хэш...';
+_statusEl.innerHTML = `<span style="color:#fbbf24; font-weight:700; font-size:12px;" title="${loadTitle}">?</span>`;
 _statusEl.style.cursor = 'default';
 _infoCardEl.style.display = 'none';
 } else if (_currentState === 'downloaded') {
-_statusEl.innerHTML = '<span style="color:#10b981; font-weight:800; font-size:14px; line-height:1;" title="Уже скачивался (клик — дата и имя файла)">✓</span>';
+if (_currentRecord && _currentRecord.hfTabOnly && Date.now() < _hfDupConfirmUntil) {
+_statusEl.innerHTML = '<span style="background:rgba(217,119,6,0.28); border:1px solid #f59e0b; color:#fde68a; font-weight:700; font-size:10px; padding:1px 6px; border-radius:9999px; display:inline-flex; align-items:center; gap:3px;" title="Уже скачан в этой вкладке — нажмите ещё раз для повторного скачивания">✓ ⚠️ Качать?</span>';
+} else {
+const okTitle = (_currentRecord && _currentRecord.hfTabOnly)
+? 'Результат уже скачан в этой вкладке (клик — скачать повторно с предупреждением)'
+: 'Уже скачивался (клик — дата и имя файла)';
+_statusEl.innerHTML = `<span style="color:#10b981; font-weight:800; font-size:14px; line-height:1;" title="${okTitle}">✓</span>`;
+}
 _statusEl.style.cursor = 'pointer';
 if (_infoOpen && _currentRecord) {
 if (_editPopoverEl) {
@@ -19964,7 +20207,40 @@ return;
 }
 const media = await resolveCurrentMediaUrl();
 if (isPillsHidden() || window._mossadPaused) return;
-const mediaUrl = media ? media.url : '';
+const isHf = isHuggingFaceHost();
+const mediaUrl = media ? (media.url || '') : '';
+const hfStateKey = isHf
+? (media ? `${mediaUrl}|${media.generating ? 1 : 0}|${media.downloaded ? 1 : 0}|${media.contentHash || ''}|${media.sig || ''}` : 'empty')
+: '';
+if (isHf) {
+if (!force && href === _lastHref && hfStateKey === _lastHfStateKey) return;
+_lastHref = href;
+_lastMediaUrl = mediaUrl;
+_lastHfStateKey = hfStateKey;
+_checkToken++;
+_infoOpen = false;
+if (!media || media.generating || !mediaUrl) {
+_hfDupConfirmUntil = 0;
+_currentState = 'loading';
+_currentRecord = (media && media.generating) ? { hfGenerating: true } : { hfEmpty: true };
+} else if (media.downloaded) {
+_currentState = 'downloaded';
+_currentRecord = {
+filename: (mediaUrl.split('/').pop() || 'hf_output').split('?')[0],
+url: mediaUrl,
+postUrl: media.postUrl || href,
+date: 'в этой вкладке',
+hfTabOnly: true,
+type: media.type || 'image'
+};
+} else {
+_hfDupConfirmUntil = 0;
+_currentState = 'new';
+_currentRecord = null;
+}
+renderPill();
+return;
+}
 if (!force && href === _lastHref && mediaUrl === _lastMediaUrl) return;
 _lastHref = href;
 _lastMediaUrl = mediaUrl;
@@ -20042,6 +20318,26 @@ _statusEl.addEventListener('pointerdown', (e) => e.stopPropagation());
 _statusEl.onclick = (e) => {
 e.stopPropagation();
 if (_currentState === 'downloaded' && _currentRecord) {
+if (_currentRecord.hfTabOnly) {
+if (Date.now() < _hfDupConfirmUntil) {
+_hfDupConfirmUntil = 0;
+if (_hfDupConfirmTimer) { clearTimeout(_hfDupConfirmTimer); _hfDupConfirmTimer = null; }
+renderPill();
+if (typeof triggerDownload === 'function') triggerDownload(true);
+} else {
+_hfDupConfirmUntil = Date.now() + 4500;
+renderPill();
+if (typeof showToast === 'function') {
+showToast('⚠️ Этот результат уже скачан в этой вкладке — нажмите ещё раз для повторного скачивания', false, 4000);
+}
+if (_hfDupConfirmTimer) clearTimeout(_hfDupConfirmTimer);
+_hfDupConfirmTimer = setTimeout(() => {
+_hfDupConfirmUntil = 0;
+renderPill();
+}, 4600);
+}
+return;
+}
 _infoOpen = !_infoOpen;
 renderPill();
 } else if (_currentState === 'new' && typeof triggerDownload === 'function') {

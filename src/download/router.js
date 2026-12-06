@@ -236,9 +236,33 @@
 
         const primaryUrl = media.urls[0];
         const canonicalPostUrl = media.postUrl || location.href;
+        const hfEngine = window.MOSSAD_ENGINES?.huggingface;
+        const isHfTab = Boolean(hfEngine && hfEngine.isSupported && hfEngine.isSupported());
+
+        // На Hugging Face — только вкладко-ориентированная проверка (без глобальной истории, чтобы новые генерации не блокировались)
+        if (isHfTab && !bypassDuplicateCheck && !isDuplicateConfirmed(primaryUrl)) {
+            if (hfEngine.isMediaDownloaded && hfEngine.isMediaDownloaded(media)) {
+                const hfDupRec = {
+                    filename: (primaryUrl.split('/').pop() || 'hf_output').split('?')[0],
+                    date: 'в этой вкладке',
+                    url: primaryUrl,
+                    postUrl: canonicalPostUrl,
+                    hfTabOnly: true,
+                    type: media.type || 'image'
+                };
+                if (typeof showDuplicateDownloadNotice === 'function') {
+                    showDuplicateDownloadNotice(hfDupRec, () => triggerDownload(true, null, onDoneCallback, media), canonicalPostUrl, primaryUrl);
+                } else {
+                    showToast('⚠️ Этот результат уже скачан в этой вкладке', true, 3000);
+                }
+                return;
+            }
+            triggerDownload(true, null, onDoneCallback, media);
+            return;
+        }
 
         // Проверка дубликата в истории (для Pinterest, Instagram, RedGifs и др.)
-        if (!bypassDuplicateCheck && !isDuplicateConfirmed(primaryUrl) && !isDuplicateConfirmed(canonicalPostUrl)) {
+        if (!isHfTab && !bypassDuplicateCheck && !isDuplicateConfirmed(primaryUrl) && !isDuplicateConfirmed(canonicalPostUrl)) {
             checkFileInHistory(null, primaryUrl, canonicalPostUrl, media.type).then(record => {
                 if (record && record.deletedOnDisk) {
                     showToast(`🗑 Скачивался (${record.date || 'ранее'}), но удалён с диска — качаю заново`, false, 3500);
@@ -266,7 +290,7 @@
 
         // Защита от повторного скачивания одного файла за короткое время
         const now = Date.now();
-        if (config.checkHistory !== false && primaryUrl === _lastDownloadUrl && (now - _lastDownloadTime) < 5000) {
+        if (!isHfTab && config.checkHistory !== false && primaryUrl === _lastDownloadUrl && (now - _lastDownloadTime) < 5000) {
             console.warn('[MOSSAD] Повторное скачивание того же файла за 5сек, запрос подтверждения дубликата.');
             try { mossadBeep('dup'); } catch (e) {}
             const rec = (typeof _cachedUrls !== 'undefined' && _cachedUrls.get(primaryUrl))
