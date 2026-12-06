@@ -517,14 +517,17 @@
         }
         // Положение контейнера (общее для всех контейнеров текущего сайта)
         const pos = (typeof mossadGetPillsPos === 'function') ? mossadGetPillsPos() : config.grokQuotaPos;
+        const z = (typeof config !== 'undefined' && config && config.widgetZoom) ? config.widgetZoom : 1.0;
         if (pos && typeof pos.left === 'number' && typeof pos.top === 'number') {
             _grokPillsWrapEl.style.left = pos.left + 'px';
             _grokPillsWrapEl.style.top = pos.top + 'px';
-            _grokPillsWrapEl.style.transform = 'none';
+            _grokPillsWrapEl.style.transform = `scale(${z})`;
+            _grokPillsWrapEl.style.transformOrigin = 'top left';
         } else {
             _grokPillsWrapEl.style.left = '50%';
             _grokPillsWrapEl.style.top = '10px';
-            _grokPillsWrapEl.style.transform = 'translateX(-50%)';
+            _grokPillsWrapEl.style.transform = `translateX(-50%) scale(${z})`;
+            _grokPillsWrapEl.style.transformOrigin = 'top center';
         }
         return _grokPillsWrapEl;
     }
@@ -569,7 +572,9 @@
 
             wrap.style.left = newLeft + 'px';
             wrap.style.top = newTop + 'px';
-            wrap.style.transform = 'none';
+            const z = (typeof config !== 'undefined' && config && config.widgetZoom) ? config.widgetZoom : 1.0;
+            wrap.style.transform = `scale(${z})`;
+            wrap.style.transformOrigin = 'top left';
         };
 
         const onPointerUp = (e) => {

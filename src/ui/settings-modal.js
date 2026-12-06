@@ -361,7 +361,7 @@
         { k: 'slideshowDirections', t: 'dirs', label: 'Направления D-pad' },
         { k: 'loopFeed',          t: 'bool', label: 'R: повторять ленту' },
         { k: 'downloadType',      t: 'sel', label: 'Скачивание', opts: [['none', 'Не скачивать'], ['all', 'Качать всё'], ['photo', 'Качать фото'], ['video', 'Качать видео']] },
-        { k: 'pdAction',          t: 'sel', label: 'После скачивания', opts: [['none', '—'], ['upns', 'Не СШ +1'], ['always', '+1 всегда'], ['del', 'Delete (Grok)']] },
+        { k: 'pdAction',          t: 'sel', label: 'После скачивания', opts: [['none', '—'], ['wait_end', '🎬👁🏁 +1 (после конца видео)'], ['always', '❌⏱ +1 (сразу)'], ['del', '🗑 (Grok)']] },
         { k: 'filenameTemplateEnabled', t: 'bool', label: 'Использовать шаблон' },
         { k: 'allowDuplicates',   t: 'bool', label: 'Дубли: качать без вопроса' },
         { k: 'dblPosition',       t: 'sel', label: 'Позиция пометки DBL', opts: [['end', 'В конце имени'], ['middle', 'В середине имени']] },
@@ -1118,6 +1118,12 @@
                     <input id="mossad-cursite-float-tab-switch" type="checkbox" style="accent-color:#38bdf8;" ${config.floatOnTabSwitch ? 'checked' : ''}>
                     <span>📺 <b>Плавающее окно при переключении вкладки</b></span>
                   </label>
+                  ${rootDomain === 'grok.com' ? `
+                  <label style="display:flex; align-items:center; gap:6px; font-size:11px; color:#e5e7eb; cursor:pointer;" title="При удалении поста пытаться сохранить позицию в ленте и автоподтверждать удаление (H / Р)">
+                    <input id="mossad-cursite-holdpost" type="checkbox" style="accent-color:#3b82f6;" ${(config.deleteHoldpost || config.deleteAutoconfirm) ? 'checked' : ''}>
+                    <span>🗑 <b>При удалении пытаться сохранить позицию в ленте</b></span>
+                  </label>
+                  ` : ''}
                   ${(window.MOSSAD_ENGINES?.huggingface?.isSupported() || rootDomain.includes('huggingface') || rootDomain.includes('hf.space')) ? `
                   <div style="border-top:1px solid #374151; margin-top:4px; padding-top:6px; display:flex; flex-direction:column; gap:6px;">
                     <div style="font-size:12px; font-weight:bold; color:#f59e0b;">🤖 Hugging Face Spaces (Генерация):</div>
@@ -2033,6 +2039,14 @@
                     const g = modal.querySelector('#mossad-gen-float-tab-switch');
                     if (g) g.checked = e.target.checked;
                     showToast(e.target.checked ? '📺 Плавающее окно при смене вкладки: ВКЛ' : '📺 Авто-окно при смене вкладки: ВЫКЛ');
+                };
+            }
+            const cbCursiteHoldPost = pane.querySelector('#mossad-cursite-holdpost');
+            if (cbCursiteHoldPost) {
+                cbCursiteHoldPost.onchange = (e) => {
+                    Settings.set('deleteHoldpost', e.target.checked);
+                    Settings.set('deleteAutoconfirm', e.target.checked);
+                    showToast(e.target.checked ? '🗑 Сохранение позиции при удалении: ВКЛ' : '🗑 Сохранение позиции при удалении: ВЫКЛ');
                 };
             }
 

@@ -41,6 +41,7 @@
             const anc = location.ancestorOrigins && location.ancestorOrigins[0];
             if (anc && anc.includes('huggingface.co')) return true;
             if (document.referrer && document.referrer.includes('huggingface.co')) return true;
+            if (!document.referrer) return true;
         } catch (_) {}
         return false;
     }
@@ -521,8 +522,8 @@
     let mossadSlideshowDlActive = false;
     function mossadPdAction() {
         const v = config && config.pdAction;
-        if (v === 'up') return 'upns';
-        return ['none', 'upns', 'always', 'del'].includes(v) ? v : 'upns';
+        if (v === 'up' || v === 'upns') return 'always';
+        return ['none', 'wait_end', 'always', 'del'].includes(v) ? v : 'always';
     }
     /** Запущено ли какое-либо слайдшоу (идёт или на паузе). Остановлено полностью — false. */
     function mossadAnySlideshowActive() {
@@ -539,17 +540,51 @@
      * Для +1 срабатывает сразу при старте скачивания, а также при пропуске уже скачанного дубликата (v1.3.85).
      * Для del (Grok) — строго после завершения сохранения файла на диск.
      */
+    let _pdWaitVideoCleanup = null;
     function performPostDownloadAction() {
         const act = mossadPdAction();
         if (!config || act === 'none') return;
-        if (act === 'upns' || act === 'always') {
+        if (_pdWaitVideoCleanup) { try { _pdWaitVideoCleanup(); } catch (_) {} _pdWaitVideoCleanup = null; }
+        const stepNext = () => {
+            const dirs = config.slideshowDirections;
+            const dPadDir = (dirs && dirs.length) ? dirs[0] : 'down';
+            performDpadStep(dPadDir, false);
+        };
+        if (act === 'wait_end') {
             if (mossadSlideshowDlActive) { mossadDebug('step', 'После скачивания +1 пропущен: скачивание запустило слайдшоу'); return; }
-            if (act === 'upns' && mossadAnySlideshowActive()) { mossadDebug('step', 'После скачивания «Не СШ +1»: слайдшоу запущено — без +1'); return; }
-            setTimeout(() => {
-                const dirs = config.slideshowDirections;
-                const dPadDir = (dirs && dirs.length) ? dirs[0] : 'down';
-                performDpadStep(dPadDir, false);
-            }, 600);
+            const vid = (typeof getActiveVideo === 'function') ? getActiveVideo() : null;
+            if (vid && vid.isConnected && isFinite(vid.duration) && vid.duration > 0 && !vid.ended && !vid.paused) {
+                const startSrc = vid.currentSrc || vid.src || '';
+                let prevT = vid.currentTime || 0;
+                const finish = () => {
+                    if (_pdWaitVideoCleanup) { _pdWaitVideoCleanup(); _pdWaitVideoCleanup = null; }
+                    stepNext();
+                };
+                const onEnded = () => finish();
+                const onTime = () => {
+                    if (!vid.isConnected || (vid.currentSrc || vid.src || '') !== startSrc) {
+                        if (_pdWaitVideoCleanup) { _pdWaitVideoCleanup(); _pdWaitVideoCleanup = null; }
+                        return;
+                    }
+                    const curT = vid.currentTime || 0;
+                    if (vid.loop && prevT > vid.duration * 0.6 && curT < prevT - 0.5) {
+                        finish();
+                        return;
+                    }
+                    prevT = curT;
+                };
+                vid.addEventListener('ended', onEnded);
+                vid.addEventListener('timeupdate', onTime);
+                _pdWaitVideoCleanup = () => {
+                    vid.removeEventListener('ended', onEnded);
+                    vid.removeEventListener('timeupdate', onTime);
+                };
+                return;
+            }
+            setTimeout(stepNext, 600);
+        } else if (act === 'always') {
+            if (mossadSlideshowDlActive) { mossadDebug('step', 'После скачивания +1 пропущен: скачивание запустило слайдшоу'); return; }
+            setTimeout(stepNext, 600);
         } else if (act === 'del' && rootDomain === 'grok.com') {
             setTimeout(() => {
                 runSmartDelete();

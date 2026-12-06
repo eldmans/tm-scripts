@@ -166,7 +166,7 @@
                     const onTimeout = () => {
                         if (!config.allowDuplicates) {
                             const act = mossadPdAction();
-                            if (act === 'upns' || act === 'always') {
+                            if (act === 'wait_end' || act === 'always') {
                                 performPostDownloadAction();
                             }
                         }
@@ -223,7 +223,7 @@
         const triggerImmediatePostAction = () => {
             if (postActionTriggered) return;
             const act = mossadPdAction();
-            if (act === 'upns' || act === 'always') {
+            if (act === 'wait_end' || act === 'always') {
                 postActionTriggered = true;
                 performPostDownloadAction();
             }

@@ -250,7 +250,7 @@
                     const onTimeout = () => {
                         if (!config.allowDuplicates) {
                             const act = mossadPdAction();
-                            if (act === 'upns' || act === 'always') {
+                            if (act === 'wait_end' || act === 'always') {
                                 performPostDownloadAction();
                             }
                         }
@@ -286,7 +286,7 @@
                 showToast(`⚠️ Только что скачано (${Math.max(1, Math.round((now - _lastDownloadTime) / 1000))} с назад)`, false, 2500);
             }
             const act = mossadPdAction();
-            if (act === 'upns' || act === 'always') {
+            if (act === 'wait_end' || act === 'always') {
                 performPostDownloadAction();
             }
             return;

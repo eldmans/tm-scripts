@@ -1115,6 +1115,8 @@
                         if (typeof showToast === 'function') showToast(d.message, Boolean(d.isError), d.durationMs || 3500);
                     } else if (d.type === 'MOSSAD_HF_HIDE_TOAST') {
                         if (typeof hideToast === 'function') hideToast();
+                    } else if (d.type === 'MOSSAD_HF_IFRAME_HELLO') {
+                        pingIframeMedia();
                     } else if (d.type === 'MOSSAD_HF_UI_CMD') {
                         if (d.cmd === 'help') {
                             if (document.getElementById('mossad-hk-modal')) {
@@ -1138,6 +1140,7 @@
             });
 
             if (isIframeHfSpace()) {
+                try { window.top.postMessage({ type: 'MOSSAD_HF_IFRAME_HELLO' }, '*'); } catch (_) {}
                 setTimeout(() => notifyTopMediaState(true), 800);
                 setTimeout(() => notifyTopMediaState(true), 2500);
                 window.addEventListener('mossad:history-updated', () => {

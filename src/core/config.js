@@ -13,7 +13,7 @@
         slideshowDelay: 1,            // Фото: 1 сек
         delayAfterVideo: 1,           // Пауза: 1 сек
         downloadType: 'none',         // не скачивать
-        pdAction: 'upns',             // v1.3.56: «После скачивания»: none | upns (+1, только когда слайдшоу нет) | always (+1 всегда) | del (Grok)
+        pdAction: 'always',           // v1.4.69: «После скачивания»: none | wait_end (🎬👁🏁 +1) | always (❌⏱ +1) | del (🗑 Grok)
         stopOnTabSwitch: false,       // Tab — выключена
         stopOnBrsrSwitch: false,      // Brsr — выключена
         playInWindowMode: 'popup',    // v1.4.35: 'popup' (плавающее окно с геометрией) | 'tab' (новая вкладка)
@@ -698,16 +698,16 @@
     const OLD_DEFAULT_TPL_V1336 = '{id8}-{domain[4]}~{RadugaStud}';
     // v1.3.56: «После DL: +1» ('up') → «Не СШ +1» ('upns'): во время слайдшоу +1 больше не делается (по умолчанию).
     // Новое «+1 всегда» — отдельное значение 'always' (иначе миграция срабатывала бы снова на каждой загрузке).
-    if (config.pdAction === 'up' || !['none', 'upns', 'always', 'del'].includes(config.pdAction)) {
-        const wasSaved = config.pdAction === 'up';
-        config.pdAction = 'upns';
-        try { if (wasSaved && GlobalDefaults.siteHasSavedConfig()) persistLocalConfig(); } catch (e) {}
+    if (config.pdAction === 'up' || config.pdAction === 'upns' || !['none', 'wait_end', 'always', 'del'].includes(config.pdAction)) {
+        const wasLegacy = (config.pdAction === 'up' || config.pdAction === 'upns');
+        config.pdAction = 'always';
+        try { if (wasLegacy && GlobalDefaults.siteHasSavedConfig()) persistLocalConfig(); } catch (e) {}
     }
     if (typeof GM_getValue === 'function') {
         try {
             const rawGd0 = GM_getValue(GLOBAL_DEFAULTS_GM_KEY, '');
             const gd0 = rawGd0 ? (typeof rawGd0 === 'string' ? JSON.parse(rawGd0) : rawGd0) : null;
-            if (gd0 && gd0.pdAction === 'up') { gd0.pdAction = 'upns'; GM_setValue(GLOBAL_DEFAULTS_GM_KEY, JSON.stringify(gd0)); }
+            if (gd0 && (gd0.pdAction === 'up' || gd0.pdAction === 'upns')) { gd0.pdAction = 'always'; GM_setValue(GLOBAL_DEFAULTS_GM_KEY, JSON.stringify(gd0)); }
         } catch (e) {}
     }
     if (typeof GM_getValue === 'function') {

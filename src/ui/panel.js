@@ -45,6 +45,16 @@
             const isRight = container.style.right && container.style.right !== 'auto';
             container.style.transformOrigin = isRight ? 'top right' : 'top left';
             try { document.documentElement.style.setProperty('--mossad-ui-zoom', String(z)); } catch (_) {}
+            const pillsWrap = document.getElementById('mossad-grok-pills-wrap');
+            if (pillsWrap) {
+                if (pillsWrap.style.left === '50%') {
+                    pillsWrap.style.transform = `translateX(-50%) scale(${z})`;
+                    pillsWrap.style.transformOrigin = 'top center';
+                } else {
+                    pillsWrap.style.transform = `scale(${z})`;
+                    pillsWrap.style.transformOrigin = 'top left';
+                }
+            }
         };
         window.applyWidgetZoom();
 
@@ -143,17 +153,20 @@
         };
 
         btnTogglePills.onclick = (e) => {
-            e.stopPropagation();
+            if (e && e.stopPropagation) e.stopPropagation();
             _pillsHidden = !_pillsHidden;
             if (typeof mossadSetPillsHidden === 'function') mossadSetPillsHidden(_pillsHidden);
             else sessionStorage.setItem('mossad_grok_pills_hidden', _pillsHidden ? 'true' : 'false');
             btnTogglePills.textContent = _pillsHidden ? '▶' : '◀';
+            const cbWVis = panel ? panel.querySelector('#mossad-cb-widgets-vis') : null;
+            if (cbWVis) cbWVis.checked = !_pillsHidden;
             if (typeof window.checkMossadPillsWrapVisibility === 'function') {
                 window.checkMossadPillsWrapVisibility();
             } else {
                 const wrap = document.getElementById('mossad-grok-pills-wrap');
                 if (wrap) wrap.style.display = _pillsHidden ? 'none' : 'inline-flex';
             }
+            if (window.applyWidgetZoom) window.applyWidgetZoom();
             showToast(_pillsHidden ? 'Верхние плашки скрыты (слушатель остановлен)' : 'Верхние плашки показаны');
         };
 
@@ -276,7 +289,18 @@
                     stopSlideshow();
                 }
             } else {
-                startSlideshow();
+                let hasBssCol = false;
+                if (rootDomain === 'grok.com' && typeof GALLERY_COLLECTION_KEY !== 'undefined') {
+                    try {
+                        const rawC = sessionStorage.getItem(GALLERY_COLLECTION_KEY);
+                        hasBssCol = !!(rawC && (JSON.parse(rawC).items || []).length > 0);
+                    } catch (_) {}
+                }
+                if (hasBssCol && typeof grokStartGallerySlideshow === 'function') {
+                    grokStartGallerySlideshow();
+                } else {
+                    startSlideshow();
+                }
             }
         };
 
@@ -782,10 +806,34 @@
             const dirs = config.slideshowDirections || [];
             const isPinterest = rootDomain.includes('pinterest.');
             const isRatio = (config.pinterestFilterType || 'ratio') === 'ratio';
-            const isAi = (window.MOSSAD_ENGINES?.huggingface?.isSupported() || rootDomain.includes('huggingface') || rootDomain.includes('hf.space') || rootDomain.includes('civitai'));
+            const isHf = (window.MOSSAD_ENGINES?.huggingface?.isSupported() || rootDomain.includes('huggingface') || rootDomain.includes('hf.space'));
+            const isGrok = rootDomain === 'grok.com';
+
+            let _bssCount = 0;
+            let _bssActive = false;
+            if (isGrok) {
+                try {
+                    const rawC = typeof GALLERY_COLLECTION_KEY !== 'undefined' ? sessionStorage.getItem(GALLERY_COLLECTION_KEY) : null;
+                    if (rawC) _bssCount = (JSON.parse(rawC).items || []).length;
+                    const rawS = typeof GALLERY_SS_KEY !== 'undefined' ? sessionStorage.getItem(GALLERY_SS_KEY) : null;
+                    if (rawS) _bssActive = !!JSON.parse(rawS).active && (!!window._mossadGalleryActive || sessionStorage.getItem(SESSION_ACTIVE_KEY) === 'true');
+                } catch (_) {}
+            }
+            const hasBss = _bssCount > 0 || _bssActive;
+
+            const pOn = config.downloadType === 'photo' || config.downloadType === 'all';
+            const vOn = config.downloadType === 'video' || config.downloadType === 'all';
+            const dlGroup = `<div id="mossad-dl-toggle-group" style="display:inline-flex; align-items:center; gap:3px; background:#111827; padding:2px 4px; border-radius:6px; border:1px solid #374151; flex-shrink:0;">
+                <button type="button" id="mossad-btn-dl-photo" title="Скачивание фото (P)" style="position:relative; background:${pOn ? 'rgba(244,114,182,0.2)' : 'transparent'}; border:${pOn ? '1px solid #f472b6' : '1px solid transparent'}; border-radius:4px; cursor:pointer; font-size:12px; padding:2px 7px 1px 5px; opacity:${pOn ? '1' : '0.45'}; transition:all 0.2s;">📷<span style="position:absolute; top:-2px; right:1px; font-size:8px; font-weight:800; color:#f9a8d4; opacity:0.75; pointer-events:none;">P</span></button>
+                <button type="button" id="mossad-btn-dl-video" title="Скачивание видео (V)" style="position:relative; background:${vOn ? 'rgba(56,189,248,0.2)' : 'transparent'}; border:${vOn ? '1px solid #38bdf8' : '1px solid transparent'}; border-radius:4px; cursor:pointer; font-size:12px; padding:2px 7px 1px 5px; opacity:${vOn ? '1' : '0.45'}; transition:all 0.2s;">🎬<span style="position:absolute; top:-2px; right:1px; font-size:8px; font-weight:800; color:#7dd3fc; opacity:0.75; pointer-events:none;">V</span></button>
+            </div>`;
+            const curPd = mossadPdAction();
 
             panel.innerHTML = `
-                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
+                ${!isHf ? `
+                <div style="display:flex; flex-direction:column; gap:5px;">
+                  <div style="font-size:10px; font-weight:800; letter-spacing:0.06em; color:#60a5fa; text-transform:uppercase;">СЛАЙД-ШОУ</div>
+                  <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
                     ${isPinterest ? `
                     <div style="display: flex; flex-direction: column; gap: 6px; background: rgba(255,255,255,0.03); padding: 6px; border-radius: 8px; border: 1px solid #374151; flex: 1;">
                         <div style="display: flex; justify-content: space-between; align-items: center;">
@@ -831,145 +879,142 @@
                             </label>
                         </div>
                     </div>
-                    ` : (isAi ? `
-                    <div style="background:rgba(255,255,255,0.03); border:1px solid #374151; border-radius:8px; padding:6px 10px; display:flex; justify-content:space-between; align-items:center; flex:1;">
-                        <span style="font-weight:bold; color:#38bdf8;">🤖 Генератор Space</span>
-                        <span style="font-size:10px; color:#9ca3af;">Enter: Запуск | \\: Фокус полей</span>
-                    </div>
                     ` : `
-                    <div style="display: grid; grid-template-columns: 24px 24px 24px; grid-template-rows: 24px 24px 24px; gap: 2px; align-items: center; justify-items: center;">
+                    <div style="display: grid; grid-template-columns: auto 24px auto; grid-template-rows: 24px 24px 24px; gap: 2px 4px; align-items: center; justify-items: center; flex-shrink: 0;">
                         <div></div>
                         <button class="mossad-dpad" data-dir="up" title="Листать вверх" style="background: ${dirs.includes('up') ? '#10b981' : '#1f2937'}; border: 1px solid #374151; color: #fff; width:24px; height:24px; border-radius:4px; cursor:pointer; font-size:11px; padding:0; display:flex; align-items:center; justify-content:center;" data-mossad-label="dpadUp">${LH('dpadUp')}</button>
                         <div></div>
                         <button class="mossad-dpad" data-dir="left" title="Листать влево" style="background: ${dirs.includes('left') ? '#10b981' : '#1f2937'}; border: 1px solid #374151; color: #fff; width:24px; height:24px; border-radius:4px; cursor:pointer; font-size:11px; padding:0; display:flex; align-items:center; justify-content:center;" data-mossad-label="dpadLeft">${LH('dpadLeft')}</button>
                         <button id="mossad-dpad-loop" title="Повторять плейлист (R): перемотка на начало при конце ленты" style="background: ${config.loopFeed ? '#10b981' : '#1f2937'}; border: 1px solid ${config.loopFeed ? '#059669' : '#374151'}; color: ${config.loopFeed ? '#fff' : '#9ca3af'}; width:24px; height:24px; border-radius:4px; cursor:pointer; font-weight:bold; font-size:12px; padding:0; display:flex; align-items:center; justify-content:center; transition:all 0.2s;" data-mossad-label="dpadLoop">${LH('dpadLoop')}</button>
                         <button class="mossad-dpad" data-dir="right" title="Листать вправо" style="background: ${dirs.includes('right') ? '#10b981' : '#1f2937'}; border: 1px solid #374151; color: #fff; width:24px; height:24px; border-radius:4px; cursor:pointer; font-size:11px; padding:0; display:flex; align-items:center; justify-content:center;" data-mossad-label="dpadRight">${LH('dpadRight')}</button>
-                        <div></div>
+                        <label title="Во время слайд-шоу разворачивать медиа на весь экран (F / А)" style="display:inline-flex; align-items:center; gap:2px; cursor:pointer; font-size:10px; font-weight:700; color:#d1d5db; white-space:nowrap;">
+                            <input id="mossad-cb-universal-fs" type="checkbox" style="accent-color:#3b82f6; margin:0;" ${(config.autoFS !== undefined ? config.autoFS : config.pinterestAutoFS) ? 'checked' : ''}>
+                            <span data-mossad-label="fsLabel">${LH('fsLabel')}</span>
+                        </label>
                         <button class="mossad-dpad" data-dir="down" title="Листать вниз" style="background: ${dirs.includes('down') ? '#10b981' : '#1f2937'}; border: 1px solid #374151; color: #fff; width:24px; height:24px; border-radius:4px; cursor:pointer; font-size:11px; padding:0; display:flex; align-items:center; justify-content:center;" data-mossad-label="dpadDown">${LH('dpadDown')}</button>
-                        <div></div>
-                    </div>
-                    `)}
-                    ${!isAi ? `
-                    <div style="flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px;">
-                        <label title="Круги видео (клавиша 1: цикл 1→5)" style="display:flex; justify-content:space-between; align-items:center; width:108px;">
-                            <span><b>1.</b> <span data-mossad-label="loopsLabel">${LH('loopsLabel')}</span></span> <input id="mossad-in-loops" type="number" min="1" max="100" value="${config.videoLoops}" style="width:36px; background:#1f2937; border:1px solid #374151; color:#fff; border-radius:4px; text-align:center;">
-                        </label>
-                        <label title="Задержка фото (клавиша 2: +2, цикл 1→15)" style="display:flex; justify-content:space-between; align-items:center; width:108px;">
-                            <span><b>2.</b> <span data-mossad-label="photoLabel">${LH('photoLabel')}</span></span> <input id="mossad-in-pdelay" type="number" min="0" max="999" value="${config.slideshowDelay}" style="width:36px; background:#1f2937; border:1px solid #374151; color:#fff; border-radius:4px; text-align:center;">
-                        </label>
-                        <label title="Пауза после видео (клавиша 3: +2, цикл 1→15)" style="display:flex; justify-content:space-between; align-items:center; width:108px;">
-                            <span><b>3.</b> <span data-mossad-label="pauseLabel">${LH('pauseLabel')}</span></span> <input id="mossad-in-vdelay" type="number" min="0" max="999" value="${config.delayAfterVideo}" style="width:36px; background:#1f2937; border:1px solid #374151; color:#fff; border-radius:4px; text-align:center;">
+                        <label title="⭳ DBL: Игнорировать проверку на дубли во время слайд-шоу (качать с пометкой DBL, не пропуская) (L / Д)" style="display:inline-flex; align-items:center; gap:2px; cursor:pointer; font-size:10px; font-weight:700; color:#d1d5db; white-space:nowrap;">
+                            <input id="mossad-cb-allow-dup" type="checkbox" style="accent-color:#3b82f6; margin:0;" ${config.allowDuplicates ? 'checked' : ''}>
+                            <span>DBL</span>
                         </label>
                     </div>
-                    <div style="display:flex; flex-direction:column; align-items:flex-end; justify-content:space-between; align-self:stretch; gap:4px;">
-                        <div style="display:flex; align-items:center; gap:2px; background:#1f2937; border:1px solid #374151; border-radius:4px; padding:1px 4px;">
-                            <span style="font-size:10px; color:#9ca3af;" title="Масштаб интерфейса MOSSAD (+ / -)">🔍</span>
-                            <button id="mossad-btn-zoom-dec" style="background:transparent; border:none; color:#e5e7eb; cursor:pointer; font-weight:bold; font-size:12px; padding:0 2px;" title="Уменьшить масштаб (-)" data-mossad-label="zoomDec">${LH('zoomDec')}</button>
-                            <span id="mossad-zoom-val" style="font-size:10px; color:#60a5fa; cursor:pointer; min-width:28px; text-align:center;" title="Клик — сбросить на 100%">${Math.round((config.widgetZoom || 1) * 100)}%</span>
-                            <button id="mossad-btn-zoom-inc" style="background:transparent; border:none; color:#e5e7eb; cursor:pointer; font-weight:bold; font-size:12px; padding:0 2px;" title="Увеличить масштаб (+)" data-mossad-label="zoomInc">${LH('zoomInc')}</button>
+                    `}
+                    <div style="display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:4px; white-space:nowrap;">
+                        <label title="Круги видео (клавиша 1: цикл 1→5)" style="display:flex; justify-content:space-between; align-items:center; gap:4px; width:96px;">
+                            <span><u>1</u>. <span data-mossad-label="loopsLabel">${LH('loopsLabel')}</span></span> <input id="mossad-in-loops" type="number" min="1" max="100" value="${config.videoLoops}" style="width:34px; background:#1f2937; border:1px solid #374151; color:#fff; border-radius:4px; text-align:center;">
+                        </label>
+                        <label title="Задержка фото (клавиша 2: +2, цикл 1→15)" style="display:flex; justify-content:space-between; align-items:center; gap:4px; width:96px;">
+                            <span><u>2</u>. <span data-mossad-label="photoLabel">${LH('photoLabel')}</span></span> <input id="mossad-in-pdelay" type="number" min="0" max="999" value="${config.slideshowDelay}" style="width:34px; background:#1f2937; border:1px solid #374151; color:#fff; border-radius:4px; text-align:center;">
+                        </label>
+                        <label title="Пауза после видео (клавиша 3: +2, цикл 1→15)" style="display:flex; justify-content:space-between; align-items:center; gap:4px; width:96px;">
+                            <span><u>3</u>. <span data-mossad-label="pauseLabel">${LH('pauseLabel')}</span></span> <input id="mossad-in-vdelay" type="number" min="0" max="999" value="${config.delayAfterVideo}" style="width:34px; background:#1f2937; border:1px solid #374151; color:#fff; border-radius:4px; text-align:center;">
+                        </label>
+                    </div>
+                    <div style="display:flex; flex-direction:column; align-items:flex-end; justify-content:space-between; align-self:stretch; gap:4px; flex:1; min-width:0;">
+                        <div style="display:flex; flex-direction:column; align-items:flex-end; gap:2px;">
+                            <span style="font-size:10px; color:#9ca3af; text-align:right; line-height:1.1;">Приостанавливать при неактивных:</span>
+                            <div style="display:flex; align-items:center; gap:6px; font-size:11px;">
+                                <label title="Пауза при переключении вкладки (T / Е)" style="display:inline-flex; align-items:center; gap:2px; cursor:pointer;"><input id="mossad-cb-tab" type="checkbox" style="accent-color:#3b82f6; margin:0;" ${config.stopOnTabSwitch ? 'checked' : ''}> <u>в</u>кладке</label>
+                                <label title="Пауза при потере фокуса браузера (B / И)" style="display:inline-flex; align-items:center; gap:2px; cursor:pointer;"><input id="mossad-cb-brsr" type="checkbox" style="accent-color:#3b82f6; margin:0;" ${config.stopOnBrsrSwitch ? 'checked' : ''}> <u>б</u>раузере</label>
+                            </div>
                         </div>
-                        <button id="mossad-btn-export-list" style="background:#1f2937; border:1px solid #374151; border-radius:4px; padding:2px 8px; color:#fbbf24; cursor:pointer; font-weight:bold; font-size:11px; display:flex; align-items:center; gap:4px;" title="Скачать список собранных ссылок (.txt)" data-mossad-label="exportList">${LH('exportList')}</button>
+                        ${isGrok ? `
+                        <div style="display:flex; align-items:center; gap:4px; margin-top:auto;">
+                            <span style="font-size:10px; color:#9ca3af; font-weight:700;">б.сш</span>
+                            ${!hasBss ? `
+                            <button id="mossad-btn-bss-collect" type="button" style="background:#1f2937; border:1px solid #374151; border-radius:4px; padding:2px 8px; color:#93c5fd; cursor:pointer; font-weight:bold; font-size:11px;" title="Собрать коллекцию для большого слайдшоу">Собрать</button>
+                            ` : `
+                            <button id="mossad-btn-export-list" type="button" style="background:#1f2937; border:1px solid #374151; border-radius:4px; padding:2px 7px; color:#fbbf24; cursor:pointer; font-weight:bold; font-size:11px;" title="Скачать список собранных ссылок (.txt)" data-mossad-label="exportList">${LH('exportList')}</button>
+                            <button id="mossad-btn-bss-stop" type="button" style="background:#7f1d1d; border:1px solid #ef4444; border-radius:4px; padding:2px 7px; color:#fecaca; cursor:pointer; font-weight:bold; font-size:11px;" title="Остановить большое слайдшоу и сбросить собранный список">■</button>
+                            `}
+                        </div>
+                        ` : ''}
                     </div>
-                    ` : ''}
+                  </div>
                 </div>
-                <div style="border-top: 1px solid #374151; margin: 4px 0;"></div>
-                <div style="display: flex; align-items: center; gap: 6px;">
+                <div style="border-top: 1px solid #374151; margin: 2px 0;"></div>
+                ` : ''}
+
+                <div style="display:flex; flex-direction:column; gap:5px;">
+                  <div style="font-size:10px; font-weight:800; letter-spacing:0.06em; color:#34d399; text-transform:uppercase;">СКАЧИВАНИЯ</div>
+                  <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+                    ${dlGroup}
+                    ${isHf ? `
+                    <div style="flex:1; display:flex; align-items:center; justify-content:center; gap:5px; min-width:0;">
+                        <span style="font-size:10px; color:#cbd5e1; white-space:nowrap;" title="Автосохранение сгенерированных результатов Space">🤖 HF Авто-DL:</span>
+                        <select id="mossad-sel-hf-autosave" style="background:#1f2937; border:1px solid #374151; color:#38bdf8; border-radius:4px; padding:2px 4px; font-size:11px; max-width:120px;">
+                            <option value="off" ${config.hfAutoSave === 'off' ? 'selected' : ''}>Не сохранять</option>
+                            <option value="page" ${config.hfAutoSave === 'page' ? 'selected' : ''}>На этой странице</option>
+                            <option value="space" ${config.hfAutoSave === 'space' ? 'selected' : ''}>Для этого Space</option>
+                            <option value="always" ${config.hfAutoSave === 'always' ? 'selected' : ''}>Для всех Space всегда</option>
+                        </select>
+                    </div>
+                    ` : `
+                    <div style="flex:1; display:flex; align-items:center; justify-content:center; gap:5px;" title="Что делать после скачивания (клавиша K / Л)">
+                        <span style="text-align:right; line-height:1.05; font-size:10px; color:#9ca3af;">После<br>скачивания</span>
+                        <select id="mossad-sel-pd" style="background:#1f2937; border:1px solid #374151; color:#fff; border-radius:4px; padding:2px 4px; font-size:11px;">
+                            <option value="none" ${curPd === 'none' ? 'selected' : ''} data-mossad-label="pdNone">${LH('pdNone')}</option>
+                            <option value="wait_end" ${curPd === 'wait_end' ? 'selected' : ''} data-mossad-label="pdWaitEnd">${LH('pdWaitEnd')}</option>
+                            <option value="always" ${curPd === 'always' ? 'selected' : ''} data-mossad-label="pdUpAlways">${LH('pdUpAlways')}</option>
+                            ${isGrok ? `<option value="del" ${curPd === 'del' ? 'selected' : ''} data-mossad-label="pdDel">${LH('pdDel')}</option>`
+                              : (curPd === 'del' ? `<option value="del" selected disabled>${LH('pdDel')} (только Grok)</option>` : '')}
+                        </select>
+                    </div>
+                    `}
+                    <span style="font-size:11px; color:#9ca3af; white-space:nowrap;" title="Сквозной номер успешных закачек на текущем сайте">Закачек: <b id="mossad-txt-site-dl-count" style="color:#38bdf8;">${typeof mossadGetSiteDlCount === 'function' ? mossadGetSiteDlCount() : 0}</b></span>
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 6px;">
                     <label title="Использовать шаблон имени файла при скачивании" style="display:flex; align-items:center; gap:4px; white-space:nowrap; cursor:pointer;">
-                        <input id="mossad-cb-fn-tpl" type="checkbox" style="accent-color:#3b82f6;" ${config.filenameTemplateEnabled ? 'checked' : ''}> <span data-mossad-label=\"tplLabel\">${LH('tplLabel')}</span> <span style="font-size:10px;color:#38bdf8;font-weight:700;" title="Шаблон сохраняется строго для ${rootDomain}">[${rootDomain}]</span>
+                        <input id="mossad-cb-fn-tpl" type="checkbox" style="accent-color:#3b82f6;" ${config.filenameTemplateEnabled ? 'checked' : ''}> <span data-mossad-label="tplLabel">${LH('tplLabel')}</span> <span style="font-size:10px;color:#38bdf8;font-weight:700;" title="Шаблон сохраняется строго для ${rootDomain}">[${rootDomain}]</span>
                     </label>
                     <div style="position:relative; flex:1; min-width:0; display:flex;">
                         <input id="mossad-in-fn-tpl" type="text" placeholder="${getDefaultFilenameTemplate()}" value="${(config.filenameTemplate || '').replace(/"/g, '&quot;')}"
-                            title="Шаблон: {id8} {conv4} {domain} {domainfull} {account} {username} {desc} {title} {date} {time} {ext} {n} {dbl} {oldname} — F2: фокус / теги"
+                            title="Шаблон: {id8} {conv4} {domain} {domainfull} {account} {username} {desc} {title} {date} {time} {ext} {n} {oldname} — F2: фокус / теги"
                             style="width:100%; min-width:0; background:#1f2937; border:1px solid #374151; color:#fff; border-radius:4px; padding:2px 24px 2px 5px; font-size:11px;">
                         <button id="mossad-btn-tpl-f2" type="button" title="F2 — фокус в поле шаблона (повторно F2 — теги)" style="position:absolute; top:-6px; right:3px; background:rgba(31,41,55,0.92); border:1px solid #4b5563; color:#93c5fd; border-radius:3px; padding:0 3px; font-size:9px; font-weight:700; line-height:1.2; cursor:pointer; opacity:0.85;" data-mossad-label="tplF2Btn">${LH('tplF2Btn')}</button>
                     </div>
-                    <button class="mossad-tpl-help-btn" data-for="mossad-in-fn-tpl" title="Теги шаблона и «как скачается сейчас»" style="${MOSSAD_TPL_HELP_BTN_CSS}" data-mossad-label="tplHelpBtn">${LH('tplHelpBtn')}</button>
-                    <button id="mossad-btn-save-tpl-global" title="Сохранить шаблон глобально для ${rootDomain} (во всех вкладках)" style="background:#1f2937; border:1px solid #374151; color:#60a5fa; border-radius:4px; padding:2px 6px; cursor:pointer; font-size:11px;" data-mossad-label="saveTplGlobal">${LH('saveTplGlobal')}</button>
+                    <button class="mossad-tpl-help-btn" data-for="mossad-in-fn-tpl" title="Теги шаблона и «как скачается сейчас»" style="background:#1f2937; border:1px solid #4b5563; color:#fbbf24; border-radius:4px; padding:2px 6px; cursor:pointer; font-size:10px; font-weight:700; font-family:monospace; flex:none;" data-mossad-label="tplTagsBtn">${LH('tplTagsBtn')}</button>
+                    <button id="mossad-btn-reset-tpl-inline" type="button" title="Сбросить шаблон на стандартный для ${rootDomain}" style="background:#1f2937; border:1px solid #374151; color:#f87171; border-radius:4px; padding:2px 6px; cursor:pointer; font-size:11px; flex:none;">↺</button>
+                  </div>
+                  ${isHf ? `
+                  <label title="Предупреждать перед генерацией, если предыдущий результат ещё не скачан" style="display:flex; align-items:center; gap:5px; font-size:11px; color:#e5e7eb; cursor:pointer;"><input id="mossad-cb-hf-warn-unsaved" type="checkbox" style="accent-color:#f59e0b;" ${config.hfWarnUnsaved !== false ? 'checked' : ''}> Защита нескачанного</label>
+                  ` : ''}
                 </div>
-                <div style="border-top: 1px solid #374151; margin: 4px 0;"></div>
-                ${(() => {
-                    const pOn = config.downloadType === 'photo' || config.downloadType === 'all';
-                    const vOn = config.downloadType === 'video' || config.downloadType === 'all';
-                    const dlGroup = `<div id="mossad-dl-toggle-group" style="display:inline-flex; align-items:center; gap:3px; background:#111827; padding:2px 4px; border-radius:6px; border:1px solid #374151;">
-                        <button type="button" id="mossad-btn-dl-photo" title="Скачивание фото (P)" style="position:relative; background:${pOn ? 'rgba(244,114,182,0.2)' : 'transparent'}; border:${pOn ? '1px solid #f472b6' : '1px solid transparent'}; border-radius:4px; cursor:pointer; font-size:12px; padding:2px 7px 1px 5px; opacity:${pOn ? '1' : '0.45'}; transition:all 0.2s;">📷<span style="position:absolute; top:-2px; right:1px; font-size:8px; font-weight:800; color:#f9a8d4; opacity:0.75; pointer-events:none;">P</span></button>
-                        <button type="button" id="mossad-btn-dl-video" title="Скачивание видео (V)" style="position:relative; background:${vOn ? 'rgba(56,189,248,0.2)' : 'transparent'}; border:${vOn ? '1px solid #38bdf8' : '1px solid transparent'}; border-radius:4px; cursor:pointer; font-size:12px; padding:2px 7px 1px 5px; opacity:${vOn ? '1' : '0.45'}; transition:all 0.2s;">🎬<span style="position:absolute; top:-2px; right:1px; font-size:8px; font-weight:800; color:#7dd3fc; opacity:0.75; pointer-events:none;">V</span></button>
-                    </div>`;
-                    if (isAi) return `
-                <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px;">
-                    <span style="font-size:11px; color:#cbd5e1; white-space:nowrap;" title="Автосохранение сгенерированных результатов Space">🤖 HF Авто-DL:</span>
-                    <select id="mossad-sel-hf-autosave" style="background:#1f2937; border:1px solid #374151; color:#38bdf8; border-radius:4px; padding:2px; font-size:11px; flex:1;">
-                        <option value="off" ${config.hfAutoSave === 'off' ? 'selected' : ''}>Не сохранять</option>
-                        <option value="page" ${config.hfAutoSave === 'page' ? 'selected' : ''}>На этой странице</option>
-                        <option value="space" ${config.hfAutoSave === 'space' ? 'selected' : ''}>Для этого Space</option>
-                        <option value="always" ${config.hfAutoSave === 'always' ? 'selected' : ''}>Для всех Space всегда</option>
-                    </select>
-                    ${dlGroup}
-                </div>
-                <div style="border-top: 1px solid #374151; margin: 4px 0;"></div>`;
-                    const pdTxt = LH('pdLabel');
-                    const pdHtml = pdTxt.includes('л') ? pdTxt.replace('л', '<u>л</u>') : pdTxt;
-                    return `
-                <div style="display: flex; justify-content: space-between; align-items: center;">
-                    ${dlGroup}
-                    <span style="display:flex; align-items:center; gap:4px;" title="Что делать после скачивания (клавиша K / Л)">
-                    <span data-mossad-label="pdLabel" style="white-space:nowrap;">${pdHtml}</span>
-                    <select id="mossad-sel-pd" style="background:#1f2937; border:1px solid #374151; color:#fff; border-radius:4px; padding:2px;">
-                        <option value="none" ${mossadPdAction() === 'none' ? 'selected' : ''} data-mossad-label="pdNone">${LH('pdNone')}</option>
-                        <option value="upns" ${mossadPdAction() === 'upns' ? 'selected' : ''} data-mossad-label="pdUpNoSs">${LH('pdUpNoSs')}</option>
-                        <option value="always" ${mossadPdAction() === 'always' ? 'selected' : ''} data-mossad-label="pdUpAlways">${LH('pdUpAlways')}</option>
-                        ${rootDomain === 'grok.com' ? `<option value="del" ${mossadPdAction() === 'del' ? 'selected' : ''} data-mossad-label="pdDel">${LH('pdDel')}</option>`
-                          : (mossadPdAction() === 'del' ? `<option value="del" selected disabled>${LH('pdDel')} (только Grok)</option>` : '')}
-                    </select>
-                    </span>
-                </div>
-                <div style="border-top: 1px solid #374151; margin: 4px 0;"></div>`;
-                })()}
-                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px;">
-                    <label title="Проверять историю скачиваний (G / П)"><input id="mossad-cb-check-history" type="checkbox" style="accent-color:#10b981;" ${config.checkHistory !== false ? 'checked' : ''}> <span data-mossad-label="checkHistLabel">${LH('checkHistLabel').replace(/^П/, '<u>П</u>')}</span></label>
-                    <label title="Качать дубликаты сразу без подтверждения (L / Д)"><input id="mossad-cb-allow-dup" type="checkbox" style="accent-color:#3b82f6;" ${config.allowDuplicates ? 'checked' : ''}> <span data-mossad-label="allowDupLabel">${LH('allowDupLabel').replace(/^Д/, '<u>Д</u>')}</span></label>
-                    ${isAi ? `
-                    <label title="Предупреждать перед генерацией, если предыдущий результат ещё не скачан"><input id="mossad-cb-hf-warn-unsaved" type="checkbox" style="accent-color:#f59e0b;" ${config.hfWarnUnsaved !== false ? 'checked' : ''}> Защита нескачанного</label>
-                    ` : `
-                    <label title="Пауза при переключении вкладки (T / Е)"><input id="mossad-cb-tab" type="checkbox" style="accent-color:#3b82f6;" ${config.stopOnTabSwitch ? 'checked' : ''}> <span data-mossad-label="tabLabel">${LH('tabLabel').replace(/^T/, '<u>T</u>')}</span></label>
-                    <label title="Пауза при потере фокуса браузера (B / И)"><input id="mossad-cb-brsr" type="checkbox" style="accent-color:#3b82f6;" ${config.stopOnBrsrSwitch ? 'checked' : ''}> <span data-mossad-label="brsrLabel">${LH('brsrLabel').replace(/^B/, '<u>B</u>')}</span></label>
-                    <label title="Авто Full Screen при переходе (F / А)"><input id="mossad-cb-universal-fs" type="checkbox" style="accent-color:#3b82f6;" ${(config.autoFS !== undefined ? config.autoFS : config.pinterestAutoFS) ? 'checked' : ''}> <span data-mossad-label="fsLabel">${LH('fsLabel').replace(/^F/, '<u>F</u>')}</span></label>
-                    `}
-                    <label title="Позиция пометки дубликата (D / В)" style="display:flex; align-items:center; gap:2px; font-size:11px;">
-                        <span data-mossad-label="dblLabel">${LH('dblLabel').replace(/^D/, '<u>D</u>')}</span>
-                        <select id="mossad-sel-dbl-pos" style="background:#1f2937; border:1px solid #374151; color:#fff; border-radius:4px; padding:1px 2px; font-size:10px;">
-                            <option value="end" ${config.dblPosition === 'end' ? 'selected' : ''}>В конце</option>
-                            <option value="middle" ${config.dblPosition === 'middle' ? 'selected' : ''}>В сер-не</option>
-                        </select>
-                    </label>
-                    ${rootDomain === 'grok.com' ? `
-                    <label title="Удержание позиции + автоподтверждение удаления (H / Р)"><input id="mossad-cb-holdpost" type="checkbox" style="accent-color:#3b82f6;" ${(config.deleteHoldpost || config.deleteAutoconfirm) ? 'checked' : ''}> <span data-mossad-label="holdPostLabel">${LH('holdPostLabel').replace(/^h/, '<u>h</u>')}</span></label>
-                    ` : ''}
-                </div>
-                <div style="border-top: 1px solid #374151; margin: 4px 0;"></div>
-                <div style="display: flex; justify-content: space-between; align-items: center; font-size:11px; color:#9ca3af; gap:6px;">
-                    <span title="Сквозной номер успешных закачек на текущем сайте">📥 Закачек: <b id="mossad-txt-site-dl-count" style="color:#38bdf8;">${typeof mossadGetSiteDlCount === 'function' ? mossadGetSiteDlCount() : 0}</b></span>
-                    <button id="mossad-panel-account-btn" type="button" style="background:#1f2937; border:1px solid #374151; border-radius:4px; color:#93c5fd; padding:1px 6px; cursor:pointer; font-size:10px; max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${(typeof mossadGetAccount === 'function' && mossadGetAccount()) ? `Аккаунт контейнера ({account}): ${mossadGetAccount()} (клик — изменить)` : 'Задать аккаунт контейнера ({account})'}">${(typeof mossadGetAccount === 'function' && mossadGetAccount()) ? `👤 ${mossadGetAccount().length > 18 ? mossadGetAccount().slice(0, 17) + '…' : mossadGetAccount()}` : '👤 Задать'}</button>
-                </div>
-                ${rootDomain === 'grok.com' ? `
-                <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px; margin-top:2px;">
-                    <span style="color:#9ca3af;" title="Режим интерфейса Grok для этого контейнера (клавиша U / Г)">🤖 <u>U</u>I: <b class="mossad-grok-ui-eff" style="font-size:10px;"></b></span>
-                    <div role="group" style="display:inline-flex; border:1px solid #374151; border-radius:5px; overflow:hidden;">
-                        <button type="button" class="mossad-grok-ui-btn" data-mode="auto" title="Автоопределение (Library / Imagine)" style="border:none; border-right:1px solid #374151; padding:2px 7px; cursor:pointer; font-size:10px;">Auto</button>
-                        <button type="button" class="mossad-grok-ui-btn" data-mode="old" title="Старый интерфейс (/imagine/saved, слайдшоу)" style="border:none; border-right:1px solid #374151; padding:2px 7px; cursor:pointer; font-size:10px;">Old</button>
-                        <button type="button" class="mossad-grok-ui-btn" data-mode="new" title="Новый интерфейс (/library)" style="border:none; padding:2px 7px; cursor:pointer; font-size:10px;">New</button>
+
+                <div style="border-top: 1px solid #374151; margin: 2px 0;"></div>
+
+                <div style="display:flex; flex-direction:column; gap:5px;">
+                  <div style="font-size:10px; font-weight:800; letter-spacing:0.06em; color:#a78bfa; text-transform:uppercase;">ИНТЕРФЕЙС</div>
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                    <div style="display:flex; align-items:center; gap:2px; background:#1f2937; border:1px solid #374151; border-radius:4px; padding:1px 4px;" title="Синхронный масштаб меню и плавающих виджетов">
+                        <span style="font-size:10px; color:#9ca3af;">🔍</span>
+                        <button id="mossad-btn-zoom-dec" style="background:transparent; border:none; color:#e5e7eb; cursor:pointer; font-weight:bold; font-size:12px; padding:0 2px;" title="Уменьшить масштаб (-)" data-mossad-label="zoomDec">${LH('zoomDec')}</button>
+                        <span id="mossad-zoom-val" style="font-size:10px; color:#60a5fa; cursor:pointer; min-width:28px; text-align:center;" title="Клик — сбросить на 100%">${Math.round((config.widgetZoom || 1) * 100)}%</span>
+                        <button id="mossad-btn-zoom-inc" style="background:transparent; border:none; color:#e5e7eb; cursor:pointer; font-weight:bold; font-size:12px; padding:0 2px;" title="Увеличить масштаб (+)" data-mossad-label="zoomInc">${LH('zoomInc')}</button>
                     </div>
+                    ${isGrok ? `
+                    <div style="display:flex; align-items:center; gap:5px; font-size:11px;">
+                        <span style="color:#9ca3af;" title="Режим интерфейса Grok для этого контейнера (клавиша U / Г)"><u>U</u>I:</span>
+                        <div role="group" style="display:inline-flex; border:1px solid #374151; border-radius:5px; overflow:hidden;">
+                            <button type="button" class="mossad-grok-ui-btn" data-mode="auto" title="Auto — автоматически выбирает режим (Old: /imagine/saved, New: /library)" style="border:none; border-right:1px solid #374151; padding:2px 7px; cursor:pointer; font-size:10px;">Auto</button>
+                            <button type="button" class="mossad-grok-ui-btn" data-mode="old" title="Old — библиотека в /imagine/saved, классическое слайдшоу" style="border:none; border-right:1px solid #374151; padding:2px 7px; cursor:pointer; font-size:10px;">Old</button>
+                            <button type="button" class="mossad-grok-ui-btn" data-mode="new" title="New — библиотека в /library" style="border:none; padding:2px 7px; cursor:pointer; font-size:10px;">New</button>
+                        </div>
+                    </div>
+                    ` : ''}
+                  </div>
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px;">
+                    <button id="mossad-panel-account-btn" type="button" style="background:#1f2937; border:1px solid #374151; border-radius:4px; color:#93c5fd; padding:2px 7px; cursor:pointer; font-size:10px; max-width:190px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${(typeof mossadGetAccount === 'function' && mossadGetAccount()) ? `Аккаунт контейнера ({account}): ${mossadGetAccount()} (клик — изменить)` : 'Задать аккаунт контейнера ({account})'}">${(typeof mossadGetAccount === 'function' && mossadGetAccount()) ? `👤 ${mossadGetAccount().length > 20 ? mossadGetAccount().slice(0, 19) + '…' : mossadGetAccount()}` : '👤 Задать'}</button>
+                    <label title="Показать или скрыть верхнюю полосу плавающих виджетов (квота, история, слушатель)" style="display:inline-flex; align-items:center; gap:4px; color:#d1d5db; cursor:pointer;">
+                        <input id="mossad-cb-widgets-vis" type="checkbox" style="accent-color:#38bdf8; margin:0;" ${!_pillsHidden ? 'checked' : ''}>
+                        <span>Виджеты</span>
+                    </label>
+                  </div>
                 </div>
-                ` : ''}
-                <div style="border-top: 1px solid #374151; margin: 4px 0;"></div>
+
+                <div style="border-top: 1px solid #374151; margin: 2px 0;"></div>
                 <div style="display:flex; gap:6px;">
-                    ${isAi ? `
                     <button id="mossad-btn-hk" style="flex:1; background:#374151; border:1px solid #4b5563; border-radius:4px; padding:6px 12px; color:#60a5fa; cursor:pointer; font-weight:bold; font-size:13px; transition:all 0.2s; display:flex; align-items:center; justify-content:center; gap:6px;" title="⚙ Окно настроек (Ctrl+F1)"><span>⚙</span> <span>Настройки</span></button>
-                    <button id="mossad-btn-wiz" style="background:#1e3a8a; border:1px solid #3b82f6; border-radius:4px; padding:6px 12px; color:#93c5fd; cursor:pointer; font-weight:bold; font-size:12px; transition:all 0.2s;" title="🪄 Мастер первичной настройки для ${rootDomain} (M)">🪄 <span data-mossad-label="masterBtn">${LH('masterBtn').replace(/^M/, '<u>M</u>')}</span></button>
-                    ` : `
-                    <button id="mossad-btn-hk" style="background:#374151; border:1px solid #4b5563; border-radius:4px; padding:6px 10px; color:#60a5fa; cursor:pointer; font-weight:bold; font-size:14px; transition:all 0.2s;" title="⚙ Окно настроек (Ctrl+F1)" data-mossad-label="settings">${LH('settings')}</button>
-                    <button id="mossad-btn-rewind-bar" style="background:#1f2937; border:1px solid #374151; border-radius:4px; padding:6px 8px; color:#38bdf8; cursor:pointer; font-weight:bold; font-size:13px; transition:all 0.2s;" title="↺ Перемотать видео (${(typeof formatHotkey === 'function' && config.hk && config.hk.rewind && config.hk.rewind.key) ? formatHotkey(config.hk.rewind) : '—'})">↺</button>
-                    <button id="mossad-btn-wiz" style="flex:1; background:#1e3a8a; border:1px solid #3b82f6; border-radius:4px; padding:6px 10px; color:#93c5fd; cursor:pointer; font-weight:bold; font-size:12px; transition:all 0.2s;" title="🪄 Мастер первичной настройки для ${rootDomain} (M)">🪄 <span data-mossad-label="masterBtn">${LH('masterBtn').replace(/^M/, '<u>M</u>')}</span></button>
-                    `}
+                    <button id="mossad-btn-wiz" style="flex:1; background:#1e3a8a; border:1px solid #3b82f6; border-radius:4px; padding:6px 12px; color:#93c5fd; cursor:pointer; font-weight:bold; font-size:12px; transition:all 0.2s; display:flex; align-items:center; justify-content:center; gap:5px;" title="🪄 Мастер первичной настройки для ${rootDomain} (M)">🪄 <span data-mossad-label="masterBtn">${LH('masterBtn').replace(/^M/, '<u>M</u>')}</span></button>
                 </div>
             `;
             
@@ -1057,12 +1102,15 @@
             // v1.3.41: 0 с — допустимое значение (раньше «0 || 3» / «0 || 2» превращало 0 в 3 / 2 с, а для фото min был 1).
             // Пустое/некорректное поле — значение не меняется.
             const numOr = (v, fallback) => { const n = parseFloat(v); return isFinite(n) ? n : fallback; };
-            panel.querySelector('#mossad-in-loops').oninput = debounce((e) => {
+            const inLoops = panel.querySelector('#mossad-in-loops');
+            if (inLoops) inLoops.oninput = debounce((e) => {
                 Settings.set('videoLoops', Math.max(1, Math.round(numOr(e.target.value, config.videoLoops))));
                 if (typeof mossadSyncVideoLoopState === 'function') mossadSyncVideoLoopState();
             }, 300);
-            panel.querySelector('#mossad-in-pdelay').oninput = debounce((e) => Settings.set('slideshowDelay', Math.max(0, numOr(e.target.value, config.slideshowDelay))), 300);
-            panel.querySelector('#mossad-in-vdelay').oninput = debounce((e) => Settings.set('delayAfterVideo', Math.max(0, numOr(e.target.value, config.delayAfterVideo))), 300);
+            const inPdelay = panel.querySelector('#mossad-in-pdelay');
+            if (inPdelay) inPdelay.oninput = debounce((e) => Settings.set('slideshowDelay', Math.max(0, numOr(e.target.value, config.slideshowDelay))), 300);
+            const inVdelay = panel.querySelector('#mossad-in-vdelay');
+            if (inVdelay) inVdelay.oninput = debounce((e) => Settings.set('delayAfterVideo', Math.max(0, numOr(e.target.value, config.delayAfterVideo))), 300);
             const btnDlPhoto = panel.querySelector('#mossad-btn-dl-photo');
             const btnDlVideo = panel.querySelector('#mossad-btn-dl-video');
             const updateDlButtonsUI = () => {
@@ -1110,7 +1158,8 @@
                     showToast(`🎬 Скачивание видео: ${next === 'video' || next === 'all' ? 'ВКЛ' : 'ВЫКЛ'}`);
                 };
             }
-            panel.querySelector('#mossad-sel-pd').onchange = (e) => Settings.set('pdAction', e.target.value);
+            const selPd = panel.querySelector('#mossad-sel-pd');
+            if (selPd) selPd.onchange = (e) => Settings.set('pdAction', e.target.value);
             const selHfAutoSave = panel.querySelector('#mossad-sel-hf-autosave');
             if (selHfAutoSave) {
                 selHfAutoSave.onchange = (e) => {
@@ -1148,16 +1197,58 @@
             fnTplInput.onblur   = _saveFnTpl;  // сохранить при потере фокуса (Tab / клик)
             fnTplInput.onchange = _saveFnTpl;  // сохранить при Enter
 
-            const btnSaveTplGlobal = panel.querySelector('#mossad-btn-save-tpl-global');
-            if (btnSaveTplGlobal) {
-                btnSaveTplGlobal.onclick = () => {
-                    const val = fnTplInput.value.trim();
-                    Settings.set('filenameTemplate', val);
-                    if (typeof GM_setValue === 'function') {
-                        GM_setValue('mossad_tpl_' + rootDomain, val);
-                        showToast(`💾 Шаблон сохранён глобально для ${rootDomain}`);
+            const btnResetTplInline = panel.querySelector('#mossad-btn-reset-tpl-inline');
+            if (btnResetTplInline) {
+                btnResetTplInline.onclick = () => {
+                    if (typeof GM_deleteValue === 'function') {
+                        try { GM_deleteValue('mossad_tpl_' + rootDomain); } catch (_) {}
+                    }
+                    fnTplInput.value = '';
+                    Settings.set('filenameTemplate', '');
+                    showToast(`↺ Шаблон для ${rootDomain} сброшен к стандартному`);
+                };
+            }
+            const btnBssCollect = panel.querySelector('#mossad-btn-bss-collect');
+            if (btnBssCollect) {
+                btnBssCollect.onclick = () => {
+                    if (typeof isGrokSavedPage === 'function' && isGrokSavedPage() && typeof grokSaveCollection === 'function') {
+                        grokSaveCollection(document.getElementById('mossad-gallery-collect'));
+                        renderPanel();
+                    } else if (typeof grokNavigateToSaved === 'function') {
+                        grokNavigateToSaved();
                     } else {
-                        showToast('💾 Шаблон сохранён локально');
+                        showToast('📂 Откройте страницу Saved для сбора коллекции', true);
+                    }
+                };
+            }
+            const btnBssStop = panel.querySelector('#mossad-btn-bss-stop');
+            if (btnBssStop) {
+                btnBssStop.onclick = () => {
+                    try { if (typeof grokStopGallerySlideshow === 'function') grokStopGallerySlideshow(); } catch (_) {}
+                    try { if (typeof stopSlideshow === 'function') stopSlideshow(); } catch (_) {}
+                    try {
+                        if (typeof GALLERY_COLLECTION_KEY !== 'undefined') sessionStorage.removeItem(GALLERY_COLLECTION_KEY);
+                        if (typeof GALLERY_COLLECT_ACTIVE_KEY !== 'undefined') sessionStorage.removeItem(GALLERY_COLLECT_ACTIVE_KEY);
+                    } catch (_) {}
+                    const barCol = document.getElementById('mossad-gallery-collect');
+                    if (barCol) {
+                        if (typeof mossadLabelEl === 'function') mossadLabelEl(barCol, 'collect');
+                        barCol.dataset.collectedCount = '0';
+                        barCol.style.background = '#1f2937';
+                        barCol.style.color = '#e5e7eb';
+                    }
+                    const pl = document.getElementById('mossad-playlist-panel');
+                    if (pl) pl.remove();
+                    if (window.updateWidgetUI) window.updateWidgetUI();
+                    showToast('■ Большое слайдшоу остановлено, список сброшен');
+                };
+            }
+            const cbWidgetsVis = panel.querySelector('#mossad-cb-widgets-vis');
+            if (cbWidgetsVis) {
+                cbWidgetsVis.onchange = (e) => {
+                    const wantHidden = !e.target.checked;
+                    if (wantHidden !== _pillsHidden) {
+                        btnTogglePills.click();
                     }
                 };
             }
@@ -1310,10 +1401,6 @@
             panel.querySelector('#mossad-btn-hk').onclick = () => {
                 openSettingsWindow(); // v1.3.45: последняя открытая вкладка (раньше всегда «Общие»)
             };
-            const btnRewindBar = panel.querySelector('#mossad-btn-rewind-bar');
-            if (btnRewindBar) {
-                btnRewindBar.onclick = () => { if (typeof doRewind === 'function') doRewind(); };
-            }
             const btnWiz = panel.querySelector('#mossad-btn-wiz');
             if (btnWiz) {
                 btnWiz.onclick = () => { if (typeof mossadOpenSiteWizard === 'function') mossadOpenSiteWizard(hostname); };
@@ -1445,6 +1532,7 @@
             }
             if (typeof updateLoopSingleBtn === 'function') updateLoopSingleBtn();
             if (typeof updateLibFilterBtn === 'function') updateLibFilterBtn();
+            if (typeof window.applyWidgetZoom === 'function') window.applyWidgetZoom();
             if (typeof window.updateSlideshowHud === 'function') {
                 window.updateSlideshowHud();
             }
