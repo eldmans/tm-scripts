@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.72
+// @version      1.4.73
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (window.top === window.self && typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.72';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.73';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -2647,7 +2647,17 @@ cancelable: true,
 composed: true
 };
 const active = (document.activeElement && document.activeElement !== document.body) ? document.activeElement : null;
-if (active) {
+if (rootDomain === 'grok.com' && typeof grokIsFocusTrappedInPlayer === 'function' && grokIsFocusTrappedInPlayer()) {
+try { if (active && typeof active.blur === 'function') active.blur(); } catch (_) {}
+try {
+if (typeof grokGetFilmstripItems === 'function') {
+const fsItems = grokGetFilmstripItems();
+const fsIdx = (typeof grokGetActiveFilmstripIndex === 'function') ? grokGetActiveFilmstripIndex() : -1;
+const fsCur = fsItems[fsIdx >= 0 ? fsIdx : 0];
+if (fsCur && typeof fsCur.focus === 'function') fsCur.focus();
+}
+} catch (_) {}
+} else if (active) {
 try { active.dispatchEvent(new KeyboardEvent('keydown', eventInit)); } catch(e) {}
 try { active.dispatchEvent(new KeyboardEvent('keyup', eventInit)); } catch(e) {}
 }
@@ -2726,8 +2736,28 @@ if (navBtn) {
 triggerClick(navBtn, `Grok Nav Button (${dir})`);
 return true;
 }
-const key = getArrowKey(dir);
-sendDpadKeyEvent(key);
+const mappedArrowKey = isFwd ? 'ArrowDown' : 'ArrowUp';
+if (!isSlideshow && typeof grokRecoverFilmstripStep === 'function') {
+const startUrl = location.href;
+const startFsIdx = (typeof grokGetActiveFilmstripIndex === 'function') ? grokGetActiveFilmstripIndex() : -1;
+if (typeof grokIsFocusTrappedInPlayer === 'function' && grokIsFocusTrappedInPlayer()) {
+grokRecoverFilmstripStep(dir, 'refocus');
+} else {
+sendDpadKeyEvent(mappedArrowKey);
+}
+setTimeout(() => {
+const fsItems = (typeof grokGetFilmstripItems === 'function') ? grokGetFilmstripItems() : [];
+const curFsIdx = (typeof grokGetActiveFilmstripIndex === 'function') ? grokGetActiveFilmstripIndex() : -1;
+const moved = location.href !== startUrl || (curFsIdx !== -1 && curFsIdx !== startFsIdx);
+if (!moved && fsItems.length > 1) {
+const safeIdx = curFsIdx !== -1 ? curFsIdx : 0;
+const canMove = isFwd ? (safeIdx + 1 < fsItems.length) : (safeIdx > 0);
+if (canMove) grokRecoverFilmstripStep(dir, 'next');
+}
+}, 240);
+return true;
+}
+sendDpadKeyEvent(mappedArrowKey);
 return true;
 }
 const key = getArrowKey(dir);
@@ -2836,7 +2866,6 @@ window.extractRootFilename = extractRootFilename;
 function formatDblMark(base, dblSuffix, rootBase, dupNum = 1, dblPosition = (config.dblPosition || 'end')) {
 if (!dblSuffix) return base;
 const tag = `DBL${dupNum || 1}`;
-const cleanRoot = rootBase || 'original';
 if (dblPosition === 'middle') {
 const sepMatch = base.match(/[-_~]/);
 if (sepMatch) {
@@ -2846,10 +2875,14 @@ if (parts.length >= 2) {
 const mid = Math.floor(parts.length / 2);
 const left = parts.slice(0, mid).join(sep);
 const right = parts.slice(mid).join(sep);
-return `${left}-(${cleanRoot})_${tag}-${right}`.replace(/-{2,}/g, '-');
+return `${left}${sep}${tag}${sep}${right}`.replace(/-{2,}/g, '-').replace(/_{2,}/g, '_').replace(/~{2,}/g, '~');
 }
 }
-return `${base}-(${cleanRoot})_${tag}`;
+const midPos = Math.floor(base.length / 2);
+if (midPos > 0) {
+return `${base.slice(0, midPos)}-${tag}-${base.slice(midPos)}`;
+}
+return `${base}-${tag}`;
 }
 return `${base}${dblSuffix}`;
 }
@@ -7205,6 +7238,59 @@ return true;
 }
 return false;
 }
+function grokIsFocusTrappedInPlayer() {
+const ae = document.activeElement;
+if (!ae || ae === document.body || ae === document.documentElement) return false;
+if (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable) return false;
+if (ae.closest && (ae.closest('[id^="mossad-"]') || ae.closest(GROK_FILMSTRIP_SEL))) return false;
+if (ae.tagName === 'VIDEO' || ae.getAttribute('role') === 'slider') return true;
+if (ae.closest && ae.closest('video, [data-testid*="video" i], [data-testid*="player" i], [aria-label*="volume" i], [aria-label*="mute" i]')) return true;
+return ae.tagName === 'BUTTON';
+}
+window.grokIsFocusTrappedInPlayer = grokIsFocusTrappedInPlayer;
+function grokRecoverFilmstripStep(dir = 'down', mode = 'refocus') {
+const isFwd = (dir === 'down' || dir === 'right');
+const mappedKey = isFwd ? 'ArrowDown' : 'ArrowUp';
+try {
+const ae = document.activeElement;
+if (ae && ae !== document.body && typeof ae.blur === 'function' && grokIsFocusTrappedInPlayer()) {
+ae.blur();
+}
+} catch (_) {}
+const items = grokGetFilmstripItems();
+if (!items.length) {
+if (typeof sendDpadKeyEvent === 'function') sendDpadKeyEvent(mappedKey);
+return false;
+}
+const curIdx = grokGetActiveFilmstripIndex();
+const safeCurIdx = curIdx !== -1 ? curIdx : 0;
+const curItem = items[safeCurIdx];
+if (mode === 'next') {
+const nextIdx = isFwd ? (safeCurIdx + 1) : (safeCurIdx - 1);
+if (nextIdx >= 0 && nextIdx < items.length) {
+const nxt = items[nextIdx];
+try { if (typeof nxt.focus === 'function') nxt.focus(); } catch (_) {}
+if (typeof triggerClick === 'function') triggerClick(nxt, `Grok Filmstrip Recover Next (${dir})`);
+else nxt.click();
+setTimeout(() => { try { grokHighlightActivePlaylistItem(); } catch (_) {} }, 120);
+return true;
+}
+return 'end';
+}
+if (curItem) {
+try { if (typeof curItem.focus === 'function') curItem.focus(); } catch (_) {}
+if (typeof triggerClick === 'function') triggerClick(curItem, 'Grok Filmstrip Refocus Current');
+else curItem.click();
+}
+if (typeof sendDpadKeyEvent === 'function') {
+setTimeout(() => {
+try { if (curItem && typeof curItem.focus === 'function') curItem.focus(); } catch (_) {}
+sendDpadKeyEvent(mappedKey);
+}, 40);
+}
+return true;
+}
+window.grokRecoverFilmstripStep = grokRecoverFilmstripStep;
 
 // ── src/engines/grok/navigation.js ──
 function _grokScrollTopSmooth() {
@@ -7272,6 +7358,7 @@ window.grokNavigateToSaved = grokNavigateToSaved;
 const GROK_LIB_FILTER_MODES = ['all', 'video', 'photo'];
 const GROK_LIB_NON_MEDIA_PATH_RE = /^\/library\/(?:files|docs|documents|chat|chats|conversations|projects)(?:\/|$)/i;
 const GROK_LIB_NON_MEDIA_TAB_RE = /^(?:files|файлы|documents|документы|chats|чаты|projects|проекты)$/i;
+const _grokFilmstripDurCache = new Map();
 let _grokLibFilterTimer = null;
 let _grokLibScanTimer = null;
 let _grokLibObserver = null;
@@ -7370,12 +7457,52 @@ cur = cur.parentElement;
 }
 return best;
 }
+function _grokFilmstripKeyForEl(el) {
+if (!el) return '';
+const media = el.querySelector && el.querySelector('video, img, source');
+const src = media ? (media.currentSrc || media.src || media.getAttribute('src') || '') : '';
+const u = (typeof grokExtractUuid === 'function' ? grokExtractUuid(src || (el.getAttribute('aria-label') || '') || (el.dataset && (el.dataset.id || el.dataset.uuid)) || '') : '');
+if (u) return u;
+return src ? stripUrlQuery(src) : '';
+}
+function _grokLearnFilmstripDurFromActive() {
+try {
+if (typeof grokGetFilmstripItems !== 'function' || typeof getActiveVideo !== 'function') return;
+const items = grokGetFilmstripItems();
+if (!items.length) return;
+const av = getActiveVideo();
+if (!av) return;
+if (!av.dataset.mossadFsDurHook) {
+av.dataset.mossadFsDurHook = '1';
+av.addEventListener('loadedmetadata', () => grokScheduleLibraryScan(60), { once: true });
+av.addEventListener('durationchange', () => grokScheduleLibraryScan(60), { once: true });
+}
+if (!isFinite(av.duration) || av.duration <= 0) return;
+const dur = grokFormatLibDuration(av.duration);
+if (!dur) return;
+const idx = typeof grokGetActiveFilmstripIndex === 'function' ? grokGetActiveFilmstripIndex() : -1;
+const activeItem = idx >= 0 ? items[idx] : null;
+if (activeItem) {
+activeItem.dataset.mossadDur = dur;
+const k = _grokFilmstripKeyForEl(activeItem) || (typeof grokExtractUuid === 'function' ? grokExtractUuid(location.pathname) : '');
+if (k) _grokFilmstripDurCache.set(k, dur);
+}
+} catch (_) {}
+}
 function _grokExtractCardVideoDuration(card) {
 if (!card) return '';
+if (card.dataset && card.dataset.mossadDur) return card.dataset.mossadDur;
+const k = _grokFilmstripKeyForEl(card);
+if (k && _grokFilmstripDurCache.has(k)) return _grokFilmstripDurCache.get(k);
 const vids = card.querySelectorAll('video');
 for (const v of vids) {
 if (isFinite(v.duration) && v.duration > 0) {
-return grokFormatLibDuration(v.duration);
+const dur = grokFormatLibDuration(v.duration);
+if (dur) {
+if (card.dataset) card.dataset.mossadDur = dur;
+if (k) _grokFilmstripDurCache.set(k, dur);
+return dur;
+}
 }
 if (!v.dataset.mossadDurHook) {
 v.dataset.mossadDurHook = '1';
@@ -7395,26 +7522,54 @@ if (ma) return ma[1];
 }
 return '';
 }
+function _grokFilmstripHasNativePlayIcon(el) {
+if (!el || !el.querySelectorAll) return false;
+const svgs = el.querySelectorAll('svg');
+for (const s of svgs) {
+if (s.closest && s.closest('[data-mossad-lib-badge="1"]')) continue;
+const p = s.querySelector('path, polygon');
+if (!p) continue;
+const d = (p.getAttribute('d') || '').toLowerCase();
+const aria = (el.getAttribute('aria-label') || '').toLowerCase();
+if (aria.includes('video') || aria.includes('видео') || p.tagName === 'POLYGON' || /^m\s*[0-9.,\s]+l/i.test(d)) {
+return true;
+}
+}
+return false;
+}
 function grokClassifyLibraryCard(card) {
 if (!card || !card.querySelector) return null;
+if (card.dataset && card.dataset.mossadDur) return 'video';
+const k = _grokFilmstripKeyForEl(card);
+if (k && _grokFilmstripDurCache.has(k)) return 'video';
 if (card.querySelector('video, source[type^="video"]')) return 'video';
 const imgs = Array.from(card.querySelectorAll('img')).filter(_grokIsValidLibImg);
-if (imgs.some(im => /\.(?:mp4|webm|mov)(?:[?#]|$)/i.test(im.currentSrc || im.src || ''))) return 'video';
+if (imgs.some(im => /\.(?:mp4|webm|mov)|generated_video/i.test(im.currentSrc || im.src || ''))) return 'video';
 if (card.querySelector('span.tabular-nums')) {
 const txt = (card.querySelector('span.tabular-nums').textContent || '').trim();
 if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(txt)) return 'video';
+}
+const isFilmstrip = Boolean((card.matches && card.matches(GROK_FILMSTRIP_SEL)) || (card.closest && card.closest(GROK_FILMSTRIP_SEL)));
+if (isFilmstrip) {
+const aria = (card.getAttribute('aria-label') || '').toLowerCase();
+if (aria.includes('video') || aria.includes('видео') || _grokFilmstripHasNativePlayIcon(card)) return 'video';
 }
 if (imgs.length > 0) return 'photo';
 return null;
 }
 function _grokUpdateCardBadge(card, type) {
 const existing = card.querySelector('[data-mossad-lib-badge="1"]');
-const isMainViewer = !!(card.closest && card.closest('div[role="dialog"], [aria-modal="true"]') && !card.closest(GROK_FILMSTRIP_SEL));
+const isFilmstrip = Boolean((card.matches && card.matches(GROK_FILMSTRIP_SEL)) || (card.closest && card.closest(GROK_FILMSTRIP_SEL)));
+const isMainViewer = !!(card.closest && card.closest('div[role="dialog"], [aria-modal="true"]') && !isFilmstrip);
 if (type !== 'video' || isMainViewer) {
 if (existing) existing.remove();
 return;
 }
 const dur = _grokExtractCardVideoDuration(card);
+if (!dur && isFilmstrip && _grokFilmstripHasNativePlayIcon(card)) {
+if (existing) existing.remove();
+return;
+}
 try {
 if (getComputedStyle(card).position === 'static') card.style.position = 'relative';
 } catch (_) {
@@ -7425,7 +7580,24 @@ badge.setAttribute('data-mossad-lib-badge', '1');
 badge.className = 'mossad-lib-badge';
 if (dur) {
 badge.textContent = dur;
-badge.style.cssText = [
+badge.style.cssText = isFilmstrip ? [
+'position:absolute',
+'right:3px',
+'bottom:3px',
+'padding:1px 4px',
+'border-radius:4px',
+'background:rgba(15,23,42,0.82)',
+'color:#ffffff',
+'font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif',
+'font-weight:700',
+'font-size:calc(10px * var(--mossad-ui-zoom, 1))',
+'line-height:1.1',
+'letter-spacing:0.01em',
+'box-shadow:0 1px 4px rgba(0,0,0,0.45)',
+'pointer-events:none',
+'z-index:5',
+'user-select:none'
+].join(';') : [
 'position:absolute',
 'right:6px',
 'bottom:6px',
@@ -7444,13 +7616,15 @@ badge.style.cssText = [
 'user-select:none'
 ].join(';');
 } else {
+const sz = isFilmstrip ? '16px' : '26px';
+const off = isFilmstrip ? '3px' : '6px';
 badge.innerHTML = '<svg viewBox="0 0 24 24" style="width:58%;height:58%;fill:currentColor;margin-left:8%;" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>';
 badge.style.cssText = [
 'position:absolute',
-'right:6px',
-'bottom:6px',
-'width:calc(26px * var(--mossad-ui-zoom, 1))',
-'height:calc(26px * var(--mossad-ui-zoom, 1))',
+`right:${off}`,
+`bottom:${off}`,
+`width:calc(${sz} * var(--mossad-ui-zoom, 1))`,
+`height:calc(${sz} * var(--mossad-ui-zoom, 1))`,
 'border-radius:9999px',
 'background:rgba(15,23,42,0.58)',
 'border:1px solid rgba(255,255,255,0.38)',
@@ -7483,13 +7657,23 @@ return entries;
 }
 function grokApplyLibraryFilterAndBadges() {
 if (rootDomain !== 'grok.com') return;
+_grokLearnFilmstripDurFromActive();
 const inMediaView = isGrokLibraryMediaView();
+const fsItems = (typeof grokGetFilmstripItems === 'function') ? grokGetFilmstripItems() : [];
+const fsSet = new Set(fsItems);
 if (!inMediaView) {
 document.querySelectorAll('[data-mossad-lib-hidden="1"]').forEach(el => {
 el.removeAttribute('data-mossad-lib-hidden');
 if (el.dataset) delete el.dataset.mossadLibHidden;
 });
-document.querySelectorAll('[data-mossad-lib-badge="1"]').forEach(el => el.remove());
+document.querySelectorAll('[data-mossad-lib-badge="1"]').forEach(el => {
+if (!el.closest || !el.closest(GROK_FILMSTRIP_SEL)) el.remove();
+});
+for (const fsEl of fsItems) {
+if (fsEl.closest && fsEl.closest('[id^="mossad"]')) continue;
+const ftype = grokClassifyLibraryCard(fsEl);
+_grokUpdateCardBadge(fsEl, ftype);
+}
 return;
 }
 _grokEnsureLibraryStyles();
@@ -7505,6 +7689,12 @@ if (card.dataset) delete card.dataset.mossadLibHidden;
 card.setAttribute('data-mossad-lib-hidden', '1');
 if (card.dataset) card.dataset.mossadLibHidden = '1';
 }
+}
+for (const fsEl of fsItems) {
+if (fsEl.closest && fsEl.closest('[id^="mossad"]')) continue;
+if (entries.some(e => e.card === fsEl) || !fsSet.has(fsEl)) continue;
+const ftype = grokClassifyLibraryCard(fsEl);
+_grokUpdateCardBadge(fsEl, ftype);
 }
 }
 window.grokApplyLibraryFilterAndBadges = grokApplyLibraryFilterAndBadges;
@@ -7616,7 +7806,8 @@ if (_grokLibObserver) return;
 const target = document.body || document.documentElement;
 if (!target || typeof MutationObserver !== 'function') return;
 _grokLibObserver = new MutationObserver((mutations) => {
-if (!isGrokLibraryMediaView()) return;
+const hasFs = (typeof grokGetFilmstripItems === 'function') && grokGetFilmstripItems().length > 0;
+if (!isGrokLibraryMediaView() && !hasFs) return;
 for (const m of mutations) {
 if (m.target && m.target.closest && m.target.closest('[id^="mossad"]')) continue;
 grokScheduleLibraryScan(140);
@@ -16167,7 +16358,20 @@ const dPadDir = (dirs && dirs.length) ? dirs[0] : 'down';
 const startUrl = location.href;
 const isGrokLib = (rootDomain === 'grok.com' && typeof isGrokLibraryPage === 'function' && isGrokLibraryPage());
 const startMediaKey = isGrokLib ? grokLibraryMediaKey() : '';
-const didAdvance = () => (location.href !== startUrl) || (isGrokLib && grokLibraryMediaKey() !== startMediaKey);
+const startFsIdx = (rootDomain === 'grok.com' && typeof grokGetActiveFilmstripIndex === 'function') ? grokGetActiveFilmstripIndex() : -1;
+const startMediaObj = (rootDomain === 'grok.com' && typeof getGrokMedia === 'function') ? getGrokMedia() : null;
+const startGrokUrl = startMediaObj && startMediaObj.url ? startMediaObj.url : '';
+const didAdvance = () => {
+if (location.href !== startUrl) return true;
+if (isGrokLib && grokLibraryMediaKey() !== startMediaKey) return true;
+if (rootDomain === 'grok.com') {
+const curFsIdx = (typeof grokGetActiveFilmstripIndex === 'function') ? grokGetActiveFilmstripIndex() : -1;
+if (startFsIdx !== -1 && curFsIdx !== -1 && curFsIdx !== startFsIdx) return true;
+const curM = (typeof getGrokMedia === 'function') ? getGrokMedia() : null;
+if (curM && curM.url && startGrokUrl && curM.url !== startGrokUrl) return true;
+}
+return false;
+};
 const sendSlideStep = () => {
 if (typeof performDpadStep === 'function') {
 performDpadStep(dPadDir, true);
@@ -16182,21 +16386,34 @@ document.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }));
 }
 triggerUniversalFullScreen();
 };
+if (rootDomain === 'grok.com' && typeof grokIsFocusTrappedInPlayer === 'function' && grokIsFocusTrappedInPlayer() && typeof grokRecoverFilmstripStep === 'function') {
+grokRecoverFilmstripStep(dPadDir, 'refocus');
+} else {
 sendSlideStep();
+}
 setTimeout(() => {
 if (!slideshowActive || slideshowPaused || _isRewinding) return;
 if (didAdvance()) return;
-console.log('[MOSSAD] Конец ленты? Попытка 2 (через 1с)...');
+console.log('[MOSSAD] Слайд не сменился — попытка 2 (фокус на киноплёнку + стрелка)...');
+if (rootDomain === 'grok.com' && typeof grokRecoverFilmstripStep === 'function') {
+grokRecoverFilmstripStep(dPadDir, 'refocus');
+} else {
 sendSlideStep();
+}
 setTimeout(() => {
 if (!slideshowActive || slideshowPaused || _isRewinding) return;
 if (didAdvance()) return;
-console.log('[MOSSAD] Конец ленты? Попытка 3 (на 4-й секунде)...');
+console.log('[MOSSAD] Слайд не сменился — попытка 3 (клик по следующему кадру киноплёнки)...');
+if (rootDomain === 'grok.com' && typeof grokRecoverFilmstripStep === 'function') {
+const nxtRes = grokRecoverFilmstripStep(dPadDir, 'next');
+if (nxtRes !== true) sendSlideStep();
+} else {
 sendSlideStep();
+}
 setTimeout(() => {
 if (!slideshowActive || slideshowPaused || _isRewinding) return;
 if (didAdvance()) return;
-console.warn('[MOSSAD] Достигнут конец ленты (3 попытки без смены URL)');
+console.warn('[MOSSAD] Достигнут конец ленты (все попытки без смены слайда)');
 if (config.loopFeed) {
 showToast('🔄 Конец ленты: повтор плейлиста (R)...');
 doRewind(() => {
@@ -16208,8 +16425,8 @@ scheduleNextSlideCycle(0);
 stopSlideshow();
 showToast('⏹ Слайдшоу остановлено: конец ленты', true);
 }
-}, 1000);
-}, 3000);
+}, 2000);
+}, 1500);
 }, 1000);
 };
 if (config.downloadType !== 'none') {
@@ -18171,55 +18388,23 @@ dblPosition: h.draft.dblMiddle ? 'middle' : 'end',
 };
 const vars = h.vars || (h.ctx ? _tplDraftVars(h) : null);
 if (vars) {
-const name = renderFilenameTemplate(tpl, vars, false, '', vars.ext, dblOpts);
+const isDup = Boolean(h.draft.dblMarkEnabled);
+const previewVars = isDup
+? Object.assign({}, vars, { dbl: ' DBL1', oldname: vars.oldname || '', dupnum: 1 })
+: Object.assign({}, vars, { dbl: '' });
+const name = renderFilenameTemplate(tpl, previewVars, isDup, isDup ? ' DBL1' : '', vars.ext, dblOpts);
 const nameEl = h.box.querySelector('[data-th="name"]');
 if (nameEl) nameEl.textContent = name;
-const dblRow = h.box.querySelector('[data-th="name-dbl-row"]');
-const dblEl = h.box.querySelector('[data-th="name-dbl"]');
-if (dblRow && dblEl) {
-if (h.draft.dblMarkEnabled) {
-const dupVars = Object.assign({}, vars, { dbl: ' DBL1', oldname: vars.oldname || name.replace(/\.[^.]+$/, ''), dupnum: 1 });
-dblEl.textContent = renderFilenameTemplate(tpl, dupVars, true, ' DBL1', vars.ext, dblOpts);
-dblRow.style.display = 'block';
-} else {
-dblRow.style.display = 'none';
-}
-}
 const issues = mossadTemplateTagIssues(tpl, vars);
-const bad = (raw) => issues.find(x => x.raw === raw);
-const pinnedSet = new Set(h.draft.pinnedTags || []);
-const tplHl = h.box.querySelector('[data-th="tpl"]');
-if (tplHl) {
-tplHl.innerHTML = mossadTplScan(tpl).map(p => {
-if (p.raw == null) return _tplEsc(p.text);
-const b = bad(p.raw);
-if (b) return `<span style="color:#f87171;text-decoration:line-through;" title="${_tplEsc(b.err)}">${_tplEsc(p.raw)}</span>`;
-const tk = _tplTagKey(p.inner);
-if (tk && pinnedSet.has(tk)) {
-return `<span style="color:#fca5a5;background:rgba(127,29,29,0.55);border:1px solid #ef4444;border-radius:4px;padding:0 3px;font-weight:700;" title="Закреплён (нельзя удалить)">🔒${_tplEsc(p.raw)}</span>`;
-}
-return `<span style="color:#93c5fd;">${_tplEsc(p.raw)}</span>`;
-}).join('');
-}
 const warn = h.box.querySelector('[data-th="warn"]');
 if (warn) {
 warn.style.display = issues.length ? 'block' : 'none';
 warn.textContent = issues.length ? `${L('tplHelpUnknown')} ${issues.map(x => `${x.raw} (${x.err})`).join(' ')}` : '';
 }
 }
-const autoEl = h.box.querySelector('[data-th="autotail"]');
-if (autoEl) {
-const hasDomVar = /\{(domain|site|domainfull)\b/i.test(tpl);
-const hasDblVar = /\{dbl\}/i.test(tpl);
-const hasExtVar = /\{ext\b/i.test(tpl);
-const chip = (txt, title) => `<span title="${_tplEsc(title)}" style="display:inline-block;padding:1px 6px;border-radius:9999px;background:rgba(55,65,81,0.55);border:1px dashed #4b5563;color:#9ca3af;font-size:10px;cursor:default;">${_tplEsc(txt)}</span>`;
-const parts = [];
-if (!hasDomVar) parts.push(chip('+ {domain} (в начало)', 'Домен добавляется автоматически, если тег домена не указан в шаблоне'));
-if (h.draft.dblMarkEnabled && !hasDblVar) parts.push(chip(`+ DBL (${h.draft.dblMiddle ? 'в середину' : 'в конец'})`, 'Пометка дубликата добавляется автоматически при совпадении'));
-if (!hasExtVar) parts.push(chip('+ .{ext}', 'Расширение файла добавляется автоматически'));
-autoEl.innerHTML = parts.length
-? `<span style="color:#6b7280;font-size:11px;">Автохвост (не кликается):</span> ${parts.join(' ')}`
-: '<span style="color:#6b7280;font-size:11px;">Автохвост: все системные поля заданы в шаблоне вручную</span>';
+const dblWhereEl = h.box.querySelector('[data-th="dbl-where"]');
+if (dblWhereEl) {
+dblWhereEl.textContent = h.draft.dblMiddle ? 'в середину' : 'в конец';
 }
 const offEl = h.box.querySelector('[data-th="off"]');
 if (offEl) offEl.style.display = config.filenameTemplateEnabled ? 'none' : 'block';
@@ -18451,14 +18636,6 @@ box.innerHTML = `
                 <span style="color:#9ca3af;" data-mossad-label="tplSepLabel">${LH('tplSepLabel')}</span>
                 <input data-th="sep" type="text" maxlength="8" style="width:46px;background:#111827;border:1px solid #374151;border-radius:4px;color:#e5e7eb;padding:1px 4px;font-size:12px;">
               </span>
-              <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;color:#e5e7eb;" title="Добавлять пометку DBL при скачивании дубликата">
-                <input data-th="dbl-mark" type="checkbox" style="accent-color:#38bdf8;" ${draft.dblMarkEnabled ? 'checked' : ''}>
-                <span>Дубли</span>
-              </label>
-              <label data-th="dbl-mid-lbl" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;color:#d1d5db;opacity:${draft.dblMarkEnabled ? '1' : '0.45'};" title="Помещать пометку дубликата в середину имени файла вместо конца">
-                <input data-th="dbl-middle" type="checkbox" style="accent-color:#38bdf8;" ${draft.dblMiddle ? 'checked' : ''} ${draft.dblMarkEnabled ? '' : 'disabled'}>
-                <span>в середину</span>
-              </label>
             </div>
             <div style="margin-bottom:6px;display:flex;align-items:center;gap:5px;">
               <span style="color:#38bdf8;font-weight:bold;white-space:nowrap;">✏️ Шаблон:</span>
@@ -18469,12 +18646,15 @@ box.innerHTML = `
               <button data-th="redo" type="button" title="Вернуть (Ctrl+Y / Ctrl+Shift+Z)" style="background:#1f2937;border:1px solid #374151;color:#93c5fd;border-radius:4px;padding:2px 7px;cursor:pointer;font-size:13px;line-height:1.2;">↷</button>
               <button data-th="tpl-clear" type="button" title="Очистить незакреплённые теги" style="background:#1f2937;border:1px solid #374151;color:#9ca3af;border-radius:4px;padding:2px 7px;cursor:pointer;font-size:12px;line-height:1.2;">🧹</button>
             </div>
-            <div style="margin-bottom:3px;"><span style="color:#9ca3af;" data-mossad-label="tplHelpNow">${LH('tplHelpNow')}</span>
+            <div style="margin-bottom:5px;"><span style="color:#9ca3af;" data-mossad-label="tplHelpNow">${LH('tplHelpNow')}</span>
               <code data-th="name" style="color:#34d399;font-weight:700;word-break:break-all;">…</code></div>
-            <div data-th="name-dbl-row" style="margin-bottom:3px;"><span style="color:#9ca3af;">Дубль назовётся:</span>
-              <code data-th="name-dbl" style="color:#fbbf24;font-weight:700;word-break:break-all;">…</code></div>
-            <div style="margin-bottom:4px;color:#9ca3af;font-size:11px;">Подсветка тегов: <code data-th="tpl" style="word-break:break-all;"></code></div>
-            <div data-th="autotail" style="margin-bottom:4px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;pointer-events:none;user-select:none;"></div>
+            <div style="margin-bottom:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:#e5e7eb;font-size:12px;">
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+                <input data-th="dbl-mark" type="checkbox" style="accent-color:#38bdf8;" ${draft.dblMarkEnabled ? 'checked' : ''}>
+                <span>При скачивании дубля добавлять DBL <span data-th="dbl-where">${draft.dblMiddle ? 'в середину' : 'в конец'}</span> имени файла.</span>
+              </label>
+              <span data-th="dbl-mid-lbl" style="opacity:${draft.dblMarkEnabled ? '1' : '0.45'};">(<label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;"><input data-th="dbl-middle" type="checkbox" style="accent-color:#38bdf8;" ${draft.dblMiddle ? 'checked' : ''} ${draft.dblMarkEnabled ? '' : 'disabled'}><span>в середину</span></label>)</span>
+            </div>
             <div data-th="lock-msg" style="display:none;color:#fca5a5;background:rgba(127,29,29,0.35);border:1px solid #ef4444;border-radius:6px;padding:3px 8px;margin-bottom:4px;font-size:11px;"></div>
             <div data-th="warn" style="display:none;color:#f87171;margin-bottom:4px;"></div>
             <div data-th="off" style="display:none;color:#fbbf24;margin-bottom:4px;">Галочка «Шаблон» выключена — сейчас файл сохранится с именем по умолчанию (без шаблона).</div>
@@ -25364,6 +25544,31 @@ e.stopImmediatePropagation();
 grokLibraryStepFiltered(dir, false);
 return;
 }
+}
+if (e.isTrusted && rootDomain === 'grok.com'
+&& (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+&& !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey
+&& typeof grokRecoverFilmstripStep === 'function') {
+const dir = (e.key === 'ArrowDown' || e.key === 'ArrowRight') ? 'down' : 'up';
+const isFwd = dir === 'down';
+if (typeof grokIsFocusTrappedInPlayer === 'function' && grokIsFocusTrappedInPlayer()) {
+e.preventDefault();
+e.stopImmediatePropagation();
+grokRecoverFilmstripStep(dir, 'refocus');
+return;
+}
+const startUrl = location.href;
+const startFsIdx = (typeof grokGetActiveFilmstripIndex === 'function') ? grokGetActiveFilmstripIndex() : -1;
+setTimeout(() => {
+const fsItems = (typeof grokGetFilmstripItems === 'function') ? grokGetFilmstripItems() : [];
+const curFsIdx = (typeof grokGetActiveFilmstripIndex === 'function') ? grokGetActiveFilmstripIndex() : -1;
+const moved = location.href !== startUrl || (curFsIdx !== -1 && curFsIdx !== startFsIdx);
+if (!moved && fsItems.length > 1) {
+const safeIdx = curFsIdx !== -1 ? curFsIdx : 0;
+const canMove = isFwd ? (safeIdx + 1 < fsItems.length) : (safeIdx > 0);
+if (canMove) grokRecoverFilmstripStep(dir, 'next');
+}
+}, 240);
 }
 if (!mossadSlideshowHotkeysEnabled()) return;
 const isGrokPost = (rootDomain === 'grok.com' && isGrokPostPage());

@@ -1,4 +1,4 @@
-# MOSSAD (Media Objects Slideshow and Download) — v1.4.72
+# MOSSAD (Media Objects Slideshow and Download) — v1.4.73
 
 🇺🇸 **English** | 🇷🇺 **Русский** (ниже)
 

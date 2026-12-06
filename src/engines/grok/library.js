@@ -5,6 +5,7 @@
     const GROK_LIB_FILTER_MODES = ['all', 'video', 'photo'];
     const GROK_LIB_NON_MEDIA_PATH_RE = /^\/library\/(?:files|docs|documents|chat|chats|conversations|projects)(?:\/|$)/i;
     const GROK_LIB_NON_MEDIA_TAB_RE = /^(?:files|файлы|documents|документы|chats|чаты|projects|проекты)$/i;
+    const _grokFilmstripDurCache = new Map();
     let _grokLibFilterTimer = null;
     let _grokLibScanTimer = null;
     let _grokLibObserver = null;
@@ -118,12 +119,54 @@
         return best;
     }
 
+    function _grokFilmstripKeyForEl(el) {
+        if (!el) return '';
+        const media = el.querySelector && el.querySelector('video, img, source');
+        const src = media ? (media.currentSrc || media.src || media.getAttribute('src') || '') : '';
+        const u = (typeof grokExtractUuid === 'function' ? grokExtractUuid(src || (el.getAttribute('aria-label') || '') || (el.dataset && (el.dataset.id || el.dataset.uuid)) || '') : '');
+        if (u) return u;
+        return src ? stripUrlQuery(src) : '';
+    }
+
+    function _grokLearnFilmstripDurFromActive() {
+        try {
+            if (typeof grokGetFilmstripItems !== 'function' || typeof getActiveVideo !== 'function') return;
+            const items = grokGetFilmstripItems();
+            if (!items.length) return;
+            const av = getActiveVideo();
+            if (!av) return;
+            if (!av.dataset.mossadFsDurHook) {
+                av.dataset.mossadFsDurHook = '1';
+                av.addEventListener('loadedmetadata', () => grokScheduleLibraryScan(60), { once: true });
+                av.addEventListener('durationchange', () => grokScheduleLibraryScan(60), { once: true });
+            }
+            if (!isFinite(av.duration) || av.duration <= 0) return;
+            const dur = grokFormatLibDuration(av.duration);
+            if (!dur) return;
+            const idx = typeof grokGetActiveFilmstripIndex === 'function' ? grokGetActiveFilmstripIndex() : -1;
+            const activeItem = idx >= 0 ? items[idx] : null;
+            if (activeItem) {
+                activeItem.dataset.mossadDur = dur;
+                const k = _grokFilmstripKeyForEl(activeItem) || (typeof grokExtractUuid === 'function' ? grokExtractUuid(location.pathname) : '');
+                if (k) _grokFilmstripDurCache.set(k, dur);
+            }
+        } catch (_) {}
+    }
+
     function _grokExtractCardVideoDuration(card) {
         if (!card) return '';
+        if (card.dataset && card.dataset.mossadDur) return card.dataset.mossadDur;
+        const k = _grokFilmstripKeyForEl(card);
+        if (k && _grokFilmstripDurCache.has(k)) return _grokFilmstripDurCache.get(k);
         const vids = card.querySelectorAll('video');
         for (const v of vids) {
             if (isFinite(v.duration) && v.duration > 0) {
-                return grokFormatLibDuration(v.duration);
+                const dur = grokFormatLibDuration(v.duration);
+                if (dur) {
+                    if (card.dataset) card.dataset.mossadDur = dur;
+                    if (k) _grokFilmstripDurCache.set(k, dur);
+                    return dur;
+                }
             }
             if (!v.dataset.mossadDurHook) {
                 v.dataset.mossadDurHook = '1';
@@ -144,14 +187,38 @@
         return '';
     }
 
+    function _grokFilmstripHasNativePlayIcon(el) {
+        if (!el || !el.querySelectorAll) return false;
+        const svgs = el.querySelectorAll('svg');
+        for (const s of svgs) {
+            if (s.closest && s.closest('[data-mossad-lib-badge="1"]')) continue;
+            const p = s.querySelector('path, polygon');
+            if (!p) continue;
+            const d = (p.getAttribute('d') || '').toLowerCase();
+            const aria = (el.getAttribute('aria-label') || '').toLowerCase();
+            if (aria.includes('video') || aria.includes('видео') || p.tagName === 'POLYGON' || /^m\s*[0-9.,\s]+l/i.test(d)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     function grokClassifyLibraryCard(card) {
         if (!card || !card.querySelector) return null;
+        if (card.dataset && card.dataset.mossadDur) return 'video';
+        const k = _grokFilmstripKeyForEl(card);
+        if (k && _grokFilmstripDurCache.has(k)) return 'video';
         if (card.querySelector('video, source[type^="video"]')) return 'video';
         const imgs = Array.from(card.querySelectorAll('img')).filter(_grokIsValidLibImg);
-        if (imgs.some(im => /\.(?:mp4|webm|mov)(?:[?#]|$)/i.test(im.currentSrc || im.src || ''))) return 'video';
+        if (imgs.some(im => /\.(?:mp4|webm|mov)|generated_video/i.test(im.currentSrc || im.src || ''))) return 'video';
         if (card.querySelector('span.tabular-nums')) {
             const txt = (card.querySelector('span.tabular-nums').textContent || '').trim();
             if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(txt)) return 'video';
+        }
+        const isFilmstrip = Boolean((card.matches && card.matches(GROK_FILMSTRIP_SEL)) || (card.closest && card.closest(GROK_FILMSTRIP_SEL)));
+        if (isFilmstrip) {
+            const aria = (card.getAttribute('aria-label') || '').toLowerCase();
+            if (aria.includes('video') || aria.includes('видео') || _grokFilmstripHasNativePlayIcon(card)) return 'video';
         }
         if (imgs.length > 0) return 'photo';
         return null;
@@ -159,7 +226,8 @@
 
     function _grokUpdateCardBadge(card, type) {
         const existing = card.querySelector('[data-mossad-lib-badge="1"]');
-        const isMainViewer = !!(card.closest && card.closest('div[role="dialog"], [aria-modal="true"]') && !card.closest(GROK_FILMSTRIP_SEL));
+        const isFilmstrip = Boolean((card.matches && card.matches(GROK_FILMSTRIP_SEL)) || (card.closest && card.closest(GROK_FILMSTRIP_SEL)));
+        const isMainViewer = !!(card.closest && card.closest('div[role="dialog"], [aria-modal="true"]') && !isFilmstrip);
         if (type !== 'video' || isMainViewer) {
             if (existing) existing.remove();
             return;
@@ -167,6 +235,10 @@
 
         // Если нативной плашки длительности уже нет в карточке или хотим нашу единую в правом нижнем углу:
         const dur = _grokExtractCardVideoDuration(card);
+        if (!dur && isFilmstrip && _grokFilmstripHasNativePlayIcon(card)) {
+            if (existing) existing.remove();
+            return;
+        }
         try {
             if (getComputedStyle(card).position === 'static') card.style.position = 'relative';
         } catch (_) {
@@ -179,7 +251,24 @@
 
         if (dur) {
             badge.textContent = dur;
-            badge.style.cssText = [
+            badge.style.cssText = isFilmstrip ? [
+                'position:absolute',
+                'right:3px',
+                'bottom:3px',
+                'padding:1px 4px',
+                'border-radius:4px',
+                'background:rgba(15,23,42,0.82)',
+                'color:#ffffff',
+                'font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif',
+                'font-weight:700',
+                'font-size:calc(10px * var(--mossad-ui-zoom, 1))',
+                'line-height:1.1',
+                'letter-spacing:0.01em',
+                'box-shadow:0 1px 4px rgba(0,0,0,0.45)',
+                'pointer-events:none',
+                'z-index:5',
+                'user-select:none'
+            ].join(';') : [
                 'position:absolute',
                 'right:6px',
                 'bottom:6px',
@@ -198,13 +287,15 @@
                 'user-select:none'
             ].join(';');
         } else {
+            const sz = isFilmstrip ? '16px' : '26px';
+            const off = isFilmstrip ? '3px' : '6px';
             badge.innerHTML = '<svg viewBox="0 0 24 24" style="width:58%;height:58%;fill:currentColor;margin-left:8%;" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>';
             badge.style.cssText = [
                 'position:absolute',
-                'right:6px',
-                'bottom:6px',
-                'width:calc(26px * var(--mossad-ui-zoom, 1))',
-                'height:calc(26px * var(--mossad-ui-zoom, 1))',
+                `right:${off}`,
+                `bottom:${off}`,
+                `width:calc(${sz} * var(--mossad-ui-zoom, 1))`,
+                `height:calc(${sz} * var(--mossad-ui-zoom, 1))`,
                 'border-radius:9999px',
                 'background:rgba(15,23,42,0.58)',
                 'border:1px solid rgba(255,255,255,0.38)',
@@ -240,13 +331,24 @@
 
     function grokApplyLibraryFilterAndBadges() {
         if (rootDomain !== 'grok.com') return;
+        _grokLearnFilmstripDurFromActive();
         const inMediaView = isGrokLibraryMediaView();
+        const fsItems = (typeof grokGetFilmstripItems === 'function') ? grokGetFilmstripItems() : [];
+        const fsSet = new Set(fsItems);
+
         if (!inMediaView) {
             document.querySelectorAll('[data-mossad-lib-hidden="1"]').forEach(el => {
                 el.removeAttribute('data-mossad-lib-hidden');
                 if (el.dataset) delete el.dataset.mossadLibHidden;
             });
-            document.querySelectorAll('[data-mossad-lib-badge="1"]').forEach(el => el.remove());
+            document.querySelectorAll('[data-mossad-lib-badge="1"]').forEach(el => {
+                if (!el.closest || !el.closest(GROK_FILMSTRIP_SEL)) el.remove();
+            });
+            for (const fsEl of fsItems) {
+                if (fsEl.closest && fsEl.closest('[id^="mossad"]')) continue;
+                const ftype = grokClassifyLibraryCard(fsEl);
+                _grokUpdateCardBadge(fsEl, ftype);
+            }
             return;
         }
 
@@ -263,6 +365,12 @@
                 card.setAttribute('data-mossad-lib-hidden', '1');
                 if (card.dataset) card.dataset.mossadLibHidden = '1';
             }
+        }
+        for (const fsEl of fsItems) {
+            if (fsEl.closest && fsEl.closest('[id^="mossad"]')) continue;
+            if (entries.some(e => e.card === fsEl) || !fsSet.has(fsEl)) continue;
+            const ftype = grokClassifyLibraryCard(fsEl);
+            _grokUpdateCardBadge(fsEl, ftype);
         }
     }
     window.grokApplyLibraryFilterAndBadges = grokApplyLibraryFilterAndBadges;
@@ -383,7 +491,8 @@
             const target = document.body || document.documentElement;
             if (!target || typeof MutationObserver !== 'function') return;
             _grokLibObserver = new MutationObserver((mutations) => {
-                if (!isGrokLibraryMediaView()) return;
+                const hasFs = (typeof grokGetFilmstripItems === 'function') && grokGetFilmstripItems().length > 0;
+                if (!isGrokLibraryMediaView() && !hasFs) return;
                 for (const m of mutations) {
                     if (m.target && m.target.closest && m.target.closest('[id^="mossad"]')) continue;
                     grokScheduleLibraryScan(140);

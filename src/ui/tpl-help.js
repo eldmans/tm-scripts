@@ -179,56 +179,23 @@
         };
         const vars = h.vars || (h.ctx ? _tplDraftVars(h) : null);
         if (vars) {
-            const name = renderFilenameTemplate(tpl, vars, false, '', vars.ext, dblOpts);
+            const isDup = Boolean(h.draft.dblMarkEnabled);
+            const previewVars = isDup
+                ? Object.assign({}, vars, { dbl: ' DBL1', oldname: vars.oldname || '', dupnum: 1 })
+                : Object.assign({}, vars, { dbl: '' });
+            const name = renderFilenameTemplate(tpl, previewVars, isDup, isDup ? ' DBL1' : '', vars.ext, dblOpts);
             const nameEl = h.box.querySelector('[data-th="name"]');
             if (nameEl) nameEl.textContent = name;
-            const dblRow = h.box.querySelector('[data-th="name-dbl-row"]');
-            const dblEl = h.box.querySelector('[data-th="name-dbl"]');
-            if (dblRow && dblEl) {
-                if (h.draft.dblMarkEnabled) {
-                    const dupVars = Object.assign({}, vars, { dbl: ' DBL1', oldname: vars.oldname || name.replace(/\.[^.]+$/, ''), dupnum: 1 });
-                    dblEl.textContent = renderFilenameTemplate(tpl, dupVars, true, ' DBL1', vars.ext, dblOpts);
-                    dblRow.style.display = 'block';
-                } else {
-                    dblRow.style.display = 'none';
-                }
-            }
             const issues = mossadTemplateTagIssues(tpl, vars);
-            const bad = (raw) => issues.find(x => x.raw === raw);
-            const pinnedSet = new Set(h.draft.pinnedTags || []);
-            const tplHl = h.box.querySelector('[data-th="tpl"]');
-            if (tplHl) {
-                tplHl.innerHTML = mossadTplScan(tpl).map(p => {
-                    if (p.raw == null) return _tplEsc(p.text);
-                    const b = bad(p.raw);
-                    if (b) return `<span style="color:#f87171;text-decoration:line-through;" title="${_tplEsc(b.err)}">${_tplEsc(p.raw)}</span>`;
-                    const tk = _tplTagKey(p.inner);
-                    if (tk && pinnedSet.has(tk)) {
-                        return `<span style="color:#fca5a5;background:rgba(127,29,29,0.55);border:1px solid #ef4444;border-radius:4px;padding:0 3px;font-weight:700;" title="Закреплён (нельзя удалить)">🔒${_tplEsc(p.raw)}</span>`;
-                    }
-                    return `<span style="color:#93c5fd;">${_tplEsc(p.raw)}</span>`;
-                }).join('');
-            }
             const warn = h.box.querySelector('[data-th="warn"]');
             if (warn) {
                 warn.style.display = issues.length ? 'block' : 'none';
                 warn.textContent = issues.length ? `${L('tplHelpUnknown')} ${issues.map(x => `${x.raw} (${x.err})`).join(' ')}` : '';
             }
         }
-        // Некликабельный автохвост (domain + dbl + ext)
-        const autoEl = h.box.querySelector('[data-th="autotail"]');
-        if (autoEl) {
-            const hasDomVar = /\{(domain|site|domainfull)\b/i.test(tpl);
-            const hasDblVar = /\{dbl\}/i.test(tpl);
-            const hasExtVar = /\{ext\b/i.test(tpl);
-            const chip = (txt, title) => `<span title="${_tplEsc(title)}" style="display:inline-block;padding:1px 6px;border-radius:9999px;background:rgba(55,65,81,0.55);border:1px dashed #4b5563;color:#9ca3af;font-size:10px;cursor:default;">${_tplEsc(txt)}</span>`;
-            const parts = [];
-            if (!hasDomVar) parts.push(chip('+ {domain} (в начало)', 'Домен добавляется автоматически, если тег домена не указан в шаблоне'));
-            if (h.draft.dblMarkEnabled && !hasDblVar) parts.push(chip(`+ DBL (${h.draft.dblMiddle ? 'в середину' : 'в конец'})`, 'Пометка дубликата добавляется автоматически при совпадении'));
-            if (!hasExtVar) parts.push(chip('+ .{ext}', 'Расширение файла добавляется автоматически'));
-            autoEl.innerHTML = parts.length
-                ? `<span style="color:#6b7280;font-size:11px;">Автохвост (не кликается):</span> ${parts.join(' ')}`
-                : '<span style="color:#6b7280;font-size:11px;">Автохвост: все системные поля заданы в шаблоне вручную</span>';
+        const dblWhereEl = h.box.querySelector('[data-th="dbl-where"]');
+        if (dblWhereEl) {
+            dblWhereEl.textContent = h.draft.dblMiddle ? 'в середину' : 'в конец';
         }
         const offEl = h.box.querySelector('[data-th="off"]');
         if (offEl) offEl.style.display = config.filenameTemplateEnabled ? 'none' : 'block';
@@ -479,14 +446,6 @@
                 <span style="color:#9ca3af;" data-mossad-label="tplSepLabel">${LH('tplSepLabel')}</span>
                 <input data-th="sep" type="text" maxlength="8" style="width:46px;background:#111827;border:1px solid #374151;border-radius:4px;color:#e5e7eb;padding:1px 4px;font-size:12px;">
               </span>
-              <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;color:#e5e7eb;" title="Добавлять пометку DBL при скачивании дубликата">
-                <input data-th="dbl-mark" type="checkbox" style="accent-color:#38bdf8;" ${draft.dblMarkEnabled ? 'checked' : ''}>
-                <span>Дубли</span>
-              </label>
-              <label data-th="dbl-mid-lbl" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;color:#d1d5db;opacity:${draft.dblMarkEnabled ? '1' : '0.45'};" title="Помещать пометку дубликата в середину имени файла вместо конца">
-                <input data-th="dbl-middle" type="checkbox" style="accent-color:#38bdf8;" ${draft.dblMiddle ? 'checked' : ''} ${draft.dblMarkEnabled ? '' : 'disabled'}>
-                <span>в середину</span>
-              </label>
             </div>
             <div style="margin-bottom:6px;display:flex;align-items:center;gap:5px;">
               <span style="color:#38bdf8;font-weight:bold;white-space:nowrap;">✏️ Шаблон:</span>
@@ -497,12 +456,15 @@
               <button data-th="redo" type="button" title="Вернуть (Ctrl+Y / Ctrl+Shift+Z)" style="background:#1f2937;border:1px solid #374151;color:#93c5fd;border-radius:4px;padding:2px 7px;cursor:pointer;font-size:13px;line-height:1.2;">↷</button>
               <button data-th="tpl-clear" type="button" title="Очистить незакреплённые теги" style="background:#1f2937;border:1px solid #374151;color:#9ca3af;border-radius:4px;padding:2px 7px;cursor:pointer;font-size:12px;line-height:1.2;">🧹</button>
             </div>
-            <div style="margin-bottom:3px;"><span style="color:#9ca3af;" data-mossad-label="tplHelpNow">${LH('tplHelpNow')}</span>
+            <div style="margin-bottom:5px;"><span style="color:#9ca3af;" data-mossad-label="tplHelpNow">${LH('tplHelpNow')}</span>
               <code data-th="name" style="color:#34d399;font-weight:700;word-break:break-all;">…</code></div>
-            <div data-th="name-dbl-row" style="margin-bottom:3px;"><span style="color:#9ca3af;">Дубль назовётся:</span>
-              <code data-th="name-dbl" style="color:#fbbf24;font-weight:700;word-break:break-all;">…</code></div>
-            <div style="margin-bottom:4px;color:#9ca3af;font-size:11px;">Подсветка тегов: <code data-th="tpl" style="word-break:break-all;"></code></div>
-            <div data-th="autotail" style="margin-bottom:4px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;pointer-events:none;user-select:none;"></div>
+            <div style="margin-bottom:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:#e5e7eb;font-size:12px;">
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+                <input data-th="dbl-mark" type="checkbox" style="accent-color:#38bdf8;" ${draft.dblMarkEnabled ? 'checked' : ''}>
+                <span>При скачивании дубля добавлять DBL <span data-th="dbl-where">${draft.dblMiddle ? 'в середину' : 'в конец'}</span> имени файла.</span>
+              </label>
+              <span data-th="dbl-mid-lbl" style="opacity:${draft.dblMarkEnabled ? '1' : '0.45'};">(<label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;"><input data-th="dbl-middle" type="checkbox" style="accent-color:#38bdf8;" ${draft.dblMiddle ? 'checked' : ''} ${draft.dblMarkEnabled ? '' : 'disabled'}><span>в середину</span></label>)</span>
+            </div>
             <div data-th="lock-msg" style="display:none;color:#fca5a5;background:rgba(127,29,29,0.35);border:1px solid #ef4444;border-radius:6px;padding:3px 8px;margin-bottom:4px;font-size:11px;"></div>
             <div data-th="warn" style="display:none;color:#f87171;margin-bottom:4px;"></div>
             <div data-th="off" style="display:none;color:#fbbf24;margin-bottom:4px;">Галочка «Шаблон» выключена — сейчас файл сохранится с именем по умолчанию (без шаблона).</div>

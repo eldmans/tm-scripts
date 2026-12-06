@@ -677,6 +677,33 @@
             }
         }
 
+        // v1.4.73: Восстановление навигации на Grok, если пользователь нажал на громкость/видео и стрелки перестали листать ленту
+        if (e.isTrusted && rootDomain === 'grok.com'
+            && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+            && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey
+            && typeof grokRecoverFilmstripStep === 'function') {
+            const dir = (e.key === 'ArrowDown' || e.key === 'ArrowRight') ? 'down' : 'up';
+            const isFwd = dir === 'down';
+            if (typeof grokIsFocusTrappedInPlayer === 'function' && grokIsFocusTrappedInPlayer()) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                grokRecoverFilmstripStep(dir, 'refocus');
+                return;
+            }
+            const startUrl = location.href;
+            const startFsIdx = (typeof grokGetActiveFilmstripIndex === 'function') ? grokGetActiveFilmstripIndex() : -1;
+            setTimeout(() => {
+                const fsItems = (typeof grokGetFilmstripItems === 'function') ? grokGetFilmstripItems() : [];
+                const curFsIdx = (typeof grokGetActiveFilmstripIndex === 'function') ? grokGetActiveFilmstripIndex() : -1;
+                const moved = location.href !== startUrl || (curFsIdx !== -1 && curFsIdx !== startFsIdx);
+                if (!moved && fsItems.length > 1) {
+                    const safeIdx = curFsIdx !== -1 ? curFsIdx : 0;
+                    const canMove = isFwd ? (safeIdx + 1 < fsItems.length) : (safeIdx > 0);
+                    if (canMove) grokRecoverFilmstripStep(dir, 'next');
+                }
+            }, 240);
+        }
+
         // v1.3.47: раньше стрелки и Alt+PageDown/Up перехватывались и без слайдшоу — достаточно было
         // коллекции в sessionStorage и страницы поста (hasGrokCollection). После «Стоп» коллекция остаётся,
         // поэтому ←/→ продолжали листать слайды. Теперь — только при идущем/приостановленном слайдшоу.

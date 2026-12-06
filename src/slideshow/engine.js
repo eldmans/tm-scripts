@@ -522,7 +522,20 @@
             const startUrl = location.href;
             const isGrokLib = (rootDomain === 'grok.com' && typeof isGrokLibraryPage === 'function' && isGrokLibraryPage());
             const startMediaKey = isGrokLib ? grokLibraryMediaKey() : '';
-            const didAdvance = () => (location.href !== startUrl) || (isGrokLib && grokLibraryMediaKey() !== startMediaKey);
+            const startFsIdx = (rootDomain === 'grok.com' && typeof grokGetActiveFilmstripIndex === 'function') ? grokGetActiveFilmstripIndex() : -1;
+            const startMediaObj = (rootDomain === 'grok.com' && typeof getGrokMedia === 'function') ? getGrokMedia() : null;
+            const startGrokUrl = startMediaObj && startMediaObj.url ? startMediaObj.url : '';
+            const didAdvance = () => {
+                if (location.href !== startUrl) return true;
+                if (isGrokLib && grokLibraryMediaKey() !== startMediaKey) return true;
+                if (rootDomain === 'grok.com') {
+                    const curFsIdx = (typeof grokGetActiveFilmstripIndex === 'function') ? grokGetActiveFilmstripIndex() : -1;
+                    if (startFsIdx !== -1 && curFsIdx !== -1 && curFsIdx !== startFsIdx) return true;
+                    const curM = (typeof getGrokMedia === 'function') ? getGrokMedia() : null;
+                    if (curM && curM.url && startGrokUrl && curM.url !== startGrokUrl) return true;
+                }
+                return false;
+            };
 
             const sendSlideStep = () => {
                 if (typeof performDpadStep === 'function') {
@@ -539,34 +552,47 @@
                 triggerUniversalFullScreen();
             };
 
-            // Попытка 1: исходное нажатие
-            sendSlideStep();
+            // Попытка 1: исходное нажатие (если фокус застрял в плеере на Grok — сразу снимем его перед шагом)
+            if (rootDomain === 'grok.com' && typeof grokIsFocusTrappedInPlayer === 'function' && grokIsFocusTrappedInPlayer() && typeof grokRecoverFilmstripStep === 'function') {
+                grokRecoverFilmstripStep(dPadDir, 'refocus');
+            } else {
+                sendSlideStep();
+            }
 
             // Проверяем через 1 секунду
             setTimeout(() => {
                 if (!slideshowActive || slideshowPaused || _isRewinding) return;
                 if (didAdvance()) return; // Успешно перелистнулось с 1-й попытки
 
-                // Попытка 2: URL / медиа не изменилось через 1 секунду
-                console.log('[MOSSAD] Конец ленты? Попытка 2 (через 1с)...');
-                sendSlideStep();
+                // Попытка 2: не торопимся в конец ленты — имитируем клик по текущему кадру киноплёнки + стрелка по направлению
+                console.log('[MOSSAD] Слайд не сменился — попытка 2 (фокус на киноплёнку + стрелка)...');
+                if (rootDomain === 'grok.com' && typeof grokRecoverFilmstripStep === 'function') {
+                    grokRecoverFilmstripStep(dPadDir, 'refocus');
+                } else {
+                    sendSlideStep();
+                }
 
-                // Проверяем через 3 секунды (на 4-й секунде от начала)
+                // Проверяем через 1.5 секунды
                 setTimeout(() => {
                     if (!slideshowActive || slideshowPaused || _isRewinding) return;
                     if (didAdvance()) return; // Успешно перелистнулось со 2-й попытки
 
-                    // Попытка 3: URL / медиа всё ещё не изменилось через 3 секунды
-                    console.log('[MOSSAD] Конец ленты? Попытка 3 (на 4-й секунде)...');
-                    sendSlideStep();
+                    // Попытка 3: прямой переход по следующему кадру киноплёнки в нужном направлении
+                    console.log('[MOSSAD] Слайд не сменился — попытка 3 (клик по следующему кадру киноплёнки)...');
+                    if (rootDomain === 'grok.com' && typeof grokRecoverFilmstripStep === 'function') {
+                        const nxtRes = grokRecoverFilmstripStep(dPadDir, 'next');
+                        if (nxtRes !== true) sendSlideStep();
+                    } else {
+                        sendSlideStep();
+                    }
 
-                    // Даем 1 секунду на завершение 3-й попытки
+                    // Даем 2 секунды на завершение 3-й попытки перед признанием конца ленты
                     setTimeout(() => {
                         if (!slideshowActive || slideshowPaused || _isRewinding) return;
                         if (didAdvance()) return; // Успешно перелистнулось с 3-й попытки
 
-                        // URL так и не изменился после 3 попыток -> дошёл до конца ленты, упёрся
-                        console.warn('[MOSSAD] Достигнут конец ленты (3 попытки без смены URL)');
+                        // URL и активный кадр не изменились после всех попыток -> настоящий конец ленты
+                        console.warn('[MOSSAD] Достигнут конец ленты (все попытки без смены слайда)');
                         if (config.loopFeed) {
                             showToast('🔄 Конец ленты: повтор плейлиста (R)...');
                             doRewind(() => {
@@ -578,8 +604,8 @@
                             stopSlideshow();
                             showToast('⏹ Слайдшоу остановлено: конец ленты', true);
                         }
-                    }, 1000);
-                }, 3000);
+                    }, 2000);
+                }, 1500);
             }, 1000);
         };
 

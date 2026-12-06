@@ -396,7 +396,17 @@
             composed: true
         };
         const active = (document.activeElement && document.activeElement !== document.body) ? document.activeElement : null;
-        if (active) {
+        if (rootDomain === 'grok.com' && typeof grokIsFocusTrappedInPlayer === 'function' && grokIsFocusTrappedInPlayer()) {
+            try { if (active && typeof active.blur === 'function') active.blur(); } catch (_) {}
+            try {
+                if (typeof grokGetFilmstripItems === 'function') {
+                    const fsItems = grokGetFilmstripItems();
+                    const fsIdx = (typeof grokGetActiveFilmstripIndex === 'function') ? grokGetActiveFilmstripIndex() : -1;
+                    const fsCur = fsItems[fsIdx >= 0 ? fsIdx : 0];
+                    if (fsCur && typeof fsCur.focus === 'function') fsCur.focus();
+                }
+            } catch (_) {}
+        } else if (active) {
             try { active.dispatchEvent(new KeyboardEvent('keydown', eventInit)); } catch(e) {}
             try { active.dispatchEvent(new KeyboardEvent('keyup', eventInit)); } catch(e) {}
         }
@@ -503,9 +513,29 @@
                 return true;
             }
 
-            // Г. Нативная отправка стрелок Grok (ArrowUp / ArrowDown / ArrowLeft / ArrowRight)
-            const key = getArrowKey(dir);
-            sendDpadKeyEvent(key);
+            // Г. Нативная отправка стрелок Grok (вправо = вниз, влево = вверх) + восстановление фокуса если фокус застрял в плеере
+            const mappedArrowKey = isFwd ? 'ArrowDown' : 'ArrowUp';
+            if (!isSlideshow && typeof grokRecoverFilmstripStep === 'function') {
+                const startUrl = location.href;
+                const startFsIdx = (typeof grokGetActiveFilmstripIndex === 'function') ? grokGetActiveFilmstripIndex() : -1;
+                if (typeof grokIsFocusTrappedInPlayer === 'function' && grokIsFocusTrappedInPlayer()) {
+                    grokRecoverFilmstripStep(dir, 'refocus');
+                } else {
+                    sendDpadKeyEvent(mappedArrowKey);
+                }
+                setTimeout(() => {
+                    const fsItems = (typeof grokGetFilmstripItems === 'function') ? grokGetFilmstripItems() : [];
+                    const curFsIdx = (typeof grokGetActiveFilmstripIndex === 'function') ? grokGetActiveFilmstripIndex() : -1;
+                    const moved = location.href !== startUrl || (curFsIdx !== -1 && curFsIdx !== startFsIdx);
+                    if (!moved && fsItems.length > 1) {
+                        const safeIdx = curFsIdx !== -1 ? curFsIdx : 0;
+                        const canMove = isFwd ? (safeIdx + 1 < fsItems.length) : (safeIdx > 0);
+                        if (canMove) grokRecoverFilmstripStep(dir, 'next');
+                    }
+                }, 240);
+                return true;
+            }
+            sendDpadKeyEvent(mappedArrowKey);
             return true;
         }
 
@@ -640,11 +670,11 @@
 
     /**
      * Форматирует пометку дубликата в зависимости от позиции: 'end' (в конце) или 'middle' (в середине).
+     * В середину вставляется только сама метка DBL (без повторного вписывания исходного имени файла).
      */
     function formatDblMark(base, dblSuffix, rootBase, dupNum = 1, dblPosition = (config.dblPosition || 'end')) {
         if (!dblSuffix) return base;
         const tag = `DBL${dupNum || 1}`;
-        const cleanRoot = rootBase || 'original';
         if (dblPosition === 'middle') {
             const sepMatch = base.match(/[-_~]/);
             if (sepMatch) {
@@ -654,10 +684,14 @@
                     const mid = Math.floor(parts.length / 2);
                     const left = parts.slice(0, mid).join(sep);
                     const right = parts.slice(mid).join(sep);
-                    return `${left}-(${cleanRoot})_${tag}-${right}`.replace(/-{2,}/g, '-');
+                    return `${left}${sep}${tag}${sep}${right}`.replace(/-{2,}/g, '-').replace(/_{2,}/g, '_').replace(/~{2,}/g, '~');
                 }
             }
-            return `${base}-(${cleanRoot})_${tag}`;
+            const midPos = Math.floor(base.length / 2);
+            if (midPos > 0) {
+                return `${base.slice(0, midPos)}-${tag}-${base.slice(midPos)}`;
+            }
+            return `${base}-${tag}`;
         }
         return `${base}${dblSuffix}`;
     }

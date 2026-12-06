@@ -128,3 +128,72 @@
 
         return false;
     }
+
+    /**
+     * Проверяет, не застрял ли фокус на кнопке/контроле плеера (громкость, пауза, <video>),
+     * из-за чего Grok перестаёт реагировать на стрелки Вверх/Вниз.
+     */
+    function grokIsFocusTrappedInPlayer() {
+        const ae = document.activeElement;
+        if (!ae || ae === document.body || ae === document.documentElement) return false;
+        if (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable) return false;
+        if (ae.closest && (ae.closest('[id^="mossad-"]') || ae.closest(GROK_FILMSTRIP_SEL))) return false;
+        if (ae.tagName === 'VIDEO' || ae.getAttribute('role') === 'slider') return true;
+        if (ae.closest && ae.closest('video, [data-testid*="video" i], [data-testid*="player" i], [aria-label*="volume" i], [aria-label*="mute" i]')) return true;
+        return ae.tagName === 'BUTTON';
+    }
+    window.grokIsFocusTrappedInPlayer = grokIsFocusTrappedInPlayer;
+
+    /**
+     * Восстановление фокуса на киноплёнке после клика по громкости/видео и переход.
+     * Вправо = вниз (forward), влево = вверх (backward).
+     * mode = 'refocus' -> клик по текущему кадру киноплёнки + стрелка в нужном направлении;
+     * mode = 'next'    -> прямой клик по следующему/предыдущему кадру киноплёнки (без перемотки в начало на ложном краю).
+     */
+    function grokRecoverFilmstripStep(dir = 'down', mode = 'refocus') {
+        const isFwd = (dir === 'down' || dir === 'right');
+        const mappedKey = isFwd ? 'ArrowDown' : 'ArrowUp';
+        try {
+            const ae = document.activeElement;
+            if (ae && ae !== document.body && typeof ae.blur === 'function' && grokIsFocusTrappedInPlayer()) {
+                ae.blur();
+            }
+        } catch (_) {}
+
+        const items = grokGetFilmstripItems();
+        if (!items.length) {
+            if (typeof sendDpadKeyEvent === 'function') sendDpadKeyEvent(mappedKey);
+            return false;
+        }
+        const curIdx = grokGetActiveFilmstripIndex();
+        const safeCurIdx = curIdx !== -1 ? curIdx : 0;
+        const curItem = items[safeCurIdx];
+
+        if (mode === 'next') {
+            const nextIdx = isFwd ? (safeCurIdx + 1) : (safeCurIdx - 1);
+            if (nextIdx >= 0 && nextIdx < items.length) {
+                const nxt = items[nextIdx];
+                try { if (typeof nxt.focus === 'function') nxt.focus(); } catch (_) {}
+                if (typeof triggerClick === 'function') triggerClick(nxt, `Grok Filmstrip Recover Next (${dir})`);
+                else nxt.click();
+                setTimeout(() => { try { grokHighlightActivePlaylistItem(); } catch (_) {} }, 120);
+                return true;
+            }
+            return 'end';
+        }
+
+        // mode === 'refocus': вернуть фокус кликом по текущему кадру киноплёнки и послать стрелку
+        if (curItem) {
+            try { if (typeof curItem.focus === 'function') curItem.focus(); } catch (_) {}
+            if (typeof triggerClick === 'function') triggerClick(curItem, 'Grok Filmstrip Refocus Current');
+            else curItem.click();
+        }
+        if (typeof sendDpadKeyEvent === 'function') {
+            setTimeout(() => {
+                try { if (curItem && typeof curItem.focus === 'function') curItem.focus(); } catch (_) {}
+                sendDpadKeyEvent(mappedKey);
+            }, 40);
+        }
+        return true;
+    }
+    window.grokRecoverFilmstripStep = grokRecoverFilmstripStep;
