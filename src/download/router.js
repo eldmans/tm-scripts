@@ -366,7 +366,7 @@
             const ext2 = media.type === 'video' ? 'mp4' : 'jpg';
             const vars = buildFilenameVars(Object.assign({}, fctx, { dblSuffix, rootBase, siteCount, dupNum }));
             filename = renderFilenameTemplate(config.filenameTemplate, vars, isDup, dblSuffix, ext2);
-        } else if (isDup) {
+        } else if (isDup && config.dblMarkEnabled !== false) {
             // Без шаблона: добавляем разметку дубликата с учетом dblPosition (end/middle)
             const lastDot = filename.lastIndexOf('.');
             const base = lastDot !== -1 ? filename.slice(0, lastDot) : filename;

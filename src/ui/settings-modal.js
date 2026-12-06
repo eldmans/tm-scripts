@@ -364,6 +364,7 @@
         { k: 'pdAction',          t: 'sel', label: 'После скачивания', opts: [['none', '—'], ['wait_end', '🎬👁🏁 +1 (после конца видео)'], ['always', '❌⏱ +1 (сразу)'], ['del', '🗑 (Grok)']] },
         { k: 'filenameTemplateEnabled', t: 'bool', label: 'Использовать шаблон' },
         { k: 'allowDuplicates',   t: 'bool', label: 'Дубли: качать без вопроса' },
+        { k: 'dblMarkEnabled',    t: 'bool', label: 'Дубли: добавлять метку DBL' },
         { k: 'dblPosition',       t: 'sel', label: 'Позиция пометки DBL', opts: [['end', 'В конце имени'], ['middle', 'В середине имени']] },
         { k: 'deleteHoldpost',    t: 'hold', label: 'hold post (удаление)' },
         { k: 'stopOnTabSwitch',   t: 'bool', label: 'Tab: стоп при смене вкладки' },
@@ -1232,12 +1233,15 @@
               <input id="mossad-gen-junk" type="text" placeholder="Watch Online, &quot; - Brave&quot;" value="${mossadJunkText().replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"
                 style="flex:1;min-width:0;background:#111827;border:1px solid #374151;border-radius:4px;color:#e5e7eb;padding:2px 6px;font-size:12px;">
             </div>
-            <div style="display:flex;align-items:center;gap:6px;font-size:12px;color:#d1d5db;margin-bottom:6px;">
-              <span title="Позиция пометки дубликата в имени файла: в конце имени или в середине">Пометка дубликата (DBL):</span>
-              <select id="mossad-gen-dbl-pos" style="background:#111827;border:1px solid #374151;border-radius:4px;color:#e5e7eb;padding:2px 6px;font-size:12px;">
-                <option value="end" ${config.dblPosition === 'end' ? 'selected' : ''}>В конце имени (по умолчанию)</option>
-                <option value="middle" ${config.dblPosition === 'middle' ? 'selected' : ''}>В середине имени</option>
-              </select>
+            <div style="display:flex;align-items:center;gap:10px;font-size:12px;color:#d1d5db;margin-bottom:6px;flex-wrap:wrap;">
+              <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;" title="Автоматически добавлять пометку DBL при скачивании дубликата">
+                <input id="mossad-gen-dbl-mark" type="checkbox" style="accent-color:#38bdf8;" ${config.dblMarkEnabled !== false ? 'checked' : ''}>
+                <span>Дубли (DBL)</span>
+              </label>
+              <label id="mossad-gen-dbl-mid-lbl" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;opacity:${config.dblMarkEnabled !== false ? '1' : '0.45'};" title="Ставить пометку DBL в середину имени файла вместо конца">
+                <input id="mossad-gen-dbl-middle" type="checkbox" style="accent-color:#38bdf8;" ${config.dblPosition === 'middle' ? 'checked' : ''} ${config.dblMarkEnabled === false ? 'disabled' : ''}>
+                <span>в середину</span>
+              </label>
               <span style="font-size:11px;color:#9ca3af;margin-left:auto;display:flex;align-items:center;gap:6px;" title="Сквозной номер успешных закачек для ${rootDomain}">
                 Закачек на сайте: <b id="mossad-gen-site-count" style="color:#38bdf8;">${typeof mossadGetSiteDlCount === 'function' ? mossadGetSiteDlCount() : 0}</b>
                 <button id="mossad-btn-export-db-json" style="background:#1f2937;border:1px solid #4b5563;border-radius:4px;color:#34d399;padding:1px 7px;cursor:pointer;font-size:11px;font-weight:bold;" title="Экспортировать локальную базу хешей дедупликации в JSON-файл">📤 Экспорт</button>
@@ -2476,13 +2480,23 @@
         }
         const genJunk = modal.querySelector('#mossad-gen-junk'); // v1.3.74
         if (genJunk) genJunk.oninput = genJunk.onchange = (e) => mossadSetJunkText(e.target.value);
-        const genDblPos = modal.querySelector('#mossad-gen-dbl-pos');
-        if (genDblPos) {
-            genDblPos.onchange = (e) => {
-                Settings.set('dblPosition', e.target.value);
-                const p = document.querySelector('#mossad-sel-dbl-pos');
-                if (p) p.value = e.target.value;
+        const genDblMark = modal.querySelector('#mossad-gen-dbl-mark');
+        const genDblMid = modal.querySelector('#mossad-gen-dbl-middle');
+        const genDblMidLbl = modal.querySelector('#mossad-gen-dbl-mid-lbl');
+        const syncGenDblUi = () => {
+            if (genDblMid && genDblMark) {
+                genDblMid.disabled = !genDblMark.checked;
+                if (genDblMidLbl) genDblMidLbl.style.opacity = genDblMark.checked ? '1' : '0.45';
+            }
+        };
+        if (genDblMark) {
+            genDblMark.onchange = (e) => {
+                Settings.set('dblMarkEnabled', e.target.checked);
+                syncGenDblUi();
             };
+        }
+        if (genDblMid) {
+            genDblMid.onchange = (e) => Settings.set('dblPosition', e.target.checked ? 'middle' : 'end');
         }
         modal.querySelector('#mossad-cb-outside-close').onchange = (e) => {
             Settings.setQuiet('closePanelOnOutsideClick', e.target.checked);

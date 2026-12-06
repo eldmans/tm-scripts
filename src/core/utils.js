@@ -1061,6 +1061,20 @@
     }
     window.buildFilenameVars = buildFilenameVars;
 
+    function mossadTplExtractTagKey(inner) {
+        if (typeof mossadTplParse === 'function') {
+            const spec = mossadTplParse(inner);
+            if (spec && spec.kind === 'var' && spec.name) {
+                const low = String(spec.name).toLowerCase();
+                return MOSSAD_TPL_ALIAS[low] || low;
+            }
+        }
+        const m = String(inner || '').trim().match(/^([a-z]+)/i);
+        if (!m) return '';
+        const low = m[1].toLowerCase();
+        return MOSSAD_TPL_ALIAS[low] || low;
+    }
+
     /** Значение тега по имени из шаблона (с синонимами) или undefined, если тег неизвестен. */
     function mossadTplValue(vars, name) {
         const key = MOSSAD_TPL_ALIAS[String(name).toLowerCase()];
@@ -1200,9 +1214,12 @@
      * Расширение: добавляется, если имя не оканчивается на известное медиа-расширение (v1.3.53; раньше
      * любая точка в имени — например pinterest.com — отменяла расширение).
      */
-    function renderFilenameTemplate(rawTpl, vars, isDup = false, dblSuffix = '', defaultExt = 'mp4') {
+    function renderFilenameTemplate(rawTpl, vars, isDup = false, dblSuffix = '', defaultExt = 'mp4', opts = null) {
         const tplStr = (rawTpl && rawTpl.trim()) ? rawTpl.trim() : getDefaultFilenameTemplate();
         const hasDblVar = /\{dbl\}/i.test(tplStr);
+        const opt = (opts && typeof opts === 'object') ? opts : {};
+        const useDblMark = opt.dblMarkEnabled !== undefined ? Boolean(opt.dblMarkEnabled) : (typeof config === 'undefined' || !config || config.dblMarkEnabled !== false);
+        const effDblPos = opt.dblPosition || (typeof config !== 'undefined' && config && config.dblPosition) || 'end';
 
         const cache = {};
         let filename = mossadTplScan(tplStr).map(p => p.raw == null ? p.text : mossadTplEvalTag(p.inner, vars, cache).val).join('').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_');
@@ -1253,12 +1270,12 @@
             }
         }
 
-        // Гарантированная метка дубликата (v1.4.25): если дубликат подтверждён
-        if (isDup) {
+        // Гарантированная метка дубликата (v1.4.25): если дубликат подтверждён и включены «Дубли»
+        if (isDup && useDblMark) {
             const effectiveDbl = dblSuffix || ` DBL${vars.dupnum || 1}`;
             if (!hasDblVar || !/DBL/i.test(base)) {
                 base = (typeof formatDblMark === "function")
-                    ? formatDblMark(base, effectiveDbl, vars.oldname, vars.dupnum, config.dblPosition || "end")
+                    ? formatDblMark(base, effectiveDbl, vars.oldname, vars.dupnum, effDblPos)
                     : `${base}${effectiveDbl}`;
             }
         }

@@ -30,11 +30,13 @@
         hfWarnUnsaved: true,          // v1.4.32: Предупреждать перед новой генерацией, если результат ещё не скачан
         hfDownloadInput: false,       // v1.4.33: Разрешить скачивание входных медиа (input) на Hugging Face Spaces
         dblPosition: 'end',           // Пометка дубликата DBL: 'end' (в конце) | 'middle' (в середине)
+        dblMarkEnabled: true,         // v1.4.71: автоматически добавлять пометку DBL к дубликатам
         // v1.3.50: allowedDomains убран — список сайтов в GM `mossad_sites` (domain.js, вкладка «🌍 Сайты»)
         githubToken: '',
         githubConfigPath: 'mossad-config.json',
         filenameTemplate: '',            // v1.3.53: пусто = шаблон сайта по умолчанию (getDefaultFilenameTemplate: Grok '{id8}-{domain}~{account}', прочие '{id8}-{domain}')
         filenameTemplateEnabled: true,   // использовать шаблон?
+        filenameTemplatePinned: [],      // v1.4.71: закреплённые красные теги шаблона (нельзя удалить пока не снят lock)
         hfAutoSave: 'off',               // v1.3.70: HF Spaces авто-сохранение: 'off' | 'page' | 'space' | 'always'
         playlistRows: 30,                // v1.3.40: видимых строк списка при открытии / по ⤢
         playlistWidth: 0,                // ширина списка плейлиста в px (0 = авто под ширину меню)
@@ -160,7 +162,7 @@
         'slideshowDelay', 'videoLoops', 'videoAutoAdvanceOnEnd', 'delayAfterVideo', 'slideshowDirections', 'loopFeed',
         'downloadType', 'pdAction', 'filenameTemplateEnabled',
         'stopOnTabSwitch', 'stopOnBrsrSwitch', 'playInWindowMode', 'floatOnTabSwitch', 'floatWinWidth', 'floatWinHeight', 'floatWinLeft', 'floatWinTop',
-        'deleteAutoconfirm', 'deleteHoldpost', 'allowDuplicates', 'checkHistory', 'askAccountIfMissing', 'hfWarnUnsaved', 'hfDownloadInput', 'dblPosition',
+        'deleteAutoconfirm', 'deleteHoldpost', 'allowDuplicates', 'checkHistory', 'askAccountIfMissing', 'hfWarnUnsaved', 'hfDownloadInput', 'dblPosition', 'dblMarkEnabled',
         'autoFS', 'widgetZoom', 'closePanelOnOutsideClick', 'showSoundToast',
         'playlistRows', 'playlistWidth', 'collectWatchSec',
         'grokQuotaEnabled', 'hfQuotaEnabled', 'hfQuotaDisplayMode', 'hfQuotaBillingIntervalSec', 'hfQuotaApiFallback', 'hfQuotaPushToI2Any',

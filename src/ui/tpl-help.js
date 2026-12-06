@@ -81,7 +81,7 @@
         if (typeof GM_getValue === 'function' && typeof GM_setValue === 'function') {
             try { if (GM_getValue('mossad_tpl_' + rootDomain, null)) GM_setValue('mossad_tpl_' + rootDomain, v); } catch (e) {}
         }
-        document.querySelectorAll('#mossad-in-fn-tpl, #mossad-gen-tpl').forEach(el => { if (el.value !== v && el !== document.activeElement) el.value = v; });
+        document.querySelectorAll('#mossad-in-fn-tpl, #mossad-gen-tpl, #mossad-site-tpl').forEach(el => { if (el.value !== v && el !== document.activeElement) el.value = v; });
     }
     window.mossadSaveSiteTemplate = mossadSaveSiteTemplate;
 
@@ -99,49 +99,147 @@
         try { if (typeof GM_setValue === 'function') GM_setValue(TPL_SEP_KEY, x); } catch (e) {}
         try { localStorage.setItem(TPL_SEP_KEY, x); } catch (e) {}
     }
-    /** Текст для вставки после prefix: разделитель, если prefix не пуст и не кончается разделителем (в т.ч. кончается тегом «}»). */
-    function mossadTplInsertText(prefix, tag, sep) {
+    /** Текст для двусторонней вставки между prefix и suffix: добавляет разделитель и слева, и справа при необходимости. */
+    function mossadTplInsertText(prefix, tag, sep, suffix = '') {
         const p = String(prefix || '');
-        if (!p || !sep) return tag;
-        const last = p[p.length - 1];
-        if (p.endsWith(sep) || (last !== '}' && TPL_SEP_CHARS.includes(last))) return tag;
-        return sep + tag;
+        const s = String(suffix || '');
+        const t = String(tag || '');
+        if (!t) return '';
+        let leftSep = '';
+        let rightSep = '';
+        if (sep) {
+            if (p) {
+                const last = p[p.length - 1];
+                if (!p.endsWith(sep) && (last === '}' || !TPL_SEP_CHARS.includes(last))) {
+                    leftSep = sep;
+                }
+            }
+            if (s) {
+                const first = s[0];
+                if (!s.startsWith(sep) && (first === '{' || !TPL_SEP_CHARS.includes(first))) {
+                    rightSep = sep;
+                }
+            }
+        }
+        return leftSep + t + rightSep;
     }
 
-    function _tplCurrent(input) {
-        const v = input ? String(input.value || '').trim() : '';
-        return v || (input && input.placeholder) || getDefaultFilenameTemplate();
+    function _tplTagKey(inner) {
+        if (typeof mossadTplExtractTagKey === 'function') return mossadTplExtractTagKey(inner);
+        const m = String(inner || '').trim().match(/^([a-z]+)/i);
+        return m ? m[1].toLowerCase() : '';
+    }
+
+    function _tplDraftVars(h) {
+        if (!h || !h.ctx) return h && h.vars ? h.vars : null;
+        return buildFilenameVars(Object.assign({}, h.ctx, { junk: h.draft.junk }));
+    }
+
+    function _tplMissingPinned(tplStr, pinnedList) {
+        const list = Array.isArray(pinnedList) ? pinnedList : [];
+        if (!list.length) return [];
+        const present = new Set();
+        mossadTplScan(tplStr || '').forEach(p => {
+            if (p.raw != null) {
+                const k = _tplTagKey(p.inner);
+                if (k) present.add(k);
+            }
+        });
+        return list.filter(k => !present.has(k));
     }
 
     function _tplRenderDynamic() {
         const h = _tplHelp;
-        if (!h || !h.vars) return;
-        const tpl = _tplCurrent(h.input);
-        const editEl = h.box.querySelector('[data-th="tpl-edit"]');
-        if (editEl && document.activeElement !== editEl && editEl.value !== (h.input.value || '')) {
-            editEl.value = h.input.value || '';
+        if (!h) return;
+        const tpl = (h.draft && typeof h.draft.tpl === 'string' && h.draft.tpl.trim())
+            ? h.draft.tpl.trim()
+            : ((h.input && h.input.placeholder) || getDefaultFilenameTemplate());
+        const dblOpts = {
+            dblMarkEnabled: h.draft.dblMarkEnabled,
+            dblPosition: h.draft.dblMiddle ? 'middle' : 'end',
+        };
+        const vars = h.vars || (h.ctx ? _tplDraftVars(h) : null);
+        if (vars) {
+            const name = renderFilenameTemplate(tpl, vars, false, '', vars.ext, dblOpts);
+            const nameEl = h.box.querySelector('[data-th="name"]');
+            if (nameEl) nameEl.textContent = name;
+            const dblRow = h.box.querySelector('[data-th="name-dbl-row"]');
+            const dblEl = h.box.querySelector('[data-th="name-dbl"]');
+            if (dblRow && dblEl) {
+                if (h.draft.dblMarkEnabled) {
+                    const dupVars = Object.assign({}, vars, { dbl: ' DBL1', oldname: vars.oldname || name.replace(/\.[^.]+$/, ''), dupnum: 1 });
+                    dblEl.textContent = renderFilenameTemplate(tpl, dupVars, true, ' DBL1', vars.ext, dblOpts);
+                    dblRow.style.display = 'block';
+                } else {
+                    dblRow.style.display = 'none';
+                }
+            }
+            const issues = mossadTemplateTagIssues(tpl, vars);
+            const bad = (raw) => issues.find(x => x.raw === raw);
+            const pinnedSet = new Set(h.draft.pinnedTags || []);
+            const tplHl = h.box.querySelector('[data-th="tpl"]');
+            if (tplHl) {
+                tplHl.innerHTML = mossadTplScan(tpl).map(p => {
+                    if (p.raw == null) return _tplEsc(p.text);
+                    const b = bad(p.raw);
+                    if (b) return `<span style="color:#f87171;text-decoration:line-through;" title="${_tplEsc(b.err)}">${_tplEsc(p.raw)}</span>`;
+                    const tk = _tplTagKey(p.inner);
+                    if (tk && pinnedSet.has(tk)) {
+                        return `<span style="color:#fca5a5;background:rgba(127,29,29,0.55);border:1px solid #ef4444;border-radius:4px;padding:0 3px;font-weight:700;" title="Закреплён (нельзя удалить)">🔒${_tplEsc(p.raw)}</span>`;
+                    }
+                    return `<span style="color:#93c5fd;">${_tplEsc(p.raw)}</span>`;
+                }).join('');
+            }
+            const warn = h.box.querySelector('[data-th="warn"]');
+            if (warn) {
+                warn.style.display = issues.length ? 'block' : 'none';
+                warn.textContent = issues.length ? `${L('tplHelpUnknown')} ${issues.map(x => `${x.raw} (${x.err})`).join(' ')}` : '';
+            }
         }
-        const name = renderFilenameTemplate(tpl, h.vars, false, '', h.vars.ext);
-        const issues = mossadTemplateTagIssues(tpl, h.vars); // v1.3.74: понимает --минус, [[слова]]
-        const bad = (raw) => issues.find(x => x.raw === raw);
-        h.box.querySelector('[data-th="name"]').textContent = name;
-        h.box.querySelector('[data-th="tpl"]').innerHTML = mossadTplScan(tpl).map(p => p.raw == null ? _tplEsc(p.text) :
-            (bad(p.raw) ? `<span style="color:#f87171;text-decoration:line-through;" title="${_tplEsc(bad(p.raw).err)}">${_tplEsc(p.raw)}</span>` : `<span style="color:#93c5fd;">${_tplEsc(p.raw)}</span>`)).join('');
-        const warn = h.box.querySelector('[data-th="warn"]');
-        warn.style.display = issues.length ? 'block' : 'none';
-        warn.textContent = issues.length ? `${L('tplHelpUnknown')} ${issues.map(x => `${x.raw} (${x.err})`).join(' ')}` : '';
-        h.box.querySelector('[data-th="off"]').style.display = config.filenameTemplateEnabled ? 'none' : 'block';
+        // Некликабельный автохвост (domain + dbl + ext)
+        const autoEl = h.box.querySelector('[data-th="autotail"]');
+        if (autoEl) {
+            const hasDomVar = /\{(domain|site|domainfull)\b/i.test(tpl);
+            const hasDblVar = /\{dbl\}/i.test(tpl);
+            const hasExtVar = /\{ext\b/i.test(tpl);
+            const chip = (txt, title) => `<span title="${_tplEsc(title)}" style="display:inline-block;padding:1px 6px;border-radius:9999px;background:rgba(55,65,81,0.55);border:1px dashed #4b5563;color:#9ca3af;font-size:10px;cursor:default;">${_tplEsc(txt)}</span>`;
+            const parts = [];
+            if (!hasDomVar) parts.push(chip('+ {domain} (в начало)', 'Домен добавляется автоматически, если тег домена не указан в шаблоне'));
+            if (h.draft.dblMarkEnabled && !hasDblVar) parts.push(chip(`+ DBL (${h.draft.dblMiddle ? 'в середину' : 'в конец'})`, 'Пометка дубликата добавляется автоматически при совпадении'));
+            if (!hasExtVar) parts.push(chip('+ .{ext}', 'Расширение файла добавляется автоматически'));
+            autoEl.innerHTML = parts.length
+                ? `<span style="color:#6b7280;font-size:11px;">Автохвост (не кликается):</span> ${parts.join(' ')}`
+                : '<span style="color:#6b7280;font-size:11px;">Автохвост: все системные поля заданы в шаблоне вручную</span>';
+        }
+        const offEl = h.box.querySelector('[data-th="off"]');
+        if (offEl) offEl.style.display = config.filenameTemplateEnabled ? 'none' : 'block';
+        const dblMid = h.box.querySelector('[data-th="dbl-middle"]');
+        const dblMidLbl = h.box.querySelector('[data-th="dbl-mid-lbl"]');
+        if (dblMid) {
+            dblMid.disabled = !h.draft.dblMarkEnabled;
+            if (dblMidLbl) dblMidLbl.style.opacity = h.draft.dblMarkEnabled ? '1' : '0.45';
+        }
+        if (h.syncUndoButtons) h.syncUndoButtons();
     }
 
     function _tplRenderTable() {
         const h = _tplHelp;
+        if (!h) return;
+        const pinnedSet = new Set((h.draft && h.draft.pinnedTags) || []);
         const rows = MOSSAD_TPL_TAGS.map(t => {
             const val = h.vars ? String(h.vars[t.k] == null ? '' : h.vars[t.k]) : '…';
             const len = h.vars ? val.length : 0;
             const nRange = len > 1 ? `{${t.k}[1..${len}]}` : (len === 1 ? `{${t.k}[1]}` : '—');
             const shown = val.length > 60 ? val.slice(0, 60) + '…' : val;
-            return `<tr>
-                <td style="padding:2px 6px;white-space:nowrap;"><code data-th-ins="{${t.k}}" title="Вставить в шаблон" style="cursor:pointer;color:#93c5fd;">{${t.k}}</code></td>
+            const isPinned = pinnedSet.has(t.k);
+            const codeStyle = isPinned
+                ? 'cursor:pointer;color:#fca5a5;background:rgba(127,29,29,0.55);border:1px solid #ef4444;border-radius:4px;padding:1px 5px;font-weight:700;display:inline-block;user-select:none;'
+                : 'cursor:pointer;color:#93c5fd;padding:1px 4px;border-radius:4px;display:inline-block;user-select:none;';
+            const tagTitle = isPinned
+                ? `🔒 Закреплён (красный): нельзя удалить из шаблона. Удерживайте 0.5 с для открепления; клик — вставить {${t.k}}`
+                : `Клик — вставить {${t.k}}; долгое нажатие (0.5 с) — закрепить в шаблоне красным`;
+            return `<tr style="${isPinned ? 'background:rgba(127,29,29,0.16);' : ''}">
+                <td style="padding:2px 6px;white-space:nowrap;"><code data-th-ins="{${t.k}}" data-th-tag="${t.k}" title="${_tplEsc(tagTitle)}" style="${codeStyle}">${isPinned ? '🔒 ' : ''}{${t.k}}</code></td>
                 <td style="padding:2px 4px;color:#9ca3af;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${_tplEsc(t.aliases.map(a => `{${a}}`).join(' '))}">${t.aliases.map(a => `{${a}}`).join(' ')}</td>
                 <td style="padding:2px 4px;color:#9ca3af;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${nRange}</td>
                 <td style="padding:2px 6px;color:#fbbf24;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${_tplEsc(val)}">${val ? _tplEsc(shown) : '<span style="color:#6b7280;">пусто</span>'}</td>
@@ -213,9 +311,12 @@
         _tplDockPage();
     }
 
-    function mossadCloseTplHelp() {
+    function mossadCloseTplHelp(commit = false) {
         const h = _tplHelp;
         if (!h) return;
+        if (commit && typeof h.commit === 'function') {
+            h.commit();
+        }
         _tplHelp = null;
         if (h.cleanup) h.cleanup();
         if (h.page) h.page.remove();
@@ -225,36 +326,61 @@
 
     /** Открыть/закрыть окно «?» для поля шаблона input (btn — кнопка «?», к ней прикладывается окно). */
     function mossadToggleTplHelp(btn, input) {
-        if (_tplHelp && _tplHelp.input === input) { mossadCloseTplHelp(); return; }
-        mossadCloseTplHelp();
+        if (_tplHelp && _tplHelp.input === input) { mossadCloseTplHelp(false); return; }
+        mossadCloseTplHelp(false);
         if (!input) return;
+        const initPinned = Array.isArray(config.filenameTemplatePinned) ? [...config.filenameTemplatePinned] : [];
+        const draft = {
+            tpl: String(input.value != null ? input.value : (config.filenameTemplate || '')),
+            sep: mossadTplSep(),
+            junk: typeof mossadJunkText === 'function' ? mossadJunkText() : '',
+            dblMarkEnabled: config.dblMarkEnabled !== false,
+            dblMiddle: (config.dblPosition || 'end') === 'middle',
+            pinnedTags: initPinned,
+        };
         const box = document.createElement('div');
         box.id = 'mossad-tpl-help';
-        box.style.cssText = MOSSAD_TPL_WIN_CSS + 'width:min(920px,96vw);max-height:80vh;'; // v1.3.76: шире, колонка «Что это» — основная
+        box.style.cssText = MOSSAD_TPL_WIN_CSS + 'width:min(920px,96vw);max-height:84vh;'; // v1.4.71: транзакционная модалка (без ✕, сохранение по ОК)
         box.innerHTML = `
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
               <b style="flex:1;" data-mossad-label="tplHelpTitle">${LH('tplHelpTitle')}</b>
-              <button data-th="close" title="Закрыть (Esc)" style="background:transparent;border:none;color:#9ca3af;cursor:pointer;font-size:14px;">✕</button>
+              <span style="color:#6b7280;font-size:11px;">Удержание тега 0.5 с — закрепить 🔒</span>
             </div>
-            <div style="margin-bottom:6px;display:flex;align-items:center;gap:6px;" title="Вставляется перед тегом, если шаблон не пуст и не кончается разделителем (общий для всех сайтов). Пусто — без разделителя">
-              <span style="color:#9ca3af;" data-mossad-label="tplSepLabel">${LH('tplSepLabel')}</span>
-              <input data-th="sep" type="text" maxlength="8" style="width:46px;background:#111827;border:1px solid #374151;border-radius:4px;color:#e5e7eb;padding:1px 4px;font-size:12px;">
+            <div style="margin-bottom:6px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <span style="display:inline-flex;align-items:center;gap:6px;" title="Вставляется между тегами при клике (общий для всех сайтов). Пусто — без разделителя">
+                <span style="color:#9ca3af;" data-mossad-label="tplSepLabel">${LH('tplSepLabel')}</span>
+                <input data-th="sep" type="text" maxlength="8" style="width:46px;background:#111827;border:1px solid #374151;border-radius:4px;color:#e5e7eb;padding:1px 4px;font-size:12px;">
+              </span>
+              <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;color:#e5e7eb;" title="Добавлять пометку DBL при скачивании дубликата">
+                <input data-th="dbl-mark" type="checkbox" style="accent-color:#38bdf8;" ${draft.dblMarkEnabled ? 'checked' : ''}>
+                <span>Дубли</span>
+              </label>
+              <label data-th="dbl-mid-lbl" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;color:#d1d5db;opacity:${draft.dblMarkEnabled ? '1' : '0.45'};" title="Помещать пометку дубликата в середину имени файла вместо конца">
+                <input data-th="dbl-middle" type="checkbox" style="accent-color:#38bdf8;" ${draft.dblMiddle ? 'checked' : ''} ${draft.dblMarkEnabled ? '' : 'disabled'}>
+                <span>в середину</span>
+              </label>
             </div>
-            <div style="margin-bottom:6px;display:flex;align-items:center;gap:6px;">
+            <div style="margin-bottom:6px;display:flex;align-items:center;gap:5px;">
               <span style="color:#38bdf8;font-weight:bold;white-space:nowrap;">✏️ Шаблон:</span>
-              <input data-th="tpl-edit" type="text" placeholder="например: {id8}-{domain}~{account}" 
-                style="flex:1;min-width:0;background:#111827;border:1px solid #38bdf8;border-radius:4px;color:#fff;padding:3px 8px;font-size:12px;font-family:monospace;outline:none;" 
-                title="Редактируйте шаблон прямо здесь — изменения сохраняются на лету!">
-              <button data-th="tpl-clear" type="button" title="Очистить шаблон" style="background:#1f2937;border:1px solid #374151;color:#9ca3af;border-radius:4px;padding:2px 6px;cursor:pointer;font-size:11px;">✕</button>
+              <input data-th="tpl-edit" type="text" placeholder="например: {id8}-{domain}~{account}"
+                style="flex:1;min-width:0;background:#111827;border:1px solid #38bdf8;border-radius:4px;color:#fff;padding:3px 8px;font-size:12px;font-family:monospace;outline:none;"
+                title="Редактируйте шаблон здесь — изменения применятся после нажатия ОК">
+              <button data-th="undo" type="button" title="Отменить (Ctrl+Z)" style="background:#1f2937;border:1px solid #374151;color:#93c5fd;border-radius:4px;padding:2px 7px;cursor:pointer;font-size:13px;line-height:1.2;">↶</button>
+              <button data-th="redo" type="button" title="Вернуть (Ctrl+Y / Ctrl+Shift+Z)" style="background:#1f2937;border:1px solid #374151;color:#93c5fd;border-radius:4px;padding:2px 7px;cursor:pointer;font-size:13px;line-height:1.2;">↷</button>
+              <button data-th="tpl-clear" type="button" title="Очистить незакреплённые теги" style="background:#1f2937;border:1px solid #374151;color:#9ca3af;border-radius:4px;padding:2px 7px;cursor:pointer;font-size:12px;line-height:1.2;">🧹</button>
             </div>
-            <div style="margin-bottom:4px;"><span style="color:#9ca3af;" data-mossad-label="tplHelpNow">${LH('tplHelpNow')}</span>
+            <div style="margin-bottom:3px;"><span style="color:#9ca3af;" data-mossad-label="tplHelpNow">${LH('tplHelpNow')}</span>
               <code data-th="name" style="color:#34d399;font-weight:700;word-break:break-all;">…</code></div>
+            <div data-th="name-dbl-row" style="margin-bottom:3px;"><span style="color:#9ca3af;">Дубль назовётся:</span>
+              <code data-th="name-dbl" style="color:#fbbf24;font-weight:700;word-break:break-all;">…</code></div>
             <div style="margin-bottom:4px;color:#9ca3af;font-size:11px;">Подсветка тегов: <code data-th="tpl" style="word-break:break-all;"></code></div>
+            <div data-th="autotail" style="margin-bottom:4px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;pointer-events:none;user-select:none;"></div>
+            <div data-th="lock-msg" style="display:none;color:#fca5a5;background:rgba(127,29,29,0.35);border:1px solid #ef4444;border-radius:6px;padding:3px 8px;margin-bottom:4px;font-size:11px;"></div>
             <div data-th="warn" style="display:none;color:#f87171;margin-bottom:4px;"></div>
             <div data-th="off" style="display:none;color:#fbbf24;margin-bottom:4px;">Галочка «Шаблон» выключена — сейчас файл сохранится с именем по умолчанию (без шаблона).</div>
             <table style="border-collapse:collapse;width:100%;margin-top:4px;table-layout:fixed;">
-              <colgroup><col style="width:92px;"><col style="width:96px;"><col style="width:72px;"><col style="width:24%;"><col></colgroup>
-              <thead><tr style="color:#6b7280;text-align:left;"><th style="padding:2px 6px;">Тег</th><th style="padding:2px 4px;">Синонимы</th><th style="padding:2px 4px;">Длина N</th><th style="padding:2px 6px;">Сейчас</th><th style="padding:2px 6px;">Что это</th></tr></thead>
+              <colgroup><col style="width:106px;"><col style="width:92px;"><col style="width:72px;"><col style="width:24%;"><col></colgroup>
+              <thead><tr style="color:#6b7280;text-align:left;"><th style="padding:2px 6px;">Тег (удерж. = 🔒)</th><th style="padding:2px 4px;">Синонимы</th><th style="padding:2px 4px;">Длина N</th><th style="padding:2px 6px;">Сейчас</th><th style="padding:2px 6px;">Что это</th></tr></thead>
               <tbody data-th="tbody"></tbody>
             </table>
             <div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -265,13 +391,17 @@
             <div style="margin-top:6px;color:#9ca3af;line-height:1.4;">
               {тег} — целиком; {тегN} или {тег[N]} — первые N символов (например {id8}, {desc[40]}).
               Регистр не важен. Неизвестный тег в имени файла пропадает. Расширение (.mp4 / .jpg) добавляется само,
-              если имя на него не оканчивается. Пустые теги убирают лишние «-», «_», «~». Клик по тегу — вставить в шаблон.
+              если имя на него не оканчивается. Пустые теги убирают лишние «-», «_», «~». Клик по тегу — вставить в шаблон; долгое нажатие (0.5 с) — закрепить тег красным.
             </div>
             ${MOSSAD_TPL_HELP_MODS}
             </details>
             <div style="margin-top:6px;display:flex;align-items:center;gap:6px;" title="Через запятую. Убираются из {title} и {desc} всегда, без правки шаблона (без учёта регистра). Текст с запятой или пробелами по краям — в кавычках: &quot; - Brave&quot;. Свой список у каждого сайта">
               <span style="color:#9ca3af;white-space:nowrap;">Минус-слова сайта ${_tplEsc(rootDomain)} (title, desc):</span>
               <input data-th="junk" type="text" placeholder="Watch Online, &quot; - Brave&quot;" style="flex:1;min-width:0;background:#111827;border:1px solid #374151;border-radius:4px;color:#e5e7eb;padding:1px 4px;font-size:12px;">
+            </div>
+            <div style="margin-top:10px;padding-top:8px;border-top:1px solid #374151;display:flex;align-items:center;justify-content:flex-end;gap:8px;">
+              <button data-th="cancel" type="button" title="Закрыть без сохранения изменений (Esc)" style="background:#1f2937;border:1px solid #4b5563;color:#d1d5db;border-radius:6px;padding:6px 14px;cursor:pointer;font-size:12px;font-weight:600;">Отмена</button>
+              <button data-th="ok" type="button" title="Применить и сохранить изменения" style="background:linear-gradient(135deg,#059669,#10b981);border:1px solid #34d399;color:#ffffff;border-radius:6px;padding:7px 24px;min-width:120px;cursor:pointer;font-size:13px;font-weight:700;box-shadow:0 2px 10px rgba(16,185,129,0.35);">ОК</button>
             </div>`;
         document.body.appendChild(box);
         // Позиция: под кнопкой, в пределах экрана
@@ -283,80 +413,283 @@
             else box.style.top = Math.max(4, r.bottom + 4) + 'px';
         } catch (e) {}
 
-        const onInput = () => _tplRenderDynamic();
+        const tplEdit = box.querySelector('[data-th="tpl-edit"]');
+        const undoBtn = box.querySelector('[data-th="undo"]');
+        const redoBtn = box.querySelector('[data-th="redo"]');
+        const lockMsgEl = box.querySelector('[data-th="lock-msg"]');
+        let lockMsgTimer = null;
+        const showLockMsg = (txt) => {
+            if (!lockMsgEl) return;
+            lockMsgEl.textContent = txt;
+            lockMsgEl.style.display = 'block';
+            clearTimeout(lockMsgTimer);
+            lockMsgTimer = setTimeout(() => { if (lockMsgEl) lockMsgEl.style.display = 'none'; }, 3200);
+        };
+
+        const undoStack = [draft.tpl];
+        let undoIdx = 0;
+        const syncUndoButtons = () => {
+            if (undoBtn) {
+                const dis = undoIdx <= 0;
+                undoBtn.disabled = dis;
+                undoBtn.style.opacity = dis ? '0.35' : '1';
+                undoBtn.style.cursor = dis ? 'default' : 'pointer';
+            }
+            if (redoBtn) {
+                const dis = undoIdx >= undoStack.length - 1;
+                redoBtn.disabled = dis;
+                redoBtn.style.opacity = dis ? '0.35' : '1';
+                redoBtn.style.cursor = dis ? 'default' : 'pointer';
+            }
+        };
+
+        const ensureLockedPresent = (val) => {
+            const missing = _tplMissingPinned(val, draft.pinnedTags);
+            if (!missing.length) return val;
+            let res = val;
+            for (const tk of missing) {
+                const ins = mossadTplInsertText(res, `{${tk}}`, draft.sep, '');
+                res += ins;
+            }
+            return res;
+        };
+
+        const applyDraftTpl = (nextVal, opts = {}) => {
+            const candidate = String(nextVal == null ? '' : nextVal);
+            if (!opts.allowMissingPinned) {
+                const missing = _tplMissingPinned(candidate, draft.pinnedTags);
+                if (missing.length) {
+                    if (tplEdit) tplEdit.value = draft.tpl;
+                    showLockMsg(`🔒 Нельзя удалить закреплённый тег: ${missing.map(k => `{${k}}`).join(', ')} (удерживайте 0.5 с в таблице, чтобы снять защиту)`);
+                    return false;
+                }
+            }
+            draft.tpl = candidate;
+            if (tplEdit && tplEdit.value !== draft.tpl) tplEdit.value = draft.tpl;
+            if (opts.recordUndo !== false && undoStack[undoIdx] !== draft.tpl) {
+                undoStack.splice(undoIdx + 1);
+                undoStack.push(draft.tpl);
+                if (undoStack.length > 80) undoStack.shift();
+                undoIdx = undoStack.length - 1;
+            }
+            _tplRenderDynamic();
+            return true;
+        };
+
+        const doUndo = () => {
+            if (undoIdx <= 0) return;
+            undoIdx--;
+            const restored = ensureLockedPresent(undoStack[undoIdx]);
+            applyDraftTpl(restored, { recordUndo: false, allowMissingPinned: true });
+        };
+        const doRedo = () => {
+            if (undoIdx >= undoStack.length - 1) return;
+            undoIdx++;
+            const restored = ensureLockedPresent(undoStack[undoIdx]);
+            applyDraftTpl(restored, { recordUndo: false, allowMissingPinned: true });
+        };
+
         const onKey = (e) => {
-            if (e.key !== 'Escape') return;
-            e.preventDefault(); e.stopImmediatePropagation(); e.stopPropagation();
-            mossadCloseTplHelp();
+            if (e.key === 'Escape') {
+                e.preventDefault(); e.stopImmediatePropagation(); e.stopPropagation();
+                mossadCloseTplHelp(false);
+                return;
+            }
+            if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+                const ae = document.activeElement;
+                if (ae && ae !== tplEdit && (ae === sepIn || ae === junkIn)) return;
+                const k = (e.key || '').toLowerCase();
+                if (k === 'z' && !e.shiftKey) {
+                    e.preventDefault(); e.stopPropagation();
+                    doUndo();
+                } else if (k === 'y' || (k === 'z' && e.shiftKey)) {
+                    e.preventDefault(); e.stopPropagation();
+                    doRedo();
+                }
+            }
         };
         const onDown = (e) => {
             const t = e.target;
             if (box.contains(t) || t === btn || t === input || (mine.page && mine.page.contains(t))) return;
-            mossadCloseTplHelp();
+            mossadCloseTplHelp(false);
         };
-        input.addEventListener('input', onInput);
         window.addEventListener('keydown', onKey, true);
         document.addEventListener('pointerdown', onDown, true);
-        const mine = _tplHelp = { box, input, btn, page: null, ctx: null, vars: null, onIns: null, cleanup: () => {
-            input.removeEventListener('input', onInput);
-            window.removeEventListener('keydown', onKey, true);
-            document.removeEventListener('pointerdown', onDown, true);
-        } };
-        box.querySelector('[data-th="close"]').onclick = () => mossadCloseTplHelp();
-        mossadWinAttach(box, 'tplhelp', { handle: box.firstElementChild, onGeom: () => _tplDockPage() }); // v1.3.78
-        const sepIn = box.querySelector('[data-th="sep"]');
-        sepIn.value = mossadTplSep();
-        sepIn.oninput = () => mossadSetTplSep(sepIn.value);
-        box.querySelector('[data-th="pagebtn"]').onclick = (e) => { e.preventDefault(); _tplTogglePage(); }; // v1.3.76
-        const junkIn = box.querySelector('[data-th="junk"]'); // v1.3.74
-        junkIn.value = mossadJunkText();
-        junkIn.oninput = () => {
-            mossadSetJunkText(junkIn.value);
-            if (mine.ctx) { mine.vars = buildFilenameVars(mine.ctx); _tplRenderTable(); _tplRenderDynamic(); }
+
+        const mine = _tplHelp = {
+            box, input, btn, page: null, ctx: null, vars: null, draft,
+            syncUndoButtons,
+            onIns: null,
+            commit: () => {
+                mossadSaveSiteTemplate(draft.tpl);
+                mossadSetTplSep(draft.sep);
+                mossadSetJunkText(draft.junk);
+                Settings.set('filenameTemplatePinned', [...draft.pinnedTags]);
+                Settings.set('dblMarkEnabled', Boolean(draft.dblMarkEnabled));
+                Settings.set('dblPosition', draft.dblMiddle ? 'middle' : 'end');
+                input.value = draft.tpl;
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+                const gJunk = document.getElementById('mossad-gen-junk');
+                if (gJunk) gJunk.value = draft.junk;
+                const gDblM = document.getElementById('mossad-gen-dbl-mark');
+                if (gDblM) gDblM.checked = Boolean(draft.dblMarkEnabled);
+                const gDblMid = document.getElementById('mossad-gen-dbl-middle');
+                if (gDblMid) {
+                    gDblMid.checked = Boolean(draft.dblMiddle);
+                    gDblMid.disabled = !draft.dblMarkEnabled;
+                }
+                const gDblMidLbl = document.getElementById('mossad-gen-dbl-mid-lbl');
+                if (gDblMidLbl) gDblMidLbl.style.opacity = draft.dblMarkEnabled ? '1' : '0.45';
+            },
+            cleanup: () => {
+                clearTimeout(lockMsgTimer);
+                window.removeEventListener('keydown', onKey, true);
+                document.removeEventListener('pointerdown', onDown, true);
+            }
         };
-        const tplEdit = box.querySelector('[data-th="tpl-edit"]');
+        mossadWinAttach(box, 'tplhelp', { handle: box.firstElementChild, onGeom: () => _tplDockPage() });
+
+        const sepIn = box.querySelector('[data-th="sep"]');
+        sepIn.value = draft.sep;
+        sepIn.oninput = () => { draft.sep = String(sepIn.value || '').slice(0, 8); };
+
+        const dblMarkCb = box.querySelector('[data-th="dbl-mark"]');
+        const dblMidCb = box.querySelector('[data-th="dbl-middle"]');
+        if (dblMarkCb) {
+            dblMarkCb.onchange = () => {
+                draft.dblMarkEnabled = Boolean(dblMarkCb.checked);
+                _tplRenderDynamic();
+            };
+        }
+        if (dblMidCb) {
+            dblMidCb.onchange = () => {
+                draft.dblMiddle = Boolean(dblMidCb.checked);
+                _tplRenderDynamic();
+            };
+        }
+
+        box.querySelector('[data-th="pagebtn"]').onclick = (e) => { e.preventDefault(); _tplTogglePage(); };
+        const junkIn = box.querySelector('[data-th="junk"]');
+        junkIn.value = draft.junk;
+        junkIn.oninput = () => {
+            draft.junk = junkIn.value;
+            if (mine.ctx) { mine.vars = _tplDraftVars(mine); _tplRenderTable(); _tplRenderDynamic(); }
+        };
+
+        if (undoBtn) undoBtn.onclick = (e) => { e.preventDefault(); doUndo(); tplEdit && tplEdit.focus(); };
+        if (redoBtn) redoBtn.onclick = (e) => { e.preventDefault(); doRedo(); tplEdit && tplEdit.focus(); };
+
         const tplClear = box.querySelector('[data-th="tpl-clear"]');
         if (tplEdit) {
-            tplEdit.value = input.value || '';
-            tplEdit.oninput = () => {
-                input.value = tplEdit.value;
-                input.dispatchEvent(new Event('input', { bubbles: true }));
-                mossadSaveSiteTemplate(tplEdit.value);
-            };
+            tplEdit.value = draft.tpl;
+            tplEdit.oninput = () => applyDraftTpl(tplEdit.value);
             if (tplClear) {
                 tplClear.onclick = () => {
-                    tplEdit.value = '';
-                    input.value = '';
-                    input.dispatchEvent(new Event('input', { bubbles: true }));
-                    mossadSaveSiteTemplate('');
+                    if (draft.pinnedTags.length) {
+                        const kept = draft.pinnedTags.map(k => `{${k}}`).join(draft.sep || '~');
+                        applyDraftTpl(kept, { allowMissingPinned: true });
+                        showLockMsg('🔒 Незакреплённые теги удалены; закреплённые красные теги сохранены');
+                    } else {
+                        applyDraftTpl('');
+                    }
                     tplEdit.focus();
                 };
             }
         }
+
+        box.querySelector('[data-th="cancel"]').onclick = () => mossadCloseTplHelp(false);
+        box.querySelector('[data-th="ok"]').onclick = () => mossadCloseTplHelp(true);
+
+        let _suppressClickUntil = 0;
+        let _holdTimer = null;
+        let _holdTarget = null;
+        let _holdXY = null;
+        const togglePinTag = (tagKey) => {
+            const k = String(tagKey || '').toLowerCase();
+            if (!k) return;
+            const i = draft.pinnedTags.indexOf(k);
+            if (i >= 0) {
+                draft.pinnedTags.splice(i, 1);
+                showLockMsg(`🔓 Тег {${k}} откреплён`);
+            } else {
+                draft.pinnedTags.push(k);
+                const baseVal = draft.tpl.trim() ? draft.tpl : ((input.placeholder || getDefaultFilenameTemplate()));
+                if (_tplMissingPinned(baseVal, [k]).length) {
+                    const text = mossadTplInsertText(baseVal, `{${k}}`, draft.sep, '');
+                    applyDraftTpl(baseVal + text, { allowMissingPinned: true });
+                }
+                showLockMsg(`🔒 Тег {${k}} закреплён (красный — нельзя удалить)`);
+            }
+            _tplRenderTable();
+            _tplRenderDynamic();
+        };
+
+        const cancelHold = () => {
+            if (_holdTimer) { clearTimeout(_holdTimer); _holdTimer = null; }
+            _holdTarget = null;
+            _holdXY = null;
+        };
+        const startHold = (e) => {
+            if (e.button !== undefined && e.button !== 0) return;
+            const tagEl = e.target && e.target.closest && e.target.closest('[data-th-tag]');
+            if (!tagEl) return;
+            cancelHold();
+            _holdTarget = tagEl.getAttribute('data-th-tag');
+            _holdXY = { x: e.clientX || 0, y: e.clientY || 0 };
+            _holdTimer = setTimeout(() => {
+                const k = _holdTarget;
+                _holdTimer = null;
+                _holdTarget = null;
+                _suppressClickUntil = Date.now() + 450;
+                togglePinTag(k);
+            }, 450);
+        };
+        const tbodyEl = box.querySelector('[data-th="tbody"]');
+        if (tbodyEl) {
+            tbodyEl.addEventListener('pointerdown', startHold);
+            tbodyEl.addEventListener('pointerup', cancelHold);
+            tbodyEl.addEventListener('pointercancel', cancelHold);
+            tbodyEl.addEventListener('pointerleave', cancelHold);
+            tbodyEl.addEventListener('pointermove', (e) => {
+                if (!_holdXY) return;
+                if (Math.hypot((e.clientX || 0) - _holdXY.x, (e.clientY || 0) - _holdXY.y) > 8) cancelHold();
+            });
+            // Fallback для сред без PointerEvent (напр. синтетический mousedown)
+            tbodyEl.addEventListener('mousedown', (e) => { if (!_holdTimer) startHold(e); });
+            tbodyEl.addEventListener('mouseup', cancelHold);
+            tbodyEl.addEventListener('mouseleave', cancelHold);
+        }
+
         mine.onIns = (e) => {
+            if (Date.now() < _suppressClickUntil) {
+                e.preventDefault(); e.stopPropagation();
+                return;
+            }
             const ins = e.target.closest && e.target.closest('[data-th-ins]');
             if (!ins) return;
-            const target = tplEdit || input;
-            const s0 = target.selectionStart ?? target.value.length;
-            const s1 = target.selectionEnd ?? target.value.length;
-            const text = mossadTplInsertText(target.value.slice(0, s0), ins.getAttribute('data-th-ins'), mossadTplSep()); // v1.3.65
-            target.value = target.value.slice(0, s0) + text + target.value.slice(s1);
-            try { target.setSelectionRange(s0 + text.length, s0 + text.length); } catch (err) {}
-            if (target !== input) {
-                input.value = target.value;
+            const target = tplEdit;
+            const cur = draft.tpl;
+            const s0 = target && target.selectionStart != null ? target.selectionStart : cur.length;
+            const s1 = target && target.selectionEnd != null ? target.selectionEnd : cur.length;
+            const prefix = cur.slice(0, s0);
+            const suffix = cur.slice(s1);
+            const text = mossadTplInsertText(prefix, ins.getAttribute('data-th-ins'), draft.sep, suffix);
+            const next = prefix + text + suffix;
+            if (applyDraftTpl(next) && target) {
+                const pos = prefix.length + text.length;
+                try { target.setSelectionRange(pos, pos); } catch (err) {}
+                target.focus();
             }
-            target.dispatchEvent(new Event('input', { bubbles: true }));
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-            input.dispatchEvent(new Event('change', { bubbles: true }));
-            mossadSaveSiteTemplate(target.value);
-            target.focus();
         };
         box.addEventListener('click', mine.onIns);
+        mine.togglePinTag = togglePinTag; // для программных тестов
         _tplRenderTable();
+        _tplRenderDynamic();
         mossadTplPreviewContext().then(ctx => {
             if (_tplHelp !== mine) return; // окно уже закрыто/переоткрыто
             mine.ctx = ctx;
-            mine.vars = buildFilenameVars(ctx);
+            mine.vars = _tplDraftVars(mine);
             _tplRenderTable();
             _tplRenderDynamic();
         });
