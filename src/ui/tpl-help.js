@@ -47,7 +47,7 @@
         return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
-    /** Данные текущего поста для предпросмотра (асинхронно: Pinterest — API пина, Grok — e-mail аккаунта). */
+    /** Данные текущего поста для предпросмотра (асинхронно: Pinterest — API пина, Grok — e-mail аккаунта + метаданные). */
     async function mossadTplPreviewContext() {
         try {
             if (rootDomain === 'grok.com') {
@@ -55,21 +55,40 @@
                 const onPost = (typeof isGrokPostPage === 'function' && isGrokPostPage());
                 const onLib = (typeof isGrokLibraryPage === 'function' && isGrokLibraryPage());
                 const isNew = (typeof grokEffectiveUiMode === 'function' && grokEffectiveUiMode() === 'new');
-                if (onPost || onLib || isNew) {
-                    const gm = typeof getGrokMedia === 'function' ? getGrokMedia() : null;
-                    if (gm || onPost || onLib) return grokFilenameContext(gm);
+                const gm = (onPost || onLib || isNew) && typeof getGrokMedia === 'function' ? getGrokMedia() : null;
+                const ctx = (gm || onPost || onLib) ? grokFilenameContext(gm) : mossadFilenameContext({});
+                const prompt = typeof getGrokCurrentPrompt === 'function' ? (getGrokCurrentPrompt() || '') : (ctx.desc || '');
+                const model = typeof getGrokCurrentModel === 'function' ? (getGrokCurrentModel() || '') : '';
+                const promptHash = typeof computeGrokPromptHash === 'function' ? (computeGrokPromptHash(prompt) || '') : '';
+                let ext = ctx.ext || (gm && gm.ext) || 'mp4';
+                if (gm && gm.url) {
+                    const extM = String(gm.url).match(/\.(png|jpe?g|webp|mp4|webm)(?:[?#]|$)/i);
+                    if (extM) ext = extM[1].toLowerCase();
                 }
-                return mossadFilenameContext({});
+                ctx._metaInfo = { prompt, url: (gm && gm.postUrl) || location.href, model, promptHash, ext, isGrok: true };
+                return ctx;
             }
             if (rootDomain.includes('pinterest.')) {
                 const m = await pinterestResolveMedia();
-                if (m && m.error) return mossadFilenameContext({ type: 'video', desc: (pinterestCachedPinInfo() || {}).desc || '' });
-                return mossadFilenameContext(m || {});
+                const ctx = (m && m.error)
+                    ? mossadFilenameContext({ type: 'video', desc: (pinterestCachedPinInfo() || {}).desc || '' })
+                    : mossadFilenameContext(m || {});
+                ctx._metaInfo = { prompt: ctx.desc || '', url: (m && m.postUrl) || location.href, model: '', promptHash: '', ext: ctx.ext || 'jpg', isGrok: false };
+                return ctx;
             }
-            return mossadFilenameContext(findMediaForDownload() || {});
+            const m = typeof findMediaForDownload === 'function' ? findMediaForDownload() : null;
+            const ctx = mossadFilenameContext(m || {});
+            let ext = ctx.ext || (m && m.type === 'video' ? 'mp4' : 'jpg');
+            const mUrl = m && m.urls && m.urls[0] ? String(m.urls[0]) : '';
+            const extM = mUrl.match(/\.(png|jpe?g|webp|mp4|webm)(?:[?#]|$)/i);
+            if (extM) ext = extM[1].toLowerCase();
+            ctx._metaInfo = { prompt: ctx.desc || '', url: (m && m.postUrl) || location.href, model: '', promptHash: '', ext, isGrok: false };
+            return ctx;
         } catch (e) {
             console.warn('[MOSSAD] tpl preview context:', e);
-            return mossadFilenameContext({});
+            const ctx = mossadFilenameContext({});
+            ctx._metaInfo = { prompt: ctx.desc || '', url: location.href, model: '', promptHash: '', ext: ctx.ext || 'jpg', isGrok: rootDomain === 'grok.com' };
+            return ctx;
         }
     }
 
@@ -248,6 +267,110 @@
         h.box.querySelector('[data-th="tbody"]').innerHTML = rows;
     }
 
+    /** v1.4.72: Вкладка «Метаданные» — предпросмотр полей и бинарных тегов/атомов текущего файла. */
+    function _tplRenderMetadata() {
+        const h = _tplHelp;
+        if (!h) return;
+        const wrap = h.box.querySelector('[data-th="meta-body"]');
+        if (!wrap) return;
+        const mi = (h.ctx && h.ctx._metaInfo) || {
+            prompt: (h.vars && h.vars.desc) || '',
+            url: location.href,
+            model: '',
+            promptHash: '',
+            ext: (h.vars && h.vars.ext) || 'mp4',
+            isGrok: rootDomain === 'grok.com',
+        };
+        if (typeof mossadGetMetadataPreviewSpec !== 'function') {
+            wrap.innerHTML = '<div style="color:#f87171;">Модуль предпросмотра метаданных не загружен.</div>';
+            return;
+        }
+        const spec = mossadGetMetadataPreviewSpec(mi);
+        const selContainer = h.metaContainer || spec.activeContainer || 'mp4';
+
+        const statusBadge = (f) => {
+            if (!spec.willInject) return '<span style="color:#9ca3af;background:rgba(55,65,81,0.5);padding:1px 6px;border-radius:9999px;font-size:10px;">○ Пропуск (нет данных)</span>';
+            if (!f.empty) return '<span style="color:#34d399;background:rgba(6,95,70,0.45);border:1px solid #059669;padding:1px 6px;border-radius:9999px;font-size:10px;font-weight:700;">✅ Запишется</span>';
+            if (f.emptyBehavior === 'conditional_fallback') return '<span style="color:#93c5fd;background:rgba(30,58,138,0.45);border:1px solid #3b82f6;padding:1px 6px;border-radius:9999px;font-size:10px;">ℹ Фолбэк / пропуск</span>';
+            if (f.emptyBehavior === 'skipped') return '<span style="color:#fbbf24;background:rgba(120,53,15,0.45);border:1px solid #d97706;padding:1px 6px;border-radius:9999px;font-size:10px;">⚠ Пусто (пропуск)</span>';
+            return '<span style="color:#9ca3af;background:rgba(55,65,81,0.45);border:1px solid #4b5563;padding:1px 6px;border-radius:9999px;font-size:10px;">○ Пусто (пустая строка)</span>';
+        };
+
+        const fieldRows = spec.fields.map(f => {
+            const valShown = f.value ? _tplEsc(f.value.length > 140 ? f.value.slice(0, 140) + '…' : f.value) : '<span style="color:#6b7280;">пусто</span>';
+            return `<tr style="border-bottom:1px solid rgba(55,65,81,0.5);">
+                <td style="padding:3px 6px;white-space:nowrap;font-family:monospace;color:#93c5fd;">${_tplEsc(f.name)}</td>
+                <td style="padding:3px 6px;white-space:nowrap;">${statusBadge(f)}</td>
+                <td style="padding:3px 6px;color:#fbbf24;word-break:break-word;font-family:monospace;font-size:11px;" title="${_tplEsc(f.value)}">${valShown}</td>
+                <td style="padding:3px 6px;color:#9ca3af;font-size:10px;">${_tplEsc(f.where)}</td>
+            </tr>`;
+        }).join('');
+
+        const cList = spec.containers[selContainer] || [];
+        const cRows = cList.map(item => {
+            const st = item.written
+                ? (item.empty && item.fallback ? `<span style="color:#93c5fd;font-size:10px;">ℹ Фолбэк: ${_tplEsc(item.fallback)}</span>`
+                    : item.empty ? '<span style="color:#9ca3af;font-size:10px;">○ Пустая строка</span>'
+                    : '<span style="color:#34d399;font-size:10px;font-weight:700;">✅ Запишется</span>')
+                : '<span style="color:#fbbf24;font-size:10px;">⚠ Не пишется</span>';
+            const val = item.val ? _tplEsc(item.val.length > 140 ? item.val.slice(0, 140) + '…' : item.val) : '<span style="color:#6b7280;">пусто</span>';
+            return `<tr style="border-bottom:1px solid rgba(55,65,81,0.4);">
+                <td style="padding:2px 6px;white-space:nowrap;font-family:monospace;color:#e5e7eb;">${_tplEsc(item.atom)}</td>
+                <td style="padding:2px 6px;white-space:nowrap;">${st}</td>
+                <td style="padding:2px 6px;color:#d1d5db;word-break:break-word;font-family:monospace;font-size:11px;">${val}</td>
+            </tr>`;
+        }).join('');
+
+        const fmtBtn = (id, label) => {
+            const active = selContainer === id;
+            return `<button type="button" data-th-mfmt="${id}" style="padding:2px 8px;border-radius:6px;cursor:pointer;font-size:11px;font-weight:700;background:${active ? '#2563eb' : '#1f2937'};border:1px solid ${active ? '#60a5fa' : '#4b5563'};color:${active ? '#fff' : '#9ca3af'};">${label}${id === spec.activeContainer ? ' •' : ''}</button>`;
+        };
+
+        const injectBanner = mi.isGrok
+            ? `<span style="color:#34d399;font-weight:700;">✅ Вшивание метаданных активно на grok.com</span> <span style="color:#9ca3af;">(текущий формат: <b style="color:#e5e7eb;">${_tplEsc(spec.ext.toUpperCase())}</b>)</span>`
+            : `<span style="color:#fbbf24;font-weight:700;">ℹ️ Бинарное вшивание выполняется при скачивании с grok.com</span> <span style="color:#9ca3af;">(для ${_tplEsc(rootDomain)} показаны извлечённые со страницы поля, формат: <b style="color:#e5e7eb;">${_tplEsc(spec.ext.toUpperCase())}</b>)</span>`;
+
+        wrap.innerHTML = `
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:6px 8px;background:rgba(31,41,55,0.65);border:1px solid #374151;border-radius:6px;flex-wrap:wrap;">
+              <div style="flex:1;min-width:220px;">${injectBanner}</div>
+              <button type="button" data-th="meta-refresh" style="background:#1f2937;border:1px solid #4b5563;color:#93c5fd;border-radius:5px;padding:2px 8px;cursor:pointer;font-size:11px;">↻ Обновить</button>
+            </div>
+            <div style="color:#e5e7eb;font-weight:700;margin-bottom:4px;">📋 Поля метаданных (что заполнено vs пусто):</div>
+            <table style="border-collapse:collapse;width:100%;margin-bottom:10px;">
+              <thead><tr style="color:#6b7280;text-align:left;border-bottom:1px solid #374151;"><th style="padding:2px 6px;">Поле</th><th style="padding:2px 6px;">Статус</th><th style="padding:2px 6px;">Значение сейчас</th><th style="padding:2px 6px;">Куда пишется</th></tr></thead>
+              <tbody>${fieldRows}</tbody>
+            </table>
+            <div style="display:flex;align-items:center;gap:6px;margin-bottom:5px;flex-wrap:wrap;">
+              <span style="color:#e5e7eb;font-weight:700;">📦 Атомы / чанки формата:</span>
+              ${fmtBtn('mp4', 'MP4 атомы')}
+              ${fmtBtn('png', 'PNG tEXt')}
+              ${fmtBtn('jpeg', 'JPEG COM+XMP')}
+              ${fmtBtn('webp', 'WebP XMP')}
+            </div>
+            <table style="border-collapse:collapse;width:100%;">
+              <thead><tr style="color:#6b7280;text-align:left;border-bottom:1px solid #374151;"><th style="padding:2px 6px;">Чанк / атом</th><th style="padding:2px 6px;">Запись</th><th style="padding:2px 6px;">Содержимое</th></tr></thead>
+              <tbody>${cRows}</tbody>
+            </table>`;
+
+        const refBtn = wrap.querySelector('[data-th="meta-refresh"]');
+        if (refBtn) {
+            refBtn.onclick = () => {
+                mossadTplPreviewContext().then(ctx => {
+                    if (_tplHelp !== h) return;
+                    h.ctx = ctx;
+                    h.vars = _tplDraftVars(h);
+                    _tplRenderMetadata();
+                });
+            };
+        }
+        wrap.querySelectorAll('[data-th-mfmt]').forEach(b => {
+            b.onclick = () => {
+                h.metaContainer = b.getAttribute('data-th-mfmt');
+                _tplRenderMetadata();
+            };
+        });
+    }
+
     /** v1.3.75: список meta-тегов и полей ld+json текущей страницы со значениями (клик — вставить тег). */
     function _tplRenderPageTags() {
         const h = _tplHelp;
@@ -346,6 +469,11 @@
               <b style="flex:1;" data-mossad-label="tplHelpTitle">${LH('tplHelpTitle')}</b>
               <span style="color:#6b7280;font-size:11px;">Удержание тега 0.5 с — закрепить 🔒</span>
             </div>
+            <div data-th="tabs" style="display:flex;gap:6px;margin-bottom:8px;border-bottom:1px solid #374151;padding-bottom:6px;">
+              <button type="button" data-th-tab="filename" style="padding:4px 12px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:700;background:#2563eb;border:1px solid #60a5fa;color:#fff;">📝 Имя файла</button>
+              <button type="button" data-th-tab="metadata" style="padding:4px 12px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:700;background:#1f2937;border:1px solid #4b5563;color:#9ca3af;">🏷 Метаданные</button>
+            </div>
+            <div data-th-pane="filename">
             <div style="margin-bottom:6px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
               <span style="display:inline-flex;align-items:center;gap:6px;" title="Вставляется между тегами при клике (общий для всех сайтов). Пусто — без разделителя">
                 <span style="color:#9ca3af;" data-mossad-label="tplSepLabel">${LH('tplSepLabel')}</span>
@@ -398,6 +526,10 @@
             <div style="margin-top:6px;display:flex;align-items:center;gap:6px;" title="Через запятую. Убираются из {title} и {desc} всегда, без правки шаблона (без учёта регистра). Текст с запятой или пробелами по краям — в кавычках: &quot; - Brave&quot;. Свой список у каждого сайта">
               <span style="color:#9ca3af;white-space:nowrap;">Минус-слова сайта ${_tplEsc(rootDomain)} (title, desc):</span>
               <input data-th="junk" type="text" placeholder="Watch Online, &quot; - Brave&quot;" style="flex:1;min-width:0;background:#111827;border:1px solid #374151;border-radius:4px;color:#e5e7eb;padding:1px 4px;font-size:12px;">
+            </div>
+            </div>
+            <div data-th-pane="metadata" style="display:none;">
+              <div data-th="meta-body">Загрузка предпросмотра метаданных…</div>
             </div>
             <div style="margin-top:10px;padding-top:8px;border-top:1px solid #374151;display:flex;align-items:center;justify-content:flex-end;gap:8px;">
               <button data-th="cancel" type="button" title="Закрыть без сохранения изменений (Esc)" style="background:#1f2937;border:1px solid #4b5563;color:#d1d5db;border-radius:6px;padding:6px 14px;cursor:pointer;font-size:12px;font-weight:600;">Отмена</button>
@@ -684,14 +816,40 @@
         };
         box.addEventListener('click', mine.onIns);
         mine.togglePinTag = togglePinTag; // для программных тестов
+
+        const tabBtns = box.querySelectorAll('[data-th-tab]');
+        const tabPanes = box.querySelectorAll('[data-th-pane]');
+        const setActiveTab = (tabName) => {
+            mine.activeTab = tabName;
+            tabBtns.forEach(b => {
+                const on = b.getAttribute('data-th-tab') === tabName;
+                b.style.background = on ? '#2563eb' : '#1f2937';
+                b.style.borderColor = on ? '#60a5fa' : '#4b5563';
+                b.style.color = on ? '#ffffff' : '#9ca3af';
+            });
+            tabPanes.forEach(p => {
+                p.style.display = p.getAttribute('data-th-pane') === tabName ? 'block' : 'none';
+            });
+            if (tabName === 'metadata') _tplRenderMetadata();
+        };
+        tabBtns.forEach(b => {
+            b.onclick = (e) => {
+                e.preventDefault();
+                setActiveTab(b.getAttribute('data-th-tab'));
+            };
+        });
+        mine.setActiveTab = setActiveTab;
+
         _tplRenderTable();
         _tplRenderDynamic();
+        _tplRenderMetadata();
         mossadTplPreviewContext().then(ctx => {
             if (_tplHelp !== mine) return; // окно уже закрыто/переоткрыто
             mine.ctx = ctx;
             mine.vars = _tplDraftVars(mine);
             _tplRenderTable();
             _tplRenderDynamic();
+            _tplRenderMetadata();
         });
     }
     window.mossadToggleTplHelp = mossadToggleTplHelp;

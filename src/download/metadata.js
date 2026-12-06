@@ -478,3 +478,81 @@
             return rawBlob;
         }
     }
+
+    /**
+     * v1.4.72: Возвращает точную спецификацию полей и контейнерных тегов/атомов для предпросмотра метаданных.
+     */
+    function mossadGetMetadataPreviewSpec(info = {}) {
+        const cleanPrompt = String(info.prompt || '').trim();
+        const cleanUrl = String(info.url || (typeof location !== 'undefined' ? location.href : '') || '').trim();
+        const cleanModel = String(info.model || '').trim();
+        const cleanHash = String(info.promptHash || '').trim();
+        const cleanTs = String(info.timestamp || new Date().toISOString().replace('T', ' ').slice(0, 19));
+        const ext = String(info.ext || 'mp4').toLowerCase().replace(/^\./, '');
+        const willInject = Boolean(cleanPrompt || cleanUrl || cleanModel);
+        const commentText = `Prompt: ${cleanPrompt}\nURL: ${cleanUrl}${cleanModel ? `\nModel: ${cleanModel}` : ''}${cleanHash ? `\nHash: ${cleanHash}` : ''}`;
+
+        const fields = [
+            { name: 'Description', value: cleanPrompt, empty: !cleanPrompt, where: 'PNG tEXt:Description', emptyBehavior: 'empty_written' },
+            { name: 'Comment', value: commentText, empty: !commentText, where: 'PNG tEXt:Comment / JPEG COM / MP4 ©cmt', emptyBehavior: 'empty_written' },
+            { name: 'Source', value: cleanUrl, empty: !cleanUrl, where: 'PNG tEXt:Source / XMP dc:source / MP4 purl,©url', emptyBehavior: 'empty_written' },
+            { name: 'prompt', value: cleanPrompt, empty: !cleanPrompt, where: 'PNG tEXt:prompt / XMP dc:description / MP4 ©des', emptyBehavior: 'empty_written' },
+            { name: 'parameters', value: cleanPrompt, empty: !cleanPrompt, where: 'PNG tEXt:parameters', emptyBehavior: 'empty_written' },
+            { name: 'model', value: cleanModel, empty: !cleanModel, where: 'PNG model,source / XMP dc:creator / MP4 ©ART', emptyBehavior: 'conditional_fallback' },
+            { name: 'prompt_hash', value: cleanHash, empty: !cleanHash, where: 'PNG prompt_hash / XMP dc:identifier / Comment', emptyBehavior: 'skipped' },
+            { name: 'timestamp', value: cleanTs, empty: false, where: 'PNG tEXt:timestamp', emptyBehavior: 'always' },
+        ];
+
+        const containers = {
+            png: [
+                { atom: 'tEXt: Description', val: cleanPrompt, written: willInject, empty: !cleanPrompt },
+                { atom: 'tEXt: Comment', val: commentText, written: willInject, empty: false },
+                { atom: 'tEXt: Source', val: cleanUrl, written: willInject, empty: !cleanUrl },
+                { atom: 'tEXt: prompt', val: cleanPrompt, written: willInject, empty: !cleanPrompt },
+                { atom: 'tEXt: parameters', val: cleanPrompt, written: willInject, empty: !cleanPrompt },
+                { atom: 'tEXt: source', val: cleanModel, written: willInject && Boolean(cleanModel), empty: !cleanModel, skippedIfEmpty: true },
+                { atom: 'tEXt: model', val: cleanModel, written: willInject && Boolean(cleanModel), empty: !cleanModel, skippedIfEmpty: true },
+                { atom: 'tEXt: prompt_hash', val: cleanHash, written: willInject && Boolean(cleanHash), empty: !cleanHash, skippedIfEmpty: true },
+                { atom: 'tEXt: timestamp', val: cleanTs, written: willInject, empty: false },
+            ],
+            jpeg: [
+                { atom: 'COM (FF FE)', val: commentText, written: willInject, empty: false },
+                { atom: 'XMP dc:description', val: cleanPrompt, written: willInject, empty: !cleanPrompt },
+                { atom: 'XMP dc:source', val: cleanUrl, written: willInject, empty: !cleanUrl },
+                { atom: 'XMP dc:creator', val: cleanModel || 'Grok', written: willInject, empty: !cleanModel, fallback: !cleanModel ? 'Grok' : '' },
+                { atom: 'XMP dc:title', val: cleanPrompt.slice(0, 60), written: willInject, empty: !cleanPrompt },
+                { atom: 'XMP dc:identifier', val: cleanHash, written: willInject, empty: !cleanHash },
+            ],
+            webp: [
+                { atom: 'RIFF XMP dc:description', val: cleanPrompt, written: willInject, empty: !cleanPrompt },
+                { atom: 'RIFF XMP dc:source', val: cleanUrl, written: willInject, empty: !cleanUrl },
+                { atom: 'RIFF XMP dc:creator', val: cleanModel || 'Grok', written: willInject, empty: !cleanModel, fallback: !cleanModel ? 'Grok' : '' },
+                { atom: 'RIFF XMP dc:title', val: cleanPrompt.slice(0, 60), written: willInject, empty: !cleanPrompt },
+                { atom: 'RIFF XMP dc:identifier', val: cleanHash, written: willInject, empty: !cleanHash },
+            ],
+            mp4: [
+                { atom: 'ilst.©des (Description)', val: cleanPrompt, written: willInject, empty: !cleanPrompt },
+                { atom: 'ilst.©cmt (Comment)', val: commentText, written: willInject, empty: false },
+                { atom: 'ilst.purl (Posting URL)', val: cleanUrl, written: willInject, empty: !cleanUrl },
+                { atom: 'ilst.©url (URL)', val: cleanUrl, written: willInject, empty: !cleanUrl },
+                { atom: 'ilst.©ART (Artist/Model)', val: cleanModel, written: willInject && Boolean(cleanModel), empty: !cleanModel, skippedIfEmpty: true },
+                { atom: 'ilst.©nam (Title)', val: cleanPrompt.slice(0, 60), written: willInject && Boolean(cleanPrompt), empty: !cleanPrompt, skippedIfEmpty: true },
+            ],
+        };
+
+        let activeContainer = 'mp4';
+        if (ext === 'png') activeContainer = 'png';
+        else if (ext === 'webp') activeContainer = 'webp';
+        else if (ext === 'jpg' || ext === 'jpeg') activeContainer = 'jpeg';
+        else if (/mp4|webm|mov/i.test(ext)) activeContainer = 'mp4';
+
+        return {
+            willInject,
+            ext,
+            activeContainer,
+            summary: { prompt: cleanPrompt, url: cleanUrl, model: cleanModel, promptHash: cleanHash, timestamp: cleanTs, commentText },
+            fields,
+            containers,
+        };
+    }
+    window.mossadGetMetadataPreviewSpec = mossadGetMetadataPreviewSpec;

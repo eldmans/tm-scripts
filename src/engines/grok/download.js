@@ -203,7 +203,7 @@
         const defaultPrefix = shortConv4 ? `${shortConv4}-${shortId4 || shortId}` : (shortId || 'media');
         const accSuffix = fctxPre.account ? `~${typeof mossadSafeNamePart === 'function' ? mossadSafeNamePart(fctxPre.account) : fctxPre.account}` : '';
         let defaultBase = `${defaultPrefix}-grok${accSuffix}`;
-        if (isDup) {
+        if (isDup && config.dblMarkEnabled !== false) {
             defaultBase = (typeof formatDblMark === 'function')
                 ? formatDblMark(defaultBase, dblSuffix, rootBase, dupNum, config.dblPosition || 'end')
                 : `${defaultBase}${dblSuffix}`;
