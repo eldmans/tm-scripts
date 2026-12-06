@@ -457,6 +457,9 @@
         // 3. Grok
         if (rootDomain === 'grok.com') {
             if (typeof isGrokLibraryPage === 'function' && isGrokLibraryPage()) {
+                if (typeof grokGetLibraryFilter === 'function' && grokGetLibraryFilter() !== 'all' && typeof grokLibraryStepFiltered === 'function') {
+                    return grokLibraryStepFiltered(dir, isSlideshow);
+                }
                 const navBtn = findGrokNavButton(dir);
                 if (navBtn) {
                     triggerClick(navBtn, `Grok Library Nav (${dir})`);

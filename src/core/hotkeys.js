@@ -659,6 +659,24 @@
 
         if (isEditing && !mossadPromptHotkeyPass(e)) return;
 
+        // v1.4.68: Навигация ↑/↓ в Grok Library строго по отфильтрованным элементам (когда открыт просмотр/лента и включён фильтр)
+        if (!mossadSlideshowHotkeysEnabled() && rootDomain === 'grok.com'
+            && (e.key === 'ArrowUp' || e.key === 'ArrowDown')
+            && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey
+            && typeof isGrokLibraryMediaView === 'function' && isGrokLibraryMediaView()
+            && typeof grokGetLibraryFilter === 'function' && grokGetLibraryFilter() !== 'all'
+            && typeof grokLibraryStepFiltered === 'function') {
+            const dir = e.key === 'ArrowDown' ? 'down' : 'up';
+            const hasViewer = !!document.querySelector('div[role="dialog"], [aria-modal="true"]')
+                || (typeof findGrokNavButton === 'function' && !!findGrokNavButton(dir));
+            if (hasViewer) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                grokLibraryStepFiltered(dir, false);
+                return;
+            }
+        }
+
         // v1.3.47: раньше стрелки и Alt+PageDown/Up перехватывались и без слайдшоу — достаточно было
         // коллекции в sessionStorage и страницы поста (hasGrokCollection). После «Стоп» коллекция остаётся,
         // поэтому ←/→ продолжали листать слайды. Теперь — только при идущем/приостановленном слайдшоу.

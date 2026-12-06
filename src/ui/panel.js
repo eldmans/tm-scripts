@@ -44,6 +44,7 @@
             container.style.transform = `scale(${z})`;
             const isRight = container.style.right && container.style.right !== 'auto';
             container.style.transformOrigin = isRight ? 'top right' : 'top left';
+            try { document.documentElement.style.setProperty('--mossad-ui-zoom', String(z)); } catch (_) {}
         };
         window.applyWidgetZoom();
 
@@ -171,6 +172,16 @@
         `;
         const updateLoopSingleBtn = () => {
             const on = (typeof mossadGetLoopSingle === 'function') ? mossadGetLoopSingle() : true;
+            const photoOnly = (rootDomain === 'grok.com' && typeof grokGetLibraryFilter === 'function' && grokGetLibraryFilter() === 'photo');
+            if (photoOnly) {
+                btnLoopSingle.style.background = '#111827';
+                btnLoopSingle.style.border = '1px solid rgba(255, 255, 255, 0.05)';
+                btnLoopSingle.style.color = '#4b5563';
+                btnLoopSingle.style.opacity = '0.38';
+                btnLoopSingle.title = 'Повтор видео (R) неактивен: включён фильтр «Только фото» (видео скрыты)';
+                return;
+            }
+            btnLoopSingle.style.opacity = '1';
             btnLoopSingle.style.background = on ? 'rgba(16, 185, 129, 0.2)' : '#1f2937';
             btnLoopSingle.style.border = on ? '1px solid #10b981' : '1px solid rgba(255, 255, 255, 0.08)';
             btnLoopSingle.style.color = on ? '#10b981' : '#6b7280';
@@ -187,6 +198,62 @@
             updateLoopSingleBtn();
             showToast(nextVal ? '🔁 Повтор видео (R): ВКЛ' : '➡️ Повтор видео (R): ВЫКЛ');
         };
+
+        // v1.4.68: Фильтр Grok Library в верхней полосе (сразу за R): 👁 Всё → перечёркнутый 📷 (Только видео) → 📷 (Только фото)
+        let btnLibFilter = null;
+        const updateLibFilterBtn = () => {
+            if (!btnLibFilter) return;
+            const mode = (typeof grokGetLibraryFilter === 'function') ? grokGetLibraryFilter() : ((config && config.grokLibraryFilter) || 'all');
+            if (mode === 'video') {
+                btnLibFilter.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" style="display:block;" aria-hidden="true"><path fill="currentColor" d="M9 4 7.5 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.5L15 4H9zm3 4.5A4.5 4.5 0 1 1 7.5 13 4.5 4.5 0 0 1 12 8.5z"/><line x1="3" y1="21" x2="21" y2="3" stroke="#ef4444" stroke-width="2.6" stroke-linecap="round"/></svg>';
+                btnLibFilter.style.background = 'rgba(56, 189, 248, 0.2)';
+                btnLibFilter.style.border = '1px solid #38bdf8';
+                btnLibFilter.style.color = '#7dd3fc';
+                btnLibFilter.title = 'Фильтр Library: Только видео (фото скрыты). Клик — только фото';
+            } else if (mode === 'photo') {
+                btnLibFilter.textContent = '📷';
+                btnLibFilter.style.background = 'rgba(244, 114, 182, 0.2)';
+                btnLibFilter.style.border = '1px solid #f472b6';
+                btnLibFilter.style.color = '#f9a8d4';
+                btnLibFilter.title = 'Фильтр Library: Только фото (видео скрыты). Клик — показывать всё';
+            } else {
+                btnLibFilter.textContent = '👁';
+                btnLibFilter.style.background = '#1f2937';
+                btnLibFilter.style.border = '1px solid rgba(255, 255, 255, 0.08)';
+                btnLibFilter.style.color = '#d1d5db';
+                btnLibFilter.title = 'Фильтр Library: Показывать всё. Клик — только видео';
+            }
+            updateLoopSingleBtn();
+        };
+        if (rootDomain === 'grok.com') {
+            btnLibFilter = document.createElement('button');
+            btnLibFilter.id = 'mossad-btn-lib-filter';
+            btnLibFilter.type = 'button';
+            btnLibFilter.style.cssText = `
+                display: inline-flex; align-items: center; justify-content: center;
+                cursor: pointer; border-radius: 6px; padding: 3px 7px; min-width: 26px; height: 24px;
+                font-weight: 700; font-size: 12px; line-height: 1; transition: all 0.2s ease; box-sizing: border-box;
+            `;
+            updateLibFilterBtn();
+            btnLibFilter.onclick = (e) => {
+                e.stopPropagation();
+                const order = ['all', 'video', 'photo'];
+                const cur = (typeof grokGetLibraryFilter === 'function') ? grokGetLibraryFilter() : ((config && config.grokLibraryFilter) || 'all');
+                const next = order[(order.indexOf(cur) + 1) % order.length];
+                if (typeof grokSetLibraryFilter === 'function') {
+                    grokSetLibraryFilter(next, 500);
+                } else if (config) {
+                    config.grokLibraryFilter = next;
+                }
+                updateLibFilterBtn();
+                const toastMap = {
+                    all: '👁 Library: показывать всё',
+                    video: '🎬 Library: только видео (фото скрываются)',
+                    photo: '📷 Library: только фото (видео скрываются)'
+                };
+                showToast(toastMap[next]);
+            };
+        }
 
         // Кнопка Пуск/Пауза (Play ▶ / Pause ❚❚)
         const btnStart = document.createElement('button');
@@ -518,7 +585,7 @@
         // На Grok прямое открытие видео в отдельной вкладке заблокировано сервером — не захламляем панель
         // Эргономика (8.2): переносим ▼/▲ в крайнее правое положение (правее ✕)
         if (rootDomain === 'grok.com') {
-            topBar.append(btnTogglePills, timerEl, btnLoopSingle, btnStart, btnUpdate, btnTodo, btnClose, btnTogglePanel);
+            topBar.append(btnTogglePills, timerEl, btnLoopSingle, btnLibFilter, btnStart, btnUpdate, btnTodo, btnClose, btnTogglePanel);
         } else if (topHfAutoSel) {
             topBar.append(btnTogglePills, timerEl, topHfAutoSel, btnStart, btnPlayWin, btnUpdate, btnTodo, btnClose, btnTogglePanel);
         } else {
@@ -1377,6 +1444,7 @@
                 btnStart.style.boxShadow = 'none';
             }
             if (typeof updateLoopSingleBtn === 'function') updateLoopSingleBtn();
+            if (typeof updateLibFilterBtn === 'function') updateLibFilterBtn();
             if (typeof window.updateSlideshowHud === 'function') {
                 window.updateSlideshowHud();
             }

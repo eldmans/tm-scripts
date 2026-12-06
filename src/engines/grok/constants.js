@@ -47,6 +47,9 @@
                     grokRefreshUiModeBadges();
                 }, GROK_UI_DWELL_MS + 100);
             }
+            if (rootDomain === 'grok.com' && typeof grokScheduleLibraryScan === 'function') {
+                grokScheduleLibraryScan(150);
+            }
         }
     }
 

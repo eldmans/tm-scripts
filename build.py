@@ -39,6 +39,7 @@ MODULES = [
     "src/engines/grok/download.js",
     "src/engines/grok/filmstrip.js",
     "src/engines/grok/navigation.js",
+    "src/engines/grok/library.js",
     "src/engines/grok/delete.js",
     "src/engines/grok/collect.js",
     "src/engines/grok/queue.js",

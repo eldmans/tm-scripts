@@ -72,6 +72,7 @@
         pinterestMaxVideoDuration: 0,      // макс длительность видео в сек (0 = без лимита)
         pinterestAutoFS: false,            // авто разворачивание во весь экран (FS выкл.)
         autoFS: false,                     // универсальный авто Full Screen (FS выкл.)
+        grokLibraryFilter: 'all',          // v1.4.68: фильтр Grok Library ('all' | 'video' | 'photo')
         pinterestHistory: [],              // история до 100 посещенных URL
         pinterestHistoryIdx: -1,           // текущий индекс в истории (как в Проводнике)
         
@@ -164,7 +165,7 @@
         'playlistRows', 'playlistWidth', 'collectWatchSec',
         'grokQuotaEnabled', 'hfQuotaEnabled', 'hfQuotaDisplayMode', 'hfQuotaBillingIntervalSec', 'hfQuotaApiFallback', 'hfQuotaPushToI2Any',
         'grokHistPillEnabled', 'grokPillsCompact', 'grokQuotaSep', 'grokQuotaTimeMode',
-        'grokCollapsePromptOnNav', 'grokHistoryDwellSec',
+        'grokCollapsePromptOnNav', 'grokHistoryDwellSec', 'grokLibraryFilter',
         'pinterestMode', 'pinterestFilterType', 'pinterestPhotoPercent', 'pinterestMaxVideoDuration', 'pinterestAutoFS', 'pinterestJumpKeys',
         'relatedNavPreset', 'relatedNavArrows',
     ];
