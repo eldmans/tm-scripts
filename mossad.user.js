@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.66
+// @version      1.4.67
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (window.top === window.self && typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.66';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.67';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -1923,10 +1923,156 @@ localStorage.setItem('mossad_site_notes_' + domain, text);
 } catch (_) {}
 return text;
 }
+const GROK_HOME_DEFAULTS = {
+old: 'https://grok.com/imagine/saved',
+new: 'https://grok.com/library',
+};
+function _mossadNormalizeHomeUrl(rawUrl) {
+const s = String(rawUrl == null ? '' : rawUrl).trim();
+if (!s) return '';
+if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return s;
+if (s.startsWith('/')) return location.origin + s;
+const low = s.toLowerCase();
+const hostLow = (typeof hostname === 'string' ? hostname : location.hostname).toLowerCase();
+const rootLow = (typeof rootDomain === 'string' ? rootDomain : hostLow).toLowerCase();
+if (low.startsWith(hostLow) || low.startsWith(rootLow) || /^[a-z0-9.-]+\.[a-z]{2,}(?:\/|\?|#|$)/i.test(s)) {
+return (location.protocol === 'http:' ? 'http://' : 'https://') + s;
+}
+try {
+return new URL(s, location.origin + '/').href;
+} catch (_) {
+return s;
+}
+}
+function _mossadHomeProfile(profile, domain = activeSiteKey) {
+if (domain !== 'grok.com') return '';
+if (profile === 'old' || profile === 'new') return profile;
+return (typeof grokEffectiveUiMode === 'function' && grokEffectiveUiMode() === 'new') ? 'new' : 'old';
+}
+function _mossadHomeGmKey(profile, domain = activeSiteKey) {
+const p = _mossadHomeProfile(profile, domain);
+return p ? `mossad_site_home_${domain}_${p}` : `mossad_site_home_${domain}`;
+}
+function mossadGetSiteHome(profile = null, domain = activeSiteKey) {
+const p = _mossadHomeProfile(profile, domain);
+const key = _mossadHomeGmKey(p, domain);
+try {
+if (typeof GM_getValue === 'function') {
+const v = GM_getValue(key, null);
+if (v !== null && v !== undefined) return String(v).trim();
+}
+} catch (_) {}
+if (domain === 'grok.com') return GROK_HOME_DEFAULTS[p] || GROK_HOME_DEFAULTS.old;
+return '';
+}
+function mossadSetSiteHome(url, profile = null, domain = activeSiteKey) {
+const p = _mossadHomeProfile(profile, domain);
+const key = _mossadHomeGmKey(p, domain);
+const clean = _mossadNormalizeHomeUrl(url);
+try {
+if (typeof GM_setValue === 'function') GM_setValue(key, clean);
+} catch (_) {}
+try {
+window.dispatchEvent(new CustomEvent('mossad:site-home-changed', { detail: { domain, profile: p || null, url: clean } }));
+} catch (_) {}
+return clean;
+}
+function mossadResetSiteHome(profile = null, domain = activeSiteKey) {
+const p = _mossadHomeProfile(profile, domain);
+const key = _mossadHomeGmKey(p, domain);
+const defVal = domain === 'grok.com' ? (GROK_HOME_DEFAULTS[p] || GROK_HOME_DEFAULTS.old) : '';
+try {
+if (domain === 'grok.com') {
+if (typeof GM_deleteValue === 'function') GM_deleteValue(key);
+else if (typeof GM_setValue === 'function') GM_setValue(key, defVal);
+} else {
+if (typeof GM_deleteValue === 'function') GM_deleteValue(key);
+else if (typeof GM_setValue === 'function') GM_setValue(key, '');
+}
+} catch (_) {}
+try {
+window.dispatchEvent(new CustomEvent('mossad:site-home-changed', { detail: { domain, profile: p || null, url: defVal } }));
+} catch (_) {}
+return defVal;
+}
+function mossadSamePageUrl(a, b) {
+try {
+const ua = new URL(a, location.origin);
+const ub = new URL(b, location.origin);
+const normPath = (path) => (path || '/').replace(/\/+$/, '') || '/';
+if (ua.origin !== ub.origin || normPath(ua.pathname) !== normPath(ub.pathname) || ua.search !== ub.search) {
+return false;
+}
+return !ub.hash || ua.hash === ub.hash;
+} catch (_) {
+return String(a || '').replace(/\/+$/, '') === String(b || '').replace(/\/+$/, '');
+}
+}
+function mossadScrollTopSmooth() {
+try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (_) {}
+try { if (document.documentElement) document.documentElement.scrollTo({ top: 0, behavior: 'smooth' }); } catch (_) {}
+try { if (document.body) document.body.scrollTo({ top: 0, behavior: 'smooth' }); } catch (_) {}
+try {
+document.querySelectorAll('main, [role="main"], [data-scroll-container], div[class*="overflow-y"]').forEach(el => {
+if (el.scrollTop > 0 && typeof el.scrollTo === 'function') el.scrollTo({ top: 0, behavior: 'smooth' });
+});
+} catch (_) {}
+}
+function mossadNavigateHome() {
+if (typeof mossadIsHfHostedIframe === 'function' && mossadIsHfHostedIframe()) {
+try { window.top.postMessage({ type: 'MOSSAD_HF_UI_CMD', cmd: 'home' }, '*'); } catch (_) {}
+return;
+}
+const profile = (activeSiteKey === 'grok.com' && typeof grokEffectiveUiMode === 'function') ? grokEffectiveUiMode() : null;
+const targetUrl = mossadGetSiteHome(profile);
+if (!targetUrl) {
+const saved = mossadSetSiteHome(location.href, profile);
+const shown = saved.length > 64 ? saved.slice(0, 61) + '…' : saved;
+if (typeof showToast === 'function') showToast(`🏠 Домашняя страница сохранена: ${shown}`, false, 4500);
+return;
+}
+if (mossadSamePageUrl(location.href, targetUrl)) {
+mossadScrollTopSmooth();
+if (typeof showToast === 'function') showToast('🔝 В начало домашней страницы');
+return;
+}
+if (typeof showToast === 'function') showToast('🏠 Переход на домашнюю страницу...');
+if (rootDomain === 'grok.com') {
+try {
+const targetObj = new URL(targetUrl, location.origin);
+if (targetObj.origin === location.origin) {
+const spaLink = Array.from(document.querySelectorAll('a[href]')).find(a => {
+if (a.closest && a.closest('[id^="mossad"]')) return false;
+const href = a.getAttribute('href') || '';
+if (!href || href.startsWith('#')) return false;
+try {
+return mossadSamePageUrl(new URL(href, location.origin).href, targetObj.href);
+} catch (_) {
+return false;
+}
+});
+if (spaLink) {
+spaLink.click();
+setTimeout(() => {
+if (!mossadSamePageUrl(location.href, targetObj.href)) {
+window.location.href = targetObj.href;
+}
+}, 250);
+return;
+}
+}
+} catch (_) {}
+}
+window.location.href = targetUrl;
+}
 window.mossadGetSiteSubfolder = mossadGetSiteSubfolder;
 window.mossadSetSiteSubfolder = mossadSetSiteSubfolder;
 window.mossadGetSiteNotes = mossadGetSiteNotes;
 window.mossadSetSiteNotes = mossadSetSiteNotes;
+window.mossadGetSiteHome = mossadGetSiteHome;
+window.mossadSetSiteHome = mossadSetSiteHome;
+window.mossadResetSiteHome = mossadResetSiteHome;
+window.mossadNavigateHome = mossadNavigateHome;
 function migrateUpscaleDefaultHotkey() {
 const FLAG = 'mossad_mig_upscale_v1339';
 const hasGm = (typeof GM_getValue === 'function' && typeof GM_setValue === 'function');
@@ -5805,6 +5951,11 @@ btn.style.fontWeight = on ? '700' : '500';
 document.querySelectorAll('.mossad-grok-ui-eff').forEach(el => {
 el.textContent = eff === 'new' ? 'New (/library)' : 'Old (/imagine)';
 el.style.color = eff === 'new' ? '#34d399' : '#fbbf24';
+});
+document.querySelectorAll('.mossad-grok-home-badge').forEach(el => {
+const isAct = el.dataset.mode === eff;
+el.textContent = isAct ? '● активно' : '';
+el.style.display = isAct ? 'inline' : 'none';
 });
 }
 function grokSetUiMode(mode) {
@@ -13748,6 +13899,8 @@ if (typeof window.cycleWidgetMenuState === 'function') window.cycleWidgetMenuSta
 if (typeof window.snapWidgetToCorner === 'function') window.snapWidgetToCorner();
 } else if (d.cmd === 'updateScript') {
 if (typeof window.mossadCheckOrWaitUpdate === 'function') window.mossadCheckOrWaitUpdate();
+} else if (d.cmd === 'home') {
+if (typeof window.mossadNavigateHome === 'function') window.mossadNavigateHome();
 }
 }
 }
@@ -18903,7 +19056,7 @@ if (code === 'KeyU') {
 const btns = Array.from(panel.querySelectorAll('.mossad-grok-ui-btn'));
 if (btns.length) {
 const order = ['auto', 'old', 'new'];
-const curMode = (typeof config !== 'undefined' && config.grokUiMode) || 'auto';
+const curMode = (typeof grokGetUiMode === 'function' ? grokGetUiMode() : 'auto');
 const nextMode = order[(order.indexOf(curMode) + 1) % order.length];
 const target = btns.find(b => b.dataset.mode === nextMode);
 if (target) { consume(); target.click(); }
@@ -21612,7 +21765,56 @@ modal.innerHTML = `
                     <button type="button" class="mossad-grok-ui-btn" data-mode="new" style="border:none; padding:4px 10px; cursor:pointer; font-size:11px;">New</button>
                   </div>
                 </div>
-                ` : ''}
+                <div style="margin-top:6px; background:#111827; border:1px solid #374151; border-radius:6px; padding:8px; display:flex; flex-direction:column; gap:6px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <span style="font-size:12px; font-weight:bold; color:#38bdf8;">🏠 Домашняя страница:</span>
+                    <span style="font-size:10px; color:#6b7280;">общая для контейнеров</span>
+                  </div>
+                  <div>
+                    <div style="font-size:11px; color:#9ca3af; margin-bottom:2px; display:flex; justify-content:space-between;">
+                      <span>Old интерфейс:</span>
+                      <span class="mossad-grok-home-badge" data-mode="old" style="color:#fbbf24; font-weight:700; display:none;"></span>
+                    </div>
+                    <div style="display:flex; gap:4px;">
+                      <input id="mossad-site-home-old" type="text" placeholder="https://grok.com/imagine/saved"
+                        style="flex:1; min-width:0; background:#1f2937; border:1px solid #374151; border-radius:4px; color:#e5e7eb; padding:4px 8px; font-size:11px; font-family:monospace;"
+                        value="${String(typeof mossadGetSiteHome === 'function' ? mossadGetSiteHome('old') : 'https://grok.com/imagine/saved').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}">
+                      <button id="mossad-btn-cur-home-old" type="button" style="background:#1f2937; border:1px solid #4b5563; border-radius:4px; color:#38bdf8; padding:4px 7px; cursor:pointer; font-size:11px;" title="Подставить текущий URL и сохранить для Old">📍</button>
+                      <button id="mossad-btn-save-home-old" type="button" style="background:#10b981; border:none; border-radius:4px; color:#fff; padding:4px 9px; cursor:pointer; font-size:11px; font-weight:bold;" title="Сохранить домашнюю страницу Old">💾</button>
+                      <button id="mossad-btn-reset-home-old" type="button" style="background:#374151; border:1px solid #4b5563; border-radius:4px; color:#f87171; padding:4px 7px; cursor:pointer; font-size:11px;" title="Сбросить к стандартной (https://grok.com/imagine/saved)">↺</button>
+                    </div>
+                  </div>
+                  <div>
+                    <div style="font-size:11px; color:#9ca3af; margin-bottom:2px; display:flex; justify-content:space-between;">
+                      <span>New интерфейс:</span>
+                      <span class="mossad-grok-home-badge" data-mode="new" style="color:#34d399; font-weight:700; display:none;"></span>
+                    </div>
+                    <div style="display:flex; gap:4px;">
+                      <input id="mossad-site-home-new" type="text" placeholder="https://grok.com/library"
+                        style="flex:1; min-width:0; background:#1f2937; border:1px solid #374151; border-radius:4px; color:#e5e7eb; padding:4px 8px; font-size:11px; font-family:monospace;"
+                        value="${String(typeof mossadGetSiteHome === 'function' ? mossadGetSiteHome('new') : 'https://grok.com/library').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}">
+                      <button id="mossad-btn-cur-home-new" type="button" style="background:#1f2937; border:1px solid #4b5563; border-radius:4px; color:#38bdf8; padding:4px 7px; cursor:pointer; font-size:11px;" title="Подставить текущий URL и сохранить для New">📍</button>
+                      <button id="mossad-btn-save-home-new" type="button" style="background:#10b981; border:none; border-radius:4px; color:#fff; padding:4px 9px; cursor:pointer; font-size:11px; font-weight:bold;" title="Сохранить домашнюю страницу New">💾</button>
+                      <button id="mossad-btn-reset-home-new" type="button" style="background:#374151; border:1px solid #4b5563; border-radius:4px; color:#f87171; padding:4px 7px; cursor:pointer; font-size:11px;" title="Сбросить к стандартной (https://grok.com/library)">↺</button>
+                    </div>
+                  </div>
+                </div>
+                ` : `
+                <div style="margin-top:6px;">
+                  <div style="font-size:11px; color:#9ca3af; margin-bottom:3px; display:flex; justify-content:space-between;">
+                    <span>🏠 Домашняя страница:</span>
+                    <span style="font-size:10px; color:#6b7280;">общая для контейнеров</span>
+                  </div>
+                  <div style="display:flex; gap:4px;">
+                    <input id="mossad-site-home" type="text" placeholder="Пусто — 1-е нажатие клавиши запомнит текущую страницу"
+                      style="flex:1; min-width:0; background:#111827; border:1px solid #374151; border-radius:4px; color:#e5e7eb; padding:4px 8px; font-size:12px; font-family:monospace;"
+                      value="${String(typeof mossadGetSiteHome === 'function' ? mossadGetSiteHome() : '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}">
+                    <button id="mossad-btn-cur-site-home" type="button" style="background:#1f2937; border:1px solid #4b5563; border-radius:4px; color:#38bdf8; padding:4px 7px; cursor:pointer; font-size:12px;" title="Подставить текущий URL страницы и сохранить">📍</button>
+                    <button id="mossad-btn-save-site-home" type="button" style="background:#10b981; border:none; border-radius:4px; color:#fff; padding:4px 10px; cursor:pointer; font-size:12px; font-weight:bold;" title="Сохранить домашнюю страницу">💾</button>
+                    <button id="mossad-btn-clear-site-home" type="button" style="background:#374151; border:1px solid #4b5563; border-radius:4px; color:#f87171; padding:4px 8px; cursor:pointer; font-size:12px;" title="Очистить домашнюю страницу">↺</button>
+                  </div>
+                </div>
+                `}
 
                 <div style="margin-top:6px;">
                   <div style="font-size:11px; color:#9ca3af; margin-bottom:3px; display:flex; justify-content:space-between;">
@@ -21933,7 +22135,7 @@ generate: 'Генерация Space / Отправка Grok',
 updateScript: 'Обновить скрипт с GitHub',
 slideshowPanel: 'Меню: полное / краткое / скрыть',
 help: 'Настройки клавиш',
-history: 'Переход в Saved Grok',
+history: 'Перейти на домашнюю страницу сайта',
 snapWidget: 'Привязать виджет к верхнему краю',
 openTodos: 'Открыть «📝 Тудушки»',
 grokCycle: 'Grok — цикл промпта'
@@ -22326,6 +22528,41 @@ inAcc.value = '';
 showToast('↺ Аккаунт сброшен (спросит при следующем скачивании)');
 };
 }
+const bindHomeField = (inp, btnCur, btnSave, btnReset, profile) => {
+if (!inp) return;
+inp.dataset.initialVal = inp.value;
+const tag = profile ? ` (${profile.toUpperCase()})` : '';
+if (btnCur) {
+btnCur.onclick = () => {
+const saved = typeof mossadSetSiteHome === 'function' ? mossadSetSiteHome(location.href, profile) : location.href;
+inp.value = saved;
+inp.dataset.initialVal = saved;
+showToast(`🏠 Домашняя страница${tag} сохранена`);
+};
+}
+if (btnSave) {
+btnSave.onclick = () => {
+const saved = typeof mossadSetSiteHome === 'function' ? mossadSetSiteHome(inp.value, profile) : inp.value.trim();
+inp.value = saved;
+inp.dataset.initialVal = saved;
+showToast(saved ? `🏠 Домашняя страница${tag} сохранена` : `🏠 Домашняя страница${tag} очищена`);
+};
+}
+if (btnReset) {
+btnReset.onclick = () => {
+const defVal = typeof mossadResetSiteHome === 'function' ? mossadResetSiteHome(profile) : '';
+inp.value = defVal;
+inp.dataset.initialVal = defVal;
+showToast(defVal ? `↺ Домашняя страница${tag} сброшена` : `↺ Домашняя страница${tag} очищена`);
+};
+}
+inp.onkeydown = (e) => {
+if (e.key === 'Enter') {
+e.preventDefault();
+if (btnSave) btnSave.click();
+}
+};
+};
 if (rootDomain === 'grok.com') {
 pane.querySelectorAll('.mossad-grok-ui-btn').forEach(btn => {
 btn.onclick = () => {
@@ -22336,7 +22573,46 @@ showToast(`🤖 Интерфейс Grok: ${m === 'auto' ? `Auto (${grokEffective
 };
 });
 if (typeof grokRefreshUiModeBadges === 'function') grokRefreshUiModeBadges();
+bindHomeField(
+pane.querySelector('#mossad-site-home-old'),
+pane.querySelector('#mossad-btn-cur-home-old'),
+pane.querySelector('#mossad-btn-save-home-old'),
+pane.querySelector('#mossad-btn-reset-home-old'),
+'old'
+);
+bindHomeField(
+pane.querySelector('#mossad-site-home-new'),
+pane.querySelector('#mossad-btn-cur-home-new'),
+pane.querySelector('#mossad-btn-save-home-new'),
+pane.querySelector('#mossad-btn-reset-home-new'),
+'new'
+);
+} else {
+bindHomeField(
+pane.querySelector('#mossad-site-home'),
+pane.querySelector('#mossad-btn-cur-site-home'),
+pane.querySelector('#mossad-btn-save-site-home'),
+pane.querySelector('#mossad-btn-clear-site-home'),
+null
+);
 }
+const onHomeChanged = () => {
+if (!document.body.contains(pane) || typeof mossadGetSiteHome !== 'function') return;
+const syncInp = (el, prof) => {
+if (!el || document.activeElement === el) return;
+const v = mossadGetSiteHome(prof);
+el.value = v;
+el.dataset.initialVal = v;
+};
+if (rootDomain === 'grok.com') {
+syncInp(pane.querySelector('#mossad-site-home-old'), 'old');
+syncInp(pane.querySelector('#mossad-site-home-new'), 'new');
+} else {
+syncInp(pane.querySelector('#mossad-site-home'), null);
+}
+};
+window.addEventListener('mossad:site-home-changed', onHomeChanged);
+m._mossadHomeListener = onHomeChanged;
 const inTpl = pane.querySelector('#mossad-site-tpl');
 const btnSaveTpl = pane.querySelector('#mossad-btn-save-site-tpl');
 const btnResetTpl = pane.querySelector('#mossad-btn-reset-site-tpl');
@@ -22501,6 +22777,10 @@ try { GM_deleteValue('mossad_site_subfolder_' + targetKey); } catch(e){}
 try { GM_deleteValue('mossad_site_subfolder_' + rootDomain); } catch(e){}
 try { GM_deleteValue('mossad_site_notes_' + targetKey); } catch(e){}
 try { GM_deleteValue('mossad_site_notes_' + rootDomain); } catch(e){}
+try { GM_deleteValue('mossad_site_home_' + targetKey); } catch(e){}
+try { GM_deleteValue('mossad_site_home_' + rootDomain); } catch(e){}
+try { GM_deleteValue('mossad_site_home_' + targetKey + '_old'); } catch(e){}
+try { GM_deleteValue('mossad_site_home_' + targetKey + '_new'); } catch(e){}
 try { GM_deleteValue(`mossad_site_${targetKey.replace(/[^a-z0-9]/g, '_')}_config`); } catch(e){}
 }
 showToast(`↺ Настройки для ${rootDomain} сброшены!`);
@@ -22956,6 +23236,19 @@ if (typeof modal._mossadBeepsSave === 'function') modal._mossadBeepsSave();
 if (typeof modal._mossadQuotaFlush === 'function') modal._mossadQuotaFlush();
 const tokEl = modal.querySelector('#mossad-gh-token');
 if (tokEl && tokEl.value !== (config.githubToken || '')) setGithubToken(tokEl.value);
+const curPane = modal.querySelector('[data-pane="cursite"]');
+if (curPane && curPane.dataset.initialized === 'true' && typeof mossadSetSiteHome === 'function') {
+const flushHome = (sel, prof) => {
+const el = curPane.querySelector(sel);
+if (el && el.value !== (el.dataset.initialVal ?? '')) mossadSetSiteHome(el.value, prof);
+};
+if (rootDomain === 'grok.com') {
+flushHome('#mossad-site-home-old', 'old');
+flushHome('#mossad-site-home-new', 'new');
+} else {
+flushHome('#mossad-site-home', null);
+}
+}
 };
 const isInsideMossadEl = (el) => !!(el && el.closest && el.closest('[id^="mossad-"]'));
 let downOutside = false;
@@ -22984,6 +23277,7 @@ modal._mossadCleanup = () => {
 document.removeEventListener('keydown', onEscClose);
 document.removeEventListener('pointerdown', onDocPointerDown, true);
 document.removeEventListener('click', onDocClick, true);
+if (modal._mossadHomeListener) window.removeEventListener('mossad:site-home-changed', modal._mossadHomeListener);
 if (typeof modal._mossadEndDrag === 'function') modal._mossadEndDrag();
 };
 modal._mossadRenderHotkeys = renderHotkeyList;
@@ -23605,7 +23899,8 @@ return;
 }
 }
 const isModKey = ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key);
-if (!isModKey && e.key !== 'ArrowUp' && e.key !== 'ArrowDown' && e.key !== 'Home') {
+const isHomeHkKey = !!(config.hk && config.hk.history && config.hk.history.key && hotkeyMatches(e, config.hk.history));
+if (!isModKey && e.key !== 'ArrowUp' && e.key !== 'ArrowDown' && e.key !== 'Home' && !isHomeHkKey) {
 if (_grokArrowUpWarnActive || _grokArrowDownWarnActive || _grokHomeWarnActive) {
 _grokArrowUpWarnActive = false;
 _grokArrowDownWarnActive = false;
@@ -23687,12 +23982,13 @@ triggerGrokSubmit();
 return;
 }
 }
-if (config.hk && config.hk.grokCycle && hotkeyMatches(e, config.hk.grokCycle)) return;
-const isHomeKey = (e.key === 'Home' || e.code === 'Home') && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
-const isHistoryHk = hotkeyMatches(e, config.hk.history) || isHomeKey;
-if (isHistoryHk && rootDomain === 'grok.com') {
-const isPrompt = (typeof grokIsPromptInput === 'function' && grokIsPromptInput(activeEl)) || isEditableElement(activeEl);
+if (rootDomain === 'grok.com' && config.hk && config.hk.grokCycle && hotkeyMatches(e, config.hk.grokCycle)) return;
+const isHistoryHk = !!(config.hk && config.hk.history && config.hk.history.key && hotkeyMatches(e, config.hk.history));
+if (isHistoryHk) {
+if (isEditing && activeEl && activeEl.closest && activeEl.closest('#mossad-hk-modal, #mossad-todo-modal')) return;
+const isPrompt = (rootDomain === 'grok.com' && typeof grokIsPromptInput === 'function' && grokIsPromptInput(activeEl)) || isEditableElement(activeEl);
 if (isPrompt) {
+if (activeEl && activeEl.tagName === 'SELECT') return;
 const textVal = ((activeEl.value !== undefined) ? String(activeEl.value) : (activeEl.textContent || '')).trim();
 if (textVal.length === 0) {
 hideToast();
@@ -23700,18 +23996,22 @@ _grokHomeWarnActive = false;
 if (_grokHomeWarnTimer) { clearTimeout(_grokHomeWarnTimer); _grokHomeWarnTimer = null; }
 e.preventDefault();
 e.stopImmediatePropagation();
-if (typeof grokNavigateToSaved === 'function') grokNavigateToSaved();
-else window.location.href = 'https://grok.com/imagine/saved';
+if (typeof mossadNavigateHome === 'function') mossadNavigateHome();
 return;
 }
-if (!isCaretAtStart(activeEl)) {
+const isPlainHome = (e.key === 'Home' || e.code === 'Home') && !e.ctrlKey && !e.altKey && !e.metaKey;
+if (isPlainHome && !isCaretAtStart(activeEl)) {
 _grokHomeWarnActive = false;
 return;
 }
 if (!_grokHomeWarnActive) {
 _grokHomeWarnActive = true;
-const homeDest = (typeof grokEffectiveUiMode === 'function' && grokEffectiveUiMode() === 'new') ? 'Library' : 'Saved';
-showToast(`⚠️ Повторное нажатие Home в течение 5 сек перейдёт в ${homeDest}`, false, 5000);
+const hkLabel = (typeof formatHotkey === 'function' && config.hk && config.hk.history) ? formatHotkey(config.hk.history) : 'Home';
+const hasHome = typeof mossadGetSiteHome === 'function' && !!mossadGetSiteHome();
+const warnMsg = hasHome
+? `⚠️ Повторное нажатие ${hkLabel} в течение 5 сек перейдёт на домашнюю страницу`
+: `⚠️ Повторное нажатие ${hkLabel} в течение 5 сек сохранит страницу как домашнюю`;
+showToast(warnMsg, false, 5000);
 if (_grokHomeWarnTimer) clearTimeout(_grokHomeWarnTimer);
 _grokHomeWarnTimer = setTimeout(() => {
 _grokHomeWarnActive = false;
@@ -23723,8 +24023,7 @@ if (_grokHomeWarnTimer) { clearTimeout(_grokHomeWarnTimer); _grokHomeWarnTimer =
 hideToast();
 e.preventDefault();
 e.stopImmediatePropagation();
-if (typeof grokNavigateToSaved === 'function') grokNavigateToSaved();
-else window.location.href = 'https://grok.com/imagine/saved';
+if (typeof mossadNavigateHome === 'function') mossadNavigateHome();
 return;
 }
 }
@@ -23732,15 +24031,7 @@ hideToast();
 _grokHomeWarnActive = false;
 e.preventDefault();
 e.stopImmediatePropagation();
-if (typeof grokNavigateToSaved === 'function') {
-grokNavigateToSaved();
-} else {
-if (location.pathname !== '/imagine/saved') {
-window.location.href = 'https://grok.com/imagine/saved';
-} else {
-window.scrollTo({ top: 0, behavior: 'smooth' });
-}
-}
+if (typeof mossadNavigateHome === 'function') mossadNavigateHome();
 return;
 }
 if (isEditing && !/^F\d+$/.test(e.key) && !(e.ctrlKey || e.altKey || e.metaKey) && !mossadPromptHotkeyPass(e)) return;

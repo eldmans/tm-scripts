@@ -1026,7 +1026,56 @@
                     <button type="button" class="mossad-grok-ui-btn" data-mode="new" style="border:none; padding:4px 10px; cursor:pointer; font-size:11px;">New</button>
                   </div>
                 </div>
-                ` : ''}
+                <div style="margin-top:6px; background:#111827; border:1px solid #374151; border-radius:6px; padding:8px; display:flex; flex-direction:column; gap:6px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <span style="font-size:12px; font-weight:bold; color:#38bdf8;">🏠 Домашняя страница:</span>
+                    <span style="font-size:10px; color:#6b7280;">общая для контейнеров</span>
+                  </div>
+                  <div>
+                    <div style="font-size:11px; color:#9ca3af; margin-bottom:2px; display:flex; justify-content:space-between;">
+                      <span>Old интерфейс:</span>
+                      <span class="mossad-grok-home-badge" data-mode="old" style="color:#fbbf24; font-weight:700; display:none;"></span>
+                    </div>
+                    <div style="display:flex; gap:4px;">
+                      <input id="mossad-site-home-old" type="text" placeholder="https://grok.com/imagine/saved"
+                        style="flex:1; min-width:0; background:#1f2937; border:1px solid #374151; border-radius:4px; color:#e5e7eb; padding:4px 8px; font-size:11px; font-family:monospace;"
+                        value="${String(typeof mossadGetSiteHome === 'function' ? mossadGetSiteHome('old') : 'https://grok.com/imagine/saved').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}">
+                      <button id="mossad-btn-cur-home-old" type="button" style="background:#1f2937; border:1px solid #4b5563; border-radius:4px; color:#38bdf8; padding:4px 7px; cursor:pointer; font-size:11px;" title="Подставить текущий URL и сохранить для Old">📍</button>
+                      <button id="mossad-btn-save-home-old" type="button" style="background:#10b981; border:none; border-radius:4px; color:#fff; padding:4px 9px; cursor:pointer; font-size:11px; font-weight:bold;" title="Сохранить домашнюю страницу Old">💾</button>
+                      <button id="mossad-btn-reset-home-old" type="button" style="background:#374151; border:1px solid #4b5563; border-radius:4px; color:#f87171; padding:4px 7px; cursor:pointer; font-size:11px;" title="Сбросить к стандартной (https://grok.com/imagine/saved)">↺</button>
+                    </div>
+                  </div>
+                  <div>
+                    <div style="font-size:11px; color:#9ca3af; margin-bottom:2px; display:flex; justify-content:space-between;">
+                      <span>New интерфейс:</span>
+                      <span class="mossad-grok-home-badge" data-mode="new" style="color:#34d399; font-weight:700; display:none;"></span>
+                    </div>
+                    <div style="display:flex; gap:4px;">
+                      <input id="mossad-site-home-new" type="text" placeholder="https://grok.com/library"
+                        style="flex:1; min-width:0; background:#1f2937; border:1px solid #374151; border-radius:4px; color:#e5e7eb; padding:4px 8px; font-size:11px; font-family:monospace;"
+                        value="${String(typeof mossadGetSiteHome === 'function' ? mossadGetSiteHome('new') : 'https://grok.com/library').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}">
+                      <button id="mossad-btn-cur-home-new" type="button" style="background:#1f2937; border:1px solid #4b5563; border-radius:4px; color:#38bdf8; padding:4px 7px; cursor:pointer; font-size:11px;" title="Подставить текущий URL и сохранить для New">📍</button>
+                      <button id="mossad-btn-save-home-new" type="button" style="background:#10b981; border:none; border-radius:4px; color:#fff; padding:4px 9px; cursor:pointer; font-size:11px; font-weight:bold;" title="Сохранить домашнюю страницу New">💾</button>
+                      <button id="mossad-btn-reset-home-new" type="button" style="background:#374151; border:1px solid #4b5563; border-radius:4px; color:#f87171; padding:4px 7px; cursor:pointer; font-size:11px;" title="Сбросить к стандартной (https://grok.com/library)">↺</button>
+                    </div>
+                  </div>
+                </div>
+                ` : `
+                <div style="margin-top:6px;">
+                  <div style="font-size:11px; color:#9ca3af; margin-bottom:3px; display:flex; justify-content:space-between;">
+                    <span>🏠 Домашняя страница:</span>
+                    <span style="font-size:10px; color:#6b7280;">общая для контейнеров</span>
+                  </div>
+                  <div style="display:flex; gap:4px;">
+                    <input id="mossad-site-home" type="text" placeholder="Пусто — 1-е нажатие клавиши запомнит текущую страницу"
+                      style="flex:1; min-width:0; background:#111827; border:1px solid #374151; border-radius:4px; color:#e5e7eb; padding:4px 8px; font-size:12px; font-family:monospace;"
+                      value="${String(typeof mossadGetSiteHome === 'function' ? mossadGetSiteHome() : '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}">
+                    <button id="mossad-btn-cur-site-home" type="button" style="background:#1f2937; border:1px solid #4b5563; border-radius:4px; color:#38bdf8; padding:4px 7px; cursor:pointer; font-size:12px;" title="Подставить текущий URL страницы и сохранить">📍</button>
+                    <button id="mossad-btn-save-site-home" type="button" style="background:#10b981; border:none; border-radius:4px; color:#fff; padding:4px 10px; cursor:pointer; font-size:12px; font-weight:bold;" title="Сохранить домашнюю страницу">💾</button>
+                    <button id="mossad-btn-clear-site-home" type="button" style="background:#374151; border:1px solid #4b5563; border-radius:4px; color:#f87171; padding:4px 8px; cursor:pointer; font-size:12px;" title="Очистить домашнюю страницу">↺</button>
+                  </div>
+                </div>
+                `}
 
                 <div style="margin-top:6px;">
                   <div style="font-size:11px; color:#9ca3af; margin-bottom:3px; display:flex; justify-content:space-between;">
@@ -1356,7 +1405,7 @@
             updateScript:     'Обновить скрипт с GitHub',
             slideshowPanel:   'Меню: полное / краткое / скрыть',
             help:             'Настройки клавиш',
-            history:          'Переход в Saved Grok', 
+            history:          'Перейти на домашнюю страницу сайта', 
             snapWidget:       'Привязать виджет к верхнему краю',
             openTodos:        'Открыть «📝 Тудушки»',
             grokCycle:        'Grok — цикл промпта'
@@ -1806,6 +1855,42 @@
                 };
             }
 
+            const bindHomeField = (inp, btnCur, btnSave, btnReset, profile) => {
+                if (!inp) return;
+                inp.dataset.initialVal = inp.value;
+                const tag = profile ? ` (${profile.toUpperCase()})` : '';
+                if (btnCur) {
+                    btnCur.onclick = () => {
+                        const saved = typeof mossadSetSiteHome === 'function' ? mossadSetSiteHome(location.href, profile) : location.href;
+                        inp.value = saved;
+                        inp.dataset.initialVal = saved;
+                        showToast(`🏠 Домашняя страница${tag} сохранена`);
+                    };
+                }
+                if (btnSave) {
+                    btnSave.onclick = () => {
+                        const saved = typeof mossadSetSiteHome === 'function' ? mossadSetSiteHome(inp.value, profile) : inp.value.trim();
+                        inp.value = saved;
+                        inp.dataset.initialVal = saved;
+                        showToast(saved ? `🏠 Домашняя страница${tag} сохранена` : `🏠 Домашняя страница${tag} очищена`);
+                    };
+                }
+                if (btnReset) {
+                    btnReset.onclick = () => {
+                        const defVal = typeof mossadResetSiteHome === 'function' ? mossadResetSiteHome(profile) : '';
+                        inp.value = defVal;
+                        inp.dataset.initialVal = defVal;
+                        showToast(defVal ? `↺ Домашняя страница${tag} сброшена` : `↺ Домашняя страница${tag} очищена`);
+                    };
+                }
+                inp.onkeydown = (e) => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (btnSave) btnSave.click();
+                    }
+                };
+            };
+
             if (rootDomain === 'grok.com') {
                 pane.querySelectorAll('.mossad-grok-ui-btn').forEach(btn => {
                     btn.onclick = () => {
@@ -1816,7 +1901,47 @@
                     };
                 });
                 if (typeof grokRefreshUiModeBadges === 'function') grokRefreshUiModeBadges();
+                bindHomeField(
+                    pane.querySelector('#mossad-site-home-old'),
+                    pane.querySelector('#mossad-btn-cur-home-old'),
+                    pane.querySelector('#mossad-btn-save-home-old'),
+                    pane.querySelector('#mossad-btn-reset-home-old'),
+                    'old'
+                );
+                bindHomeField(
+                    pane.querySelector('#mossad-site-home-new'),
+                    pane.querySelector('#mossad-btn-cur-home-new'),
+                    pane.querySelector('#mossad-btn-save-home-new'),
+                    pane.querySelector('#mossad-btn-reset-home-new'),
+                    'new'
+                );
+            } else {
+                bindHomeField(
+                    pane.querySelector('#mossad-site-home'),
+                    pane.querySelector('#mossad-btn-cur-site-home'),
+                    pane.querySelector('#mossad-btn-save-site-home'),
+                    pane.querySelector('#mossad-btn-clear-site-home'),
+                    null
+                );
             }
+
+            const onHomeChanged = () => {
+                if (!document.body.contains(pane) || typeof mossadGetSiteHome !== 'function') return;
+                const syncInp = (el, prof) => {
+                    if (!el || document.activeElement === el) return;
+                    const v = mossadGetSiteHome(prof);
+                    el.value = v;
+                    el.dataset.initialVal = v;
+                };
+                if (rootDomain === 'grok.com') {
+                    syncInp(pane.querySelector('#mossad-site-home-old'), 'old');
+                    syncInp(pane.querySelector('#mossad-site-home-new'), 'new');
+                } else {
+                    syncInp(pane.querySelector('#mossad-site-home'), null);
+                }
+            };
+            window.addEventListener('mossad:site-home-changed', onHomeChanged);
+            m._mossadHomeListener = onHomeChanged;
 
             const inTpl = pane.querySelector('#mossad-site-tpl');
             const btnSaveTpl = pane.querySelector('#mossad-btn-save-site-tpl');
@@ -1986,6 +2111,10 @@
                         try { GM_deleteValue('mossad_site_subfolder_' + rootDomain); } catch(e){}
                         try { GM_deleteValue('mossad_site_notes_' + targetKey); } catch(e){}
                         try { GM_deleteValue('mossad_site_notes_' + rootDomain); } catch(e){}
+                        try { GM_deleteValue('mossad_site_home_' + targetKey); } catch(e){}
+                        try { GM_deleteValue('mossad_site_home_' + rootDomain); } catch(e){}
+                        try { GM_deleteValue('mossad_site_home_' + targetKey + '_old'); } catch(e){}
+                        try { GM_deleteValue('mossad_site_home_' + targetKey + '_new'); } catch(e){}
                         try { GM_deleteValue(`mossad_site_${targetKey.replace(/[^a-z0-9]/g, '_')}_config`); } catch(e){}
                     }
                     showToast(`↺ Настройки для ${rootDomain} сброшены!`);
@@ -2478,6 +2607,19 @@
             if (typeof modal._mossadQuotaFlush === 'function') modal._mossadQuotaFlush(); // v1.3.87
             const tokEl = modal.querySelector('#mossad-gh-token');
             if (tokEl && tokEl.value !== (config.githubToken || '')) setGithubToken(tokEl.value);
+            const curPane = modal.querySelector('[data-pane="cursite"]');
+            if (curPane && curPane.dataset.initialized === 'true' && typeof mossadSetSiteHome === 'function') {
+                const flushHome = (sel, prof) => {
+                    const el = curPane.querySelector(sel);
+                    if (el && el.value !== (el.dataset.initialVal ?? '')) mossadSetSiteHome(el.value, prof);
+                };
+                if (rootDomain === 'grok.com') {
+                    flushHome('#mossad-site-home-old', 'old');
+                    flushHome('#mossad-site-home-new', 'new');
+                } else {
+                    flushHome('#mossad-site-home', null);
+                }
+            }
         };
 
         // v1.3.45: клик вне окна настроек (и вне любых элементов MOSSAD) закрывает его с сохранением.
@@ -2512,6 +2654,7 @@
             document.removeEventListener('keydown', onEscClose);
             document.removeEventListener('pointerdown', onDocPointerDown, true);
             document.removeEventListener('click', onDocClick, true);
+            if (modal._mossadHomeListener) window.removeEventListener('mossad:site-home-changed', modal._mossadHomeListener);
             if (typeof modal._mossadEndDrag === 'function') modal._mossadEndDrag();
         };
 

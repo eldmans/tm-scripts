@@ -1521,7 +1521,7 @@
                 const btns = Array.from(panel.querySelectorAll('.mossad-grok-ui-btn'));
                 if (btns.length) {
                     const order = ['auto', 'old', 'new'];
-                    const curMode = (typeof config !== 'undefined' && config.grokUiMode) || 'auto';
+                    const curMode = (typeof grokGetUiMode === 'function' ? grokGetUiMode() : 'auto');
                     const nextMode = order[(order.indexOf(curMode) + 1) % order.length];
                     const target = btns.find(b => b.dataset.mode === nextMode);
                     if (target) { consume(); target.click(); }

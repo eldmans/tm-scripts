@@ -1,4 +1,4 @@
-# MOSSAD (Media Objects Slideshow and Download) — v1.4.66
+# MOSSAD (Media Objects Slideshow and Download) — v1.4.67
 
 🇺🇸 **English** | 🇷🇺 **Русский** (ниже)
 
@@ -19,7 +19,7 @@ It replaces the older `grok_hotkeys_plus_slideshow` and `universal_media_enhance
 - **Per-Domain Settings**: Settings are saved locally per root domain. What happens on Grok stays on Grok.
 - **NoodleMagazine Enhancer**: Expands video to 100% width and hides "Join Now" popups automatically.
 - **Grok & Hugging Face Quota Pills**: Live quota usage badge for Grok (`grok.com`) and ZeroGPU used minutes + `$ credits` badge for Hugging Face (`huggingface.co`, `*.hf.space`) with single-reader cross-tab sync and local I2ANY (`:7860`) bridge.
-- **Customizable Hotkeys**: Rebind any action via F1.
+- **Customizable Hotkeys**: Rebind any action via F1, including a universal per-site Homepage (`Home`) with separate `Old` (`/imagine/saved`) and `New` (`/library`) targets on Grok.
 
 ## 📦 Installation
 1. Install [Tampermonkey](https://www.tampermonkey.net/).
@@ -46,7 +46,7 @@ MOSSAD — это универсальный юзерскрипт, объеди�
 - **Изолированные настройки**: Настройки сохраняются для каждого домена отдельно.
 - **NoodleMagazine Enhancer**: Автоматически растягивает плеер на 100% и вырезает рекламу "Join Now".
 - **Плашка квоты Grok и Hugging Face**: Отображение расхода лимита на Grok и израсходованных минут ZeroGPU + `$ credits` на Hugging Face с одно-вкладочным считывателем (приоритет у `huggingface.co/settings/billing`) и мостом в I2ANY (`:7860`).
-- **Настройка горячих клавиш**: Переназначение любых кнопок через меню (F1).
+- **Настройка горячих клавиш**: Переназначение любых кнопок через меню (F1), включая универсальный переход на домашнюю страницу сайта (`Home`) с раздельными профилями `Old` (`/imagine/saved`) и `New` (`/library`) на Grok.
 
 ## 📦 Установка
 1. Установите [Tampermonkey](https://www.tampermonkey.net/).

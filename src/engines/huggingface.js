@@ -1130,6 +1130,8 @@
                             if (typeof window.snapWidgetToCorner === 'function') window.snapWidgetToCorner();
                         } else if (d.cmd === 'updateScript') {
                             if (typeof window.mossadCheckOrWaitUpdate === 'function') window.mossadCheckOrWaitUpdate();
+                        } else if (d.cmd === 'home') {
+                            if (typeof window.mossadNavigateHome === 'function') window.mossadNavigateHome();
                         }
                     }
                 }

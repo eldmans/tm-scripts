@@ -647,7 +647,8 @@
 
         // Сброс предупреждений при нажатии любой другой клавиши (игнорируя Shift, Control, Alt, Meta)
         const isModKey = ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key);
-        if (!isModKey && e.key !== 'ArrowUp' && e.key !== 'ArrowDown' && e.key !== 'Home') {
+        const isHomeHkKey = !!(config.hk && config.hk.history && config.hk.history.key && hotkeyMatches(e, config.hk.history));
+        if (!isModKey && e.key !== 'ArrowUp' && e.key !== 'ArrowDown' && e.key !== 'Home' && !isHomeHkKey) {
             if (_grokArrowUpWarnActive || _grokArrowDownWarnActive || _grokHomeWarnActive) {
                 _grokArrowUpWarnActive = false;
                 _grokArrowDownWarnActive = false;
@@ -748,55 +749,56 @@
             }
         }
 
-        // 1. Навигация Home / Saved Grok (срабатывает из любого места grok.com)
-        // v1.3.84: grokCycle ни при каких условиях не переходит в Saved
-        if (config.hk && config.hk.grokCycle && hotkeyMatches(e, config.hk.grokCycle)) return;
-        const isHomeKey = (e.key === 'Home' || e.code === 'Home') && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
-        const isHistoryHk = hotkeyMatches(e, config.hk.history) || isHomeKey;
-        if (isHistoryHk && rootDomain === 'grok.com') {
-            const isPrompt = (typeof grokIsPromptInput === 'function' && grokIsPromptInput(activeEl)) || isEditableElement(activeEl);
+        // 1. Навигация на домашнюю страницу сайта (config.hk.history, по умолчанию Home)
+        // v1.3.84: grokCycle ни при каких условиях не переходит на домашнюю страницу
+        if (rootDomain === 'grok.com' && config.hk && config.hk.grokCycle && hotkeyMatches(e, config.hk.grokCycle)) return;
+        const isHistoryHk = !!(config.hk && config.hk.history && config.hk.history.key && hotkeyMatches(e, config.hk.history));
+        if (isHistoryHk) {
+            if (isEditing && activeEl && activeEl.closest && activeEl.closest('#mossad-hk-modal, #mossad-todo-modal')) return;
+            const isPrompt = (rootDomain === 'grok.com' && typeof grokIsPromptInput === 'function' && grokIsPromptInput(activeEl)) || isEditableElement(activeEl);
             if (isPrompt) {
+                if (activeEl && activeEl.tagName === 'SELECT') return;
                 const textVal = ((activeEl.value !== undefined) ? String(activeEl.value) : (activeEl.textContent || '')).trim();
-                // Если промпт полностью пустой — Home сразу срабатывает и переходит в Saved!
+                // Если поле полностью пустое — сразу срабатывает переход/сохранение домашней страницы
                 if (textVal.length === 0) {
                     hideToast();
                     _grokHomeWarnActive = false;
                     if (_grokHomeWarnTimer) { clearTimeout(_grokHomeWarnTimer); _grokHomeWarnTimer = null; }
                     e.preventDefault();
                     e.stopImmediatePropagation();
-                    if (typeof grokNavigateToSaved === 'function') grokNavigateToSaved();
-                    else window.location.href = 'https://grok.com/imagine/saved';
+                    if (typeof mossadNavigateHome === 'function') mossadNavigateHome();
                     return;
                 }
 
-                // Промпт НЕ пустой:
-                // Если мы ещё не в самом начале строки/текста — нативное нажатие Home перемещает каретку в начало строки
-                if (!isCaretAtStart(activeEl)) {
+                // Поле НЕ пустое:
+                // Если это обычный Home без модификаторов и каретка не в самом начале — оставляем нативное перемещение каретки
+                const isPlainHome = (e.key === 'Home' || e.code === 'Home') && !e.ctrlKey && !e.altKey && !e.metaKey;
+                if (isPlainHome && !isCaretAtStart(activeEl)) {
                     _grokHomeWarnActive = false;
                     return;
                 }
 
-                // Каретка УЖЕ в самом начале непустого промпта:
-                // Предупреждение о повторном нажатии в течение 5 секунд
+                // Каретка в начале непустого поля (или назначен не-Home хоткей) — подтверждение повторным нажатием в течение 5 сек
                 if (!_grokHomeWarnActive) {
                     _grokHomeWarnActive = true;
-                    const homeDest = (typeof grokEffectiveUiMode === 'function' && grokEffectiveUiMode() === 'new') ? 'Library' : 'Saved';
-                    showToast(`⚠️ Повторное нажатие Home в течение 5 сек перейдёт в ${homeDest}`, false, 5000);
+                    const hkLabel = (typeof formatHotkey === 'function' && config.hk && config.hk.history) ? formatHotkey(config.hk.history) : 'Home';
+                    const hasHome = typeof mossadGetSiteHome === 'function' && !!mossadGetSiteHome();
+                    const warnMsg = hasHome
+                        ? `⚠️ Повторное нажатие ${hkLabel} в течение 5 сек перейдёт на домашнюю страницу`
+                        : `⚠️ Повторное нажатие ${hkLabel} в течение 5 сек сохранит страницу как домашнюю`;
+                    showToast(warnMsg, false, 5000);
                     if (_grokHomeWarnTimer) clearTimeout(_grokHomeWarnTimer);
                     _grokHomeWarnTimer = setTimeout(() => {
                         _grokHomeWarnActive = false;
                     }, 5000);
-                    // Первое нажатие НЕ переходит
                     return;
                 } else {
-                    // Повторное нажатие произошло в течение 5 секунд!
                     _grokHomeWarnActive = false;
                     if (_grokHomeWarnTimer) { clearTimeout(_grokHomeWarnTimer); _grokHomeWarnTimer = null; }
                     hideToast();
                     e.preventDefault();
                     e.stopImmediatePropagation();
-                    if (typeof grokNavigateToSaved === 'function') grokNavigateToSaved();
-                    else window.location.href = 'https://grok.com/imagine/saved';
+                    if (typeof mossadNavigateHome === 'function') mossadNavigateHome();
                     return;
                 }
             }
@@ -805,15 +807,7 @@
             _grokHomeWarnActive = false;
             e.preventDefault();
             e.stopImmediatePropagation();
-            if (typeof grokNavigateToSaved === 'function') {
-                grokNavigateToSaved();
-            } else {
-                if (location.pathname !== '/imagine/saved') {
-                    window.location.href = 'https://grok.com/imagine/saved';
-                } else {
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                }
-            }
+            if (typeof mossadNavigateHome === 'function') mossadNavigateHome();
             return;
         }
 

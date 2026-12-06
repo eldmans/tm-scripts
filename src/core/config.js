@@ -985,10 +985,171 @@
         return text;
     }
 
+    const GROK_HOME_DEFAULTS = {
+        old: 'https://grok.com/imagine/saved',
+        new: 'https://grok.com/library',
+    };
+
+    function _mossadNormalizeHomeUrl(rawUrl) {
+        const s = String(rawUrl == null ? '' : rawUrl).trim();
+        if (!s) return '';
+        if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return s;
+        if (s.startsWith('/')) return location.origin + s;
+        const low = s.toLowerCase();
+        const hostLow = (typeof hostname === 'string' ? hostname : location.hostname).toLowerCase();
+        const rootLow = (typeof rootDomain === 'string' ? rootDomain : hostLow).toLowerCase();
+        if (low.startsWith(hostLow) || low.startsWith(rootLow) || /^[a-z0-9.-]+\.[a-z]{2,}(?:\/|\?|#|$)/i.test(s)) {
+            return (location.protocol === 'http:' ? 'http://' : 'https://') + s;
+        }
+        try {
+            return new URL(s, location.origin + '/').href;
+        } catch (_) {
+            return s;
+        }
+    }
+
+    function _mossadHomeProfile(profile, domain = activeSiteKey) {
+        if (domain !== 'grok.com') return '';
+        if (profile === 'old' || profile === 'new') return profile;
+        return (typeof grokEffectiveUiMode === 'function' && grokEffectiveUiMode() === 'new') ? 'new' : 'old';
+    }
+
+    function _mossadHomeGmKey(profile, domain = activeSiteKey) {
+        const p = _mossadHomeProfile(profile, domain);
+        return p ? `mossad_site_home_${domain}_${p}` : `mossad_site_home_${domain}`;
+    }
+
+    function mossadGetSiteHome(profile = null, domain = activeSiteKey) {
+        const p = _mossadHomeProfile(profile, domain);
+        const key = _mossadHomeGmKey(p, domain);
+        try {
+            if (typeof GM_getValue === 'function') {
+                const v = GM_getValue(key, null);
+                if (v !== null && v !== undefined) return String(v).trim();
+            }
+        } catch (_) {}
+        if (domain === 'grok.com') return GROK_HOME_DEFAULTS[p] || GROK_HOME_DEFAULTS.old;
+        return '';
+    }
+
+    function mossadSetSiteHome(url, profile = null, domain = activeSiteKey) {
+        const p = _mossadHomeProfile(profile, domain);
+        const key = _mossadHomeGmKey(p, domain);
+        const clean = _mossadNormalizeHomeUrl(url);
+        try {
+            if (typeof GM_setValue === 'function') GM_setValue(key, clean);
+        } catch (_) {}
+        try {
+            window.dispatchEvent(new CustomEvent('mossad:site-home-changed', { detail: { domain, profile: p || null, url: clean } }));
+        } catch (_) {}
+        return clean;
+    }
+
+    function mossadResetSiteHome(profile = null, domain = activeSiteKey) {
+        const p = _mossadHomeProfile(profile, domain);
+        const key = _mossadHomeGmKey(p, domain);
+        const defVal = domain === 'grok.com' ? (GROK_HOME_DEFAULTS[p] || GROK_HOME_DEFAULTS.old) : '';
+        try {
+            if (domain === 'grok.com') {
+                if (typeof GM_deleteValue === 'function') GM_deleteValue(key);
+                else if (typeof GM_setValue === 'function') GM_setValue(key, defVal);
+            } else {
+                if (typeof GM_deleteValue === 'function') GM_deleteValue(key);
+                else if (typeof GM_setValue === 'function') GM_setValue(key, '');
+            }
+        } catch (_) {}
+        try {
+            window.dispatchEvent(new CustomEvent('mossad:site-home-changed', { detail: { domain, profile: p || null, url: defVal } }));
+        } catch (_) {}
+        return defVal;
+    }
+
+    function mossadSamePageUrl(a, b) {
+        try {
+            const ua = new URL(a, location.origin);
+            const ub = new URL(b, location.origin);
+            const normPath = (path) => (path || '/').replace(/\/+$/, '') || '/';
+            if (ua.origin !== ub.origin || normPath(ua.pathname) !== normPath(ub.pathname) || ua.search !== ub.search) {
+                return false;
+            }
+            return !ub.hash || ua.hash === ub.hash;
+        } catch (_) {
+            return String(a || '').replace(/\/+$/, '') === String(b || '').replace(/\/+$/, '');
+        }
+    }
+
+    function mossadScrollTopSmooth() {
+        try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch (_) {}
+        try { if (document.documentElement) document.documentElement.scrollTo({ top: 0, behavior: 'smooth' }); } catch (_) {}
+        try { if (document.body) document.body.scrollTo({ top: 0, behavior: 'smooth' }); } catch (_) {}
+        try {
+            document.querySelectorAll('main, [role="main"], [data-scroll-container], div[class*="overflow-y"]').forEach(el => {
+                if (el.scrollTop > 0 && typeof el.scrollTo === 'function') el.scrollTo({ top: 0, behavior: 'smooth' });
+            });
+        } catch (_) {}
+    }
+
+    function mossadNavigateHome() {
+        if (typeof mossadIsHfHostedIframe === 'function' && mossadIsHfHostedIframe()) {
+            try { window.top.postMessage({ type: 'MOSSAD_HF_UI_CMD', cmd: 'home' }, '*'); } catch (_) {}
+            return;
+        }
+        const profile = (activeSiteKey === 'grok.com' && typeof grokEffectiveUiMode === 'function') ? grokEffectiveUiMode() : null;
+        const targetUrl = mossadGetSiteHome(profile);
+
+        if (!targetUrl) {
+            const saved = mossadSetSiteHome(location.href, profile);
+            const shown = saved.length > 64 ? saved.slice(0, 61) + '…' : saved;
+            if (typeof showToast === 'function') showToast(`🏠 Домашняя страница сохранена: ${shown}`, false, 4500);
+            return;
+        }
+
+        if (mossadSamePageUrl(location.href, targetUrl)) {
+            mossadScrollTopSmooth();
+            if (typeof showToast === 'function') showToast('🔝 В начало домашней страницы');
+            return;
+        }
+
+        if (typeof showToast === 'function') showToast('🏠 Переход на домашнюю страницу...');
+
+        if (rootDomain === 'grok.com') {
+            try {
+                const targetObj = new URL(targetUrl, location.origin);
+                if (targetObj.origin === location.origin) {
+                    const spaLink = Array.from(document.querySelectorAll('a[href]')).find(a => {
+                        if (a.closest && a.closest('[id^="mossad"]')) return false;
+                        const href = a.getAttribute('href') || '';
+                        if (!href || href.startsWith('#')) return false;
+                        try {
+                            return mossadSamePageUrl(new URL(href, location.origin).href, targetObj.href);
+                        } catch (_) {
+                            return false;
+                        }
+                    });
+                    if (spaLink) {
+                        spaLink.click();
+                        setTimeout(() => {
+                            if (!mossadSamePageUrl(location.href, targetObj.href)) {
+                                window.location.href = targetObj.href;
+                            }
+                        }, 250);
+                        return;
+                    }
+                }
+            } catch (_) {}
+        }
+
+        window.location.href = targetUrl;
+    }
+
     window.mossadGetSiteSubfolder = mossadGetSiteSubfolder;
     window.mossadSetSiteSubfolder = mossadSetSiteSubfolder;
     window.mossadGetSiteNotes = mossadGetSiteNotes;
     window.mossadSetSiteNotes = mossadSetSiteNotes;
+    window.mossadGetSiteHome = mossadGetSiteHome;
+    window.mossadSetSiteHome = mossadSetSiteHome;
+    window.mossadResetSiteHome = mossadResetSiteHome;
+    window.mossadNavigateHome = mossadNavigateHome;
 
     /**
      * v1.3.39: старый дефолт «Улучшить» Ctrl+PageUp → Shift+«+» (Ctrl+PageUp/PageDown в Grok переключают

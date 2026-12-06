@@ -72,6 +72,11 @@
             el.textContent = eff === 'new' ? 'New (/library)' : 'Old (/imagine)';
             el.style.color = eff === 'new' ? '#34d399' : '#fbbf24';
         });
+        document.querySelectorAll('.mossad-grok-home-badge').forEach(el => {
+            const isAct = el.dataset.mode === eff;
+            el.textContent = isAct ? '● активно' : '';
+            el.style.display = isAct ? 'inline' : 'none';
+        });
     }
 
     function grokSetUiMode(mode) {
