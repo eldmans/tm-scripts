@@ -91,6 +91,7 @@
             help:             { key: 'F1',         ctrl: true,  alt: false, shift: false },
             history:          { key: 'Home',       ctrl: false, alt: false, shift: false },
             slideshowPanel:   { key: 'Insert',     ctrl: true,  alt: false, shift: false }, // Ctrl+Insert — меню
+            watchTagCycle:    { key: 'F4',         ctrl: false, alt: false, shift: false }, // v1.4.82: цикл Папка -> Теги -> ОК в плашке-слушателе
             slideshowStart:   { key: 'Insert',     ctrl: false, alt: false, shift: true },  // Shift+Insert — малое слайдшоу (ракета)
             galleryPlayPause: { key: 'Insert',     ctrl: false, alt: false, shift: false }, // Insert — большое слайдшоу (плейлист)
             galleryStop:      { key: '',           ctrl: false, alt: false, shift: false }, // Пусто — стоп большого слайдшоу

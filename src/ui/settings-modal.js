@@ -1392,7 +1392,7 @@
             { id: 'cat-player', title: '🎬 Слайд-шоу и медиаплеер', keys: ['galleryPlayPause', 'slideshowStart', 'galleryStop', 'playPause', 'sound', 'expand', 'xvDoubleSize', 'stickyPlayer', 'playInWindow'] },
             { id: 'cat-nav', title: '🎞 Листание и навигация по кадрам', keys: ['nextSlide', 'prevSlide', 'nextGroup', 'prevGroup', 'rewind', 'grokFirstSlide', 'grokHistBack', 'grokHistFwd', 'grokLastSlide'] },
             { id: 'cat-dl', title: '⭳ Скачивание, апскейл и удаление', keys: ['download', 'upscale', 'deleteVid', 'duplicateNext', 'generate'] },
-            { id: 'cat-ui', title: '🛠 Меню, окна и утилиты', keys: ['updateScript', 'slideshowPanel', 'help', 'history', 'snapWidget', 'openTodos', 'grokCycle'] }
+            { id: 'cat-ui', title: '🛠 Меню, окна и утилиты', keys: ['updateScript', 'slideshowPanel', 'watchTagCycle', 'help', 'history', 'snapWidget', 'openTodos', 'grokCycle'] }
         ];
 
         const keysMap = {
@@ -1428,6 +1428,7 @@
             // Меню, окна и утилиты
             updateScript:     'Обновить скрипт с GitHub',
             slideshowPanel:   'Меню: полное / краткое / скрыть',
+            watchTagCycle:    'Папка → Теги → ОК (цикл в плашке)',
             help:             'Настройки клавиш',
             history:          'Перейти на домашнюю страницу сайта', 
             snapWidget:       'Выровнять виджеты в окне (край / центр / середина / middle)',

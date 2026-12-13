@@ -552,6 +552,13 @@
 
     async function _enrichDeletedStatusIfBridgeAlive(rec, resolvedSize, mediaType) {
         if (!rec || Date.now() < _bridgeDeadUntil) return rec;
+        // Если файл скачан только что (< 30с назад), не помечаем удалённым пока браузер дописывает его на диск
+        if (rec.date) {
+            const parsedTs = Date.parse(String(rec.date).replace(' ', 'T'));
+            if (Number.isFinite(parsedTs) && (Date.now() - parsedTs) < 30000) {
+                return rec;
+            }
+        }
         const bh = await checkMediaOnBridge({
             hash: rec.hash || '',
             diskHash: rec.diskHash || '',

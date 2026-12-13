@@ -67,8 +67,10 @@ def compute_fast_hash_64k(file_path: Path) -> str:
         return ""
 
 
-def get_downloads_dir() -> Path:
-    """Возвращает актуальную папку «Загрузки» (с учётом переноса в реестре Windows)."""
+DEFAULT_DOWNLOADAI_DIR = Path(os.environ.get("MOSSAD_DOWNLOADS_DIR", r"C:\Library\AI\DownloadAI"))
+
+
+def _get_system_downloads_dir() -> Path:
     if os.name == "nt":
         try:
             import winreg
@@ -82,6 +84,26 @@ def get_downloads_dir() -> Path:
         except Exception:
             pass
     return Path.home() / "Downloads"
+
+
+def get_downloads_dir() -> Path:
+    """Возвращает основную папку загрузок браузера (C:\\Library\\AI\\DownloadAI, если есть, иначе системные Загрузки)."""
+    if DEFAULT_DOWNLOADAI_DIR.is_dir():
+        return DEFAULT_DOWNLOADAI_DIR
+    return _get_system_downloads_dir()
+
+
+def get_download_roots() -> list[Path]:
+    """Все корни загрузок для поиска и индексирования (DownloadAI + системные Downloads)."""
+    roots: list[Path] = []
+    seen: set[str] = set()
+    for p in (DEFAULT_DOWNLOADAI_DIR, _get_system_downloads_dir()):
+        if p.is_dir():
+            k = str(p.resolve()).lower()
+            if k not in seen:
+                seen.add(k)
+                roots.append(p)
+    return roots
 
 
 class MediaLibraryAdapter:
@@ -350,14 +372,15 @@ def resolve_media_record(payload: dict) -> tuple[str | None, dict | None, bool]:
     if rec:
         return "media_library", rec, False
 
-    dl_file = find_in_downloads(get_downloads_dir(), filename=filename, hashes=hashes, sizes=sizes)
-    if dl_file and dl_file.is_file():
-        return "downloads", {
-            "full_path": str(dl_file),
-            "filename": dl_file.name,
-            "size_bytes": dl_file.stat().st_size,
-            "date": "",
-        }, False
+    for dl_root in get_download_roots():
+        dl_file = find_in_downloads(dl_root, filename=filename, hashes=hashes, sizes=sizes)
+        if dl_file and dl_file.is_file():
+            return "downloads", {
+                "full_path": str(dl_file),
+                "filename": dl_file.name,
+                "size_bytes": dl_file.stat().st_size,
+                "date": "",
+            }, False
 
     if deleted_rec:
         return "media_library_deleted", deleted_rec, True
@@ -557,9 +580,11 @@ class DeepMediaIndex:
         except Exception:
             pass
 
-    def sync_downloads(self, downloads_dir: Path, max_depth: int = 5) -> tuple[int, int]:
-        """Инкрементально обновляет индекс для папки Downloads по (mtime, size). Возвращает (scanned_new, total)."""
-        if not downloads_dir.is_dir():
+    def sync_downloads(self, downloads_dirs: list[Path] | Path, max_depth: int = 5) -> tuple[int, int]:
+        """Инкрементально обновляет индекс для всех папок загрузок (DownloadAI + Downloads) по (mtime, size)."""
+        roots = [downloads_dirs] if isinstance(downloads_dirs, Path) else list(downloads_dirs or [])
+        roots = [r for r in roots if r and r.is_dir()]
+        if not roots:
             return 0, 0
         with self._lock:
             conn = sqlite3.connect(str(self.db_path), timeout=5.0)
@@ -570,31 +595,32 @@ class DeepMediaIndex:
 
                 seen_paths: set[str] = set()
                 to_upsert: list[tuple[str, float, int, str, str, str]] = []
-                base_parts = len(downloads_dir.parts)
 
-                for root, dirs, files in os.walk(downloads_dir):
-                    if len(Path(root).parts) - base_parts >= max_depth:
-                        dirs[:] = []
-                    for fname in files:
-                        ext = os.path.splitext(fname)[1].lower()
-                        if ext not in ALL_MEDIA_EXTS:
-                            continue
-                        fp = Path(root) / fname
-                        fp_str = str(fp)
-                        seen_paths.add(fp_str)
-                        try:
-                            st = fp.stat()
-                        except OSError:
-                            continue
-                        mt = round(st.st_mtime, 2)
-                        sz = int(st.st_size)
-                        prev = existing.get(fp_str)
-                        if prev and abs(prev[0] - mt) < 0.05 and prev[1] == sz:
-                            continue
-                        mtype = "video" if ext in VIDEO_EXTS else "photo"
-                        fhash = compute_fast_hash_64k(fp).lower()
-                        ph = _compute_file_phash_hex(fp, mtype)
-                        to_upsert.append((fp_str, mt, sz, fhash, ph, mtype))
+                for downloads_dir in roots:
+                    base_parts = len(downloads_dir.parts)
+                    for root, dirs, files in os.walk(downloads_dir):
+                        if len(Path(root).parts) - base_parts >= max_depth:
+                            dirs[:] = []
+                        for fname in files:
+                            ext = os.path.splitext(fname)[1].lower()
+                            if ext not in ALL_MEDIA_EXTS:
+                                continue
+                            fp = Path(root) / fname
+                            fp_str = str(fp)
+                            seen_paths.add(fp_str)
+                            try:
+                                st = fp.stat()
+                            except OSError:
+                                continue
+                            mt = round(st.st_mtime, 2)
+                            sz = int(st.st_size)
+                            prev = existing.get(fp_str)
+                            if prev and abs(prev[0] - mt) < 0.05 and prev[1] == sz:
+                                continue
+                            mtype = "video" if ext in VIDEO_EXTS else "photo"
+                            fhash = compute_fast_hash_64k(fp).lower()
+                            ph = _compute_file_phash_hex(fp, mtype)
+                            to_upsert.append((fp_str, mt, sz, fhash, ph, mtype))
 
                 if to_upsert:
                     conn.executemany(
@@ -669,8 +695,8 @@ class DeepMediaIndex:
 
         query_phash_int = _hex_to_u64(query_phash_hex)
 
-        # 1. Инкрементально обновляем индекс Downloads (по mtime+size)
-        scanned_new, dl_total = self.sync_downloads(get_downloads_dir())
+        # 1. Инкрементально обновляем индекс DownloadAI + Downloads (по mtime+size)
+        scanned_new, dl_total = self.sync_downloads(get_download_roots())
 
         matches_by_path: dict[str, dict] = {}
         total_checked = 0

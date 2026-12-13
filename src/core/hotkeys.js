@@ -582,6 +582,14 @@
         if (_mossadGrokCtlArrow(e)) return; // v1.3.69 / v1.4.2: ↑/↓ в длительности/соотношении композера Grok
 
         const activeEl = document.activeElement;
+        if (config.hk && config.hk.watchTagCycle && hotkeyMatches(e, config.hk.watchTagCycle)) {
+            if (typeof window.mossadCycleWatchTagPopover === 'function') {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                window.mossadCycleWatchTagPopover();
+                return;
+            }
+        }
         if (activeEl && activeEl.closest && activeEl.closest('#mossad-watch-pill')) return;
         const isEditing = isEditableElement(activeEl);
 
@@ -780,6 +788,15 @@
                 return;
             }
             toggleSettingsWindow('todos');
+            return;
+        }
+
+        if (config.hk && config.hk.watchTagCycle && hotkeyMatches(e, config.hk.watchTagCycle)) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (typeof window.mossadCycleWatchTagPopover === 'function') {
+                window.mossadCycleWatchTagPopover();
+            }
             return;
         }
 
