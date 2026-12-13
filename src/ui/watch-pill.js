@@ -230,9 +230,25 @@
                 }
             };
 
+            const btnDlNow = document.createElement('button');
+            btnDlNow.type = 'button';
+            btnDlNow.textContent = '↓ Скачать';
+            btnDlNow.title = 'Скачать этот файл повторно прямо сейчас (обходя проверку дублей)';
+            btnDlNow.style.cssText = 'background:linear-gradient(135deg,#2563eb,#0ea5e9); border:1px solid #38bdf8; color:#ffffff; border-radius:4px; padding:2px 7px; font-size:10px; font-weight:700; cursor:pointer; white-space:nowrap;';
+            btnDlNow.onclick = (e) => {
+                e.stopPropagation();
+                const recSnap = _currentRecord;
+                _infoOpen = false;
+                _infoCardEl.style.display = 'none';
+                if (typeof triggerDownload === 'function') {
+                    triggerDownload(true, recSnap);
+                }
+            };
+
             rowSel.appendChild(sel);
             rowSel.appendChild(minInp);
             rowSel.appendChild(btnOff);
+            rowSel.appendChild(btnDlNow);
             dupBox.appendChild(rowSel);
             _infoCardEl.appendChild(dupBox);
 
