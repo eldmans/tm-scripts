@@ -2,6 +2,17 @@
 
 Все ключевые изменения, решения и обновления версий фиксируются здесь на понятном человеческом языке.
 
+## [v1.4.78] — 2026-12-13
+### 🏷 Универсальное сохранение метаданных на всех сайтах, быстрая панель `Metadata` и перехват Download на Hugging Face
+* **Быстрая настройка `Metadata` в главном меню `#mossad-panel` (`src/ui/panel.js`, `src/ui/tpl-help.js`, `src/core/config.js`):**
+  * Прямо под строкой `File name` добавлена компактная строка `Metadata`: чекбокс вкл/выкл (`config.embedMetadataEnabled`, по умолчанию вкл.), живой статус (`Prompt + URL` / `Source URL` / `off`) и кнопка **`👁 Meta`**, открывающая сразу вкладку «Метаданные» в окне предпросмотра для текущей страницы.
+* **Универсальное вшивание метаданных на всех сайтах (`src/download/blob.js`, `src/engines/grok/download.js`):**
+  * `triggerDirectBlobDownload` и `fetchBlobFallback` теперь при включённом `embedMetadataEnabled` вшивают метаданные (`Source URL`, `Model`/домен, а на Grok и Hugging Face — ещё и `Prompt`) в PNG, JPEG, WebP и MP4 (до 120 МБ, с автофоллбеком на прямой `GM_download` при сбое и без буферизации гигантских фильмов на видеохостингах).
+  * Grok также учитывает чекбокс `embedMetadataEnabled`.
+* **Hugging Face (`src/engines/huggingface.js`):**
+  * Добавлен `getPromptText()` для автоматического извлечения промпта из активного поля Gradio в метаданные.
+  * Клик по нативной кнопке Download в Gradio (`a[download]`, `download-link`, `Download`) теперь перехватывается и идёт через `triggerDownload(true)` — с подстановкой шаблона имени, подпапки, временного тега и метаданных (`Alt+клик` оставлен для нативного скачивания в обход).
+
 ## [v1.4.77] — 2026-12-13
 ### ⬇️ Кнопка быстрого повторного скачивания в карточке дубля (`watch-pill`)
 * **Карточка «Уже скачивался» по клику на зелёную галочку `✓` (`src/ui/watch-pill.js`):**

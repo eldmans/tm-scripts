@@ -42,6 +42,61 @@
         };
     }
 
+    function mossadCollectDownloadMetadata(postUrl = null) {
+        const url = String(postUrl || location.href || '').trim();
+        let prompt = '';
+        let model = (typeof rootDomain !== 'undefined' && rootDomain) ? rootDomain : (location.hostname || '');
+        let promptHash = '';
+        try {
+            if (typeof rootDomain !== 'undefined' && rootDomain === 'grok.com') {
+                if (typeof getGrokPromptText === 'function') prompt = String(getGrokPromptText() || '').trim();
+                model = 'Grok';
+            } else if (location.hostname.includes('huggingface.co') || location.hostname.includes('hf.space')) {
+                const hf = window.MOSSAD_ENGINES && window.MOSSAD_ENGINES.huggingface;
+                if (hf && typeof hf.getPromptText === 'function') {
+                    prompt = String(hf.getPromptText() || '').trim();
+                }
+                if (hf && typeof hf.getSpaceMetadata === 'function') {
+                    const sm = hf.getSpaceMetadata();
+                    if (sm) {
+                        const base = [sm.author, sm.space].filter(Boolean).join('/');
+                        model = base ? (sm.subtype ? `${base} (${sm.subtype})` : base) : (sm.subtype || 'HuggingFace');
+                    }
+                }
+            }
+        } catch (_) {}
+        return { prompt, url, model, promptHash };
+    }
+    window.mossadCollectDownloadMetadata = mossadCollectDownloadMetadata;
+
+    async function _maybeInjectDownloadMetadata(rawBlob, postUrl = null) {
+        if (!rawBlob) return rawBlob;
+        if (typeof config !== 'undefined' && config && config.embedMetadataEnabled === false) return rawBlob;
+        if (typeof injectGrokMetadataToBlob !== 'function') return rawBlob;
+        // Ограничение 120 МБ, чтобы не перегружать RAM браузера на длинных фильмах
+        if (rawBlob.size > 120 * 1024 * 1024) return rawBlob;
+        try {
+            const meta = mossadCollectDownloadMetadata(postUrl);
+            return await injectGrokMetadataToBlob(rawBlob, meta.prompt, meta.url, meta.model, meta.promptHash);
+        } catch (err) {
+            console.warn('[MOSSAD] _maybeInjectDownloadMetadata error:', err);
+            return rawBlob;
+        }
+    }
+
+    function _shouldEmbedViaXhr(url, filename) {
+        if (typeof config !== 'undefined' && config && config.embedMetadataEnabled === false) return false;
+        if (typeof injectGrokMetadataToBlob !== 'function') return false;
+        if (typeof GM_xmlhttpRequest !== 'function') return false;
+        const dom = (typeof rootDomain !== 'undefined' ? rootDomain : '').toLowerCase();
+        // На крупных видеохостингах ролики часто >200МБ — оставляем прямой потоковый GM_download
+        if (/\.(mp4|webm|mov|mkv)$/i.test(String(filename || '')) &&
+            (dom.includes('xvideos') || dom.includes('xhamster') || dom.includes('faphouse') || dom.includes('noodle'))) {
+            return false;
+        }
+        return true;
+    }
+
     function triggerDirectBlobDownload(url, filename, onErrorCallback, postUrl = null, onSuccess = null) {
         // v1.4.19: blob: URL (Telegram Web, Gradio, Hls) читаются напрямую через fetchBlobFallback без падений GM_download
         if (url && typeof url === 'string' && url.startsWith('blob:')) {
@@ -49,6 +104,20 @@
             return;
         }
 
+        // v1.4.78: Если включено сохранение метаданных, скачиваем Blob через GM_xmlhttpRequest (без CORS),
+        // вшиваем Source URL / Prompt / Model и сохраняем через saveBlobToDisk (GM_download с blobUrl).
+        if (_shouldEmbedViaXhr(url, filename)) {
+            _downloadViaXhrOrFetch(url, filename, () => {
+                // Фоллбек на прямой GM_download без метаданных
+                _triggerRawGmDownload(url, filename, onErrorCallback, postUrl, onSuccess);
+            }, postUrl, onSuccess);
+            return;
+        }
+
+        _triggerRawGmDownload(url, filename, onErrorCallback, postUrl, onSuccess);
+    }
+
+    function _triggerRawGmDownload(url, filename, onErrorCallback, postUrl = null, onSuccess = null) {
         // v1.3.52: onSuccess — файл сохранён (для слайдшоу «скачать и листать»: не ждать страховочные 8 с)
         // 1. Предпочитаем GM_download (без CORS-проблем, скачивает напрямую в Загрузки)
         if (typeof GM_download === 'function') {
@@ -109,9 +178,11 @@
                         showToast(`⏳ Скачивание: ${pct}%`);
                     }
                 },
-                onload: (res) => {
+                onload: async (res) => {
                     if (res.status === 200 && res.response) {
-                        saveBlobToDisk(res.response, filename, url, postUrl);
+                        const rawBlob = res.response;
+                        const finalBlob = await _maybeInjectDownloadMetadata(rawBlob, postUrl);
+                        saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob);
                         if (onSuccess) { try { onSuccess(); } catch (e) {} }
                     } else {
                         if (onErrorCallback) onErrorCallback();
@@ -137,8 +208,9 @@
         fetch(url).then(res => {
             if (!res.ok) throw new Error('HTTP ' + res.status);
             return res.blob();
-        }).then(blob => {
-            saveBlobToDisk(blob, filename, url, postUrl);
+        }).then(async (rawBlob) => {
+            const finalBlob = await _maybeInjectDownloadMetadata(rawBlob, postUrl);
+            saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob);
             if (onSuccess) { try { onSuccess(); } catch (e) {} }
         })
         .catch(err => {

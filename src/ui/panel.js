@@ -1047,6 +1047,14 @@
                     <button class="mossad-tpl-help-btn" data-for="mossad-in-fn-tpl" title="Filename tags & live preview" style="background:#1f2937; border:1px solid #4b5563; color:#fbbf24; border-radius:4px; padding:2px 6px; cursor:pointer; font-size:10px; font-weight:700; font-family:monospace; flex:none;" data-mossad-label="tplTagsBtn">${LH('tplTagsBtn')}</button>
                     <button id="mossad-btn-reset-tpl-inline" type="button" title="Reset filename template to default for ${rootDomain}" style="background:#1f2937; border:1px solid #374151; color:#f87171; border-radius:4px; padding:2px 6px; cursor:pointer; font-size:11px; flex:none;">↺</button>
                   </div>
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                    <label title="Embed metadata (Source URL, prompt, model) into downloaded PNG / JPEG / WebP / MP4 files" style="display:flex; align-items:center; gap:4px; white-space:nowrap; cursor:pointer; font-size:11px; color:#e5e7eb;">
+                        <input id="mossad-cb-embed-meta" type="checkbox" style="accent-color:#10b981;" ${config.embedMetadataEnabled !== false ? 'checked' : ''}>
+                        <span>Metadata</span>
+                    </label>
+                    <span id="mossad-txt-meta-status" style="flex:1; min-width:0; font-size:10px; color:${config.embedMetadataEnabled !== false ? '#6ee7b7' : '#6b7280'}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${config.embedMetadataEnabled !== false ? ((isGrok || isHf) ? 'Prompt + URL' : 'Source URL') : 'off'}</span>
+                    <button class="mossad-tpl-help-btn" data-for="mossad-in-fn-tpl" data-tab="metadata" type="button" title="View metadata fields & live preview for current page" style="background:#1f2937; border:1px solid #4b5563; color:#6ee7b7; border-radius:4px; padding:2px 6px; cursor:pointer; font-size:10px; font-weight:700; flex:none;">👁 Meta</button>
+                  </div>
                   ${isHf ? `
                   <label title="Warn before generating if previous output has not been downloaded yet" style="display:flex; align-items:center; gap:5px; font-size:11px; color:#e5e7eb; cursor:pointer;"><input id="mossad-cb-hf-warn-unsaved" type="checkbox" style="accent-color:#f59e0b;" ${config.hfWarnUnsaved !== false ? 'checked' : ''}> Protect unsaved</label>
                   ` : ''}
@@ -1253,6 +1261,19 @@
                 };
             }
             panel.querySelector('#mossad-cb-fn-tpl').onchange = (e) => Settings.set('filenameTemplateEnabled', e.target.checked);
+            const cbEmbedMeta = panel.querySelector('#mossad-cb-embed-meta');
+            const txtMetaStatus = panel.querySelector('#mossad-txt-meta-status');
+            if (cbEmbedMeta) {
+                cbEmbedMeta.onchange = (e) => {
+                    const on = e.target.checked;
+                    Settings.set('embedMetadataEnabled', on);
+                    if (txtMetaStatus) {
+                        txtMetaStatus.textContent = on ? ((isGrok || isHf) ? 'Prompt + URL' : 'Source URL') : 'off';
+                        txtMetaStatus.style.color = on ? '#6ee7b7' : '#6b7280';
+                    }
+                    showToast(on ? '🏷 Сохранение метаданных: ВКЛ' : '🏷 Сохранение метаданных: ВЫКЛ');
+                };
+            }
             const fnTplInput = panel.querySelector('#mossad-in-fn-tpl');
             const btnTplF2 = panel.querySelector('#mossad-btn-tpl-f2');
             if (btnTplF2 && fnTplInput) {

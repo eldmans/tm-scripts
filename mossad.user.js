@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.77
+// @version      1.4.78
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (window.top === window.self && typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.77';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.78';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -1105,6 +1105,7 @@ githubToken: '',
 githubConfigPath: 'mossad-config.json',
 filenameTemplate: '',
 filenameTemplateEnabled: true,
+embedMetadataEnabled: true,
 filenameTemplatePinned: [],
 hfAutoSave: 'off',
 playlistRows: 30,
@@ -1220,7 +1221,7 @@ try { GM_setValue(SITE_CONFIG_GM_KEY, JSON.stringify(config)); } catch (_) {}
 const GLOBAL_DEFAULTS_GM_KEY = 'mossad_global_defaults';
 const GLOBAL_DEFAULT_KEYS = [
 'slideshowDelay', 'videoLoops', 'videoAutoAdvanceOnEnd', 'delayAfterVideo', 'slideshowDirections', 'loopFeed',
-'downloadType', 'pdAction', 'filenameTemplateEnabled',
+'downloadType', 'pdAction', 'filenameTemplateEnabled', 'embedMetadataEnabled',
 'stopOnTabSwitch', 'stopOnBrsrSwitch', 'playInWindowMode', 'floatOnTabSwitch', 'floatWinWidth', 'floatWinHeight', 'floatWinLeft', 'floatWinTop',
 'deleteAutoconfirm', 'deleteHoldpost', 'allowDuplicates', 'checkHistory', 'askAccountIfMissing', 'hfWarnUnsaved', 'hfDownloadInput', 'dblPosition', 'dblMarkEnabled',
 'autoFS', 'widgetZoom', 'closePanelOnOutsideClick', 'showSoundToast',
@@ -4266,11 +4267,70 @@ subfolder: cleanSub,
 full: cleanSub ? `${cleanSub}/${name}` : name
 };
 }
+function mossadCollectDownloadMetadata(postUrl = null) {
+const url = String(postUrl || location.href || '').trim();
+let prompt = '';
+let model = (typeof rootDomain !== 'undefined' && rootDomain) ? rootDomain : (location.hostname || '');
+let promptHash = '';
+try {
+if (typeof rootDomain !== 'undefined' && rootDomain === 'grok.com') {
+if (typeof getGrokPromptText === 'function') prompt = String(getGrokPromptText() || '').trim();
+model = 'Grok';
+} else if (location.hostname.includes('huggingface.co') || location.hostname.includes('hf.space')) {
+const hf = window.MOSSAD_ENGINES && window.MOSSAD_ENGINES.huggingface;
+if (hf && typeof hf.getPromptText === 'function') {
+prompt = String(hf.getPromptText() || '').trim();
+}
+if (hf && typeof hf.getSpaceMetadata === 'function') {
+const sm = hf.getSpaceMetadata();
+if (sm) {
+const base = [sm.author, sm.space].filter(Boolean).join('/');
+model = base ? (sm.subtype ? `${base} (${sm.subtype})` : base) : (sm.subtype || 'HuggingFace');
+}
+}
+}
+} catch (_) {}
+return { prompt, url, model, promptHash };
+}
+window.mossadCollectDownloadMetadata = mossadCollectDownloadMetadata;
+async function _maybeInjectDownloadMetadata(rawBlob, postUrl = null) {
+if (!rawBlob) return rawBlob;
+if (typeof config !== 'undefined' && config && config.embedMetadataEnabled === false) return rawBlob;
+if (typeof injectGrokMetadataToBlob !== 'function') return rawBlob;
+if (rawBlob.size > 120 * 1024 * 1024) return rawBlob;
+try {
+const meta = mossadCollectDownloadMetadata(postUrl);
+return await injectGrokMetadataToBlob(rawBlob, meta.prompt, meta.url, meta.model, meta.promptHash);
+} catch (err) {
+console.warn('[MOSSAD] _maybeInjectDownloadMetadata error:', err);
+return rawBlob;
+}
+}
+function _shouldEmbedViaXhr(url, filename) {
+if (typeof config !== 'undefined' && config && config.embedMetadataEnabled === false) return false;
+if (typeof injectGrokMetadataToBlob !== 'function') return false;
+if (typeof GM_xmlhttpRequest !== 'function') return false;
+const dom = (typeof rootDomain !== 'undefined' ? rootDomain : '').toLowerCase();
+if (/\.(mp4|webm|mov|mkv)$/i.test(String(filename || '')) &&
+(dom.includes('xvideos') || dom.includes('xhamster') || dom.includes('faphouse') || dom.includes('noodle'))) {
+return false;
+}
+return true;
+}
 function triggerDirectBlobDownload(url, filename, onErrorCallback, postUrl = null, onSuccess = null) {
 if (url && typeof url === 'string' && url.startsWith('blob:')) {
 fetchBlobFallback(url, filename, postUrl, onSuccess);
 return;
 }
+if (_shouldEmbedViaXhr(url, filename)) {
+_downloadViaXhrOrFetch(url, filename, () => {
+_triggerRawGmDownload(url, filename, onErrorCallback, postUrl, onSuccess);
+}, postUrl, onSuccess);
+return;
+}
+_triggerRawGmDownload(url, filename, onErrorCallback, postUrl, onSuccess);
+}
+function _triggerRawGmDownload(url, filename, onErrorCallback, postUrl = null, onSuccess = null) {
 if (typeof GM_download === 'function') {
 try {
 const parts = _buildDownloadTargetParts(filename);
@@ -4328,9 +4388,11 @@ const pct = Math.round((p.loaded / p.total) * 100);
 showToast(`⏳ Скачивание: ${pct}%`);
 }
 },
-onload: (res) => {
+onload: async (res) => {
 if (res.status === 200 && res.response) {
-saveBlobToDisk(res.response, filename, url, postUrl);
+const rawBlob = res.response;
+const finalBlob = await _maybeInjectDownloadMetadata(rawBlob, postUrl);
+saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob);
 if (onSuccess) { try { onSuccess(); } catch (e) {} }
 } else {
 if (onErrorCallback) onErrorCallback();
@@ -4354,8 +4416,9 @@ function fetchBlobFallback(url, filename, postUrl = null, onSuccess = null) {
 fetch(url).then(res => {
 if (!res.ok) throw new Error('HTTP ' + res.status);
 return res.blob();
-}).then(blob => {
-saveBlobToDisk(blob, filename, url, postUrl);
+}).then(async (rawBlob) => {
+const finalBlob = await _maybeInjectDownloadMetadata(rawBlob, postUrl);
+saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob);
 if (onSuccess) { try { onSuccess(); } catch (e) {} }
 })
 .catch(err => {
@@ -7105,6 +7168,11 @@ try { mossadBeep('start'); } catch (e) {}
 const isBlobUrl = media.url.startsWith('blob:');
 const handleBlobResponse = async (rawBlob) => {
 try {
+if (typeof config !== 'undefined' && config && config.embedMetadataEnabled === false) {
+saveBlobToDisk(rawBlob, grokFilename, media.url, currentPostUrl, rawBlob);
+onDownloadFinalized();
+return;
+}
 showToast('⏳ Запись метаданных...');
 const enrichedBlob = await injectGrokMetadataToBlob(rawBlob, prompt, currentPostUrl, model, promptHash);
 saveBlobToDisk(enrichedBlob, grokFilename, media.url, currentPostUrl, rawBlob);
@@ -14007,6 +14075,26 @@ space: space || 'space',
 subtype: subtype || 'model'
 };
 }
+function getPromptText() {
+try {
+const areas = Array.from(document.querySelectorAll('textarea')).filter(el => {
+if (!el || el.disabled || el.readOnly) return false;
+const r = el.getBoundingClientRect();
+return r.width > 40 && r.height > 18 && String(el.value || '').trim().length > 0;
+});
+if (!areas.length) return '';
+const score = (el) => {
+const hint = `${el.placeholder || ''} ${el.getAttribute('aria-label') || ''} ${el.closest('label, .block')?.textContent?.slice(0, 80) || ''}`.toLowerCase();
+if (/negative/.test(hint)) return -10;
+if (/prompt|instruction|describe|описани|промпт/.test(hint)) return 10;
+return 1;
+};
+areas.sort((a, b) => score(b) - score(a) || String(b.value || '').length - String(a.value || '').length);
+return String(areas[0].value || '').trim();
+} catch (_) {
+return '';
+}
+}
 function hasCrossOriginHfIframe() {
 if (!isTopHfHost()) return false;
 try {
@@ -14931,12 +15019,21 @@ setTimeout(() => pingIframeMedia(), 2800);
 document.addEventListener('click', (e) => {
 const target = e.target;
 if (!target) return;
-const dlBtn = target.closest('a[download], a.download-button, a[title*="Download" i], button[title*="Download" i], button[aria-label*="Download" i]');
-if (dlBtn) {
+const dlBtn = target.closest('a[download], a[data-testid="download-link"], a.download-button, a[title*="Download" i], button[title*="Download" i], button[aria-label*="Download" i]');
+if (!dlBtn) return;
+if (e.isTrusted && !e.altKey && !window._mossadPaused && typeof triggerDownload === 'function') {
+const media = findMedia({ allowInput: true });
+if (media && media.urls && media.urls.length) {
+e.preventDefault();
+e.stopPropagation();
+if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+triggerDownload(true);
+return;
+}
+}
 const media = findMedia({ allowInput: true });
 if (media) {
 markMediaDownloaded(media);
-}
 }
 }, true);
 }
@@ -14951,6 +15048,7 @@ return {
 id: 'huggingface',
 isSupported,
 getSpaceMetadata,
+getPromptText,
 setSpaceAutoSave,
 findSubmitButton,
 findMedia,
@@ -18633,19 +18731,22 @@ const h = _tplHelp;
 if (!h) return;
 const wrap = h.box.querySelector('[data-th="meta-body"]');
 if (!wrap) return;
+const liveMeta = (typeof mossadCollectDownloadMetadata === 'function') ? mossadCollectDownloadMetadata() : null;
 const mi = (h.ctx && h.ctx._metaInfo) || {
-prompt: (h.vars && h.vars.desc) || '',
-url: location.href,
-model: '',
-promptHash: '',
-ext: (h.vars && h.vars.ext) || 'mp4',
+prompt: (liveMeta && liveMeta.prompt) || (h.vars && h.vars.desc) || '',
+url: (liveMeta && liveMeta.url) || location.href,
+model: (liveMeta && liveMeta.model) || '',
+promptHash: (liveMeta && liveMeta.promptHash) || '',
+ext: (h.vars && h.vars.ext) || 'png',
 isGrok: rootDomain === 'grok.com',
 };
+const metaEnabled = !(typeof config !== 'undefined' && config && config.embedMetadataEnabled === false);
 if (typeof mossadGetMetadataPreviewSpec !== 'function') {
 wrap.innerHTML = '<div style="color:#f87171;">Модуль предпросмотра метаданных не загружен.</div>';
 return;
 }
 const spec = mossadGetMetadataPreviewSpec(mi);
+if (!metaEnabled) spec.willInject = false;
 const selContainer = h.metaContainer || spec.activeContainer || 'mp4';
 const statusBadge = (f) => {
 if (!spec.willInject) return '<span style="color:#9ca3af;background:rgba(55,65,81,0.5);padding:1px 6px;border-radius:9999px;font-size:10px;">○ Пропуск (нет данных)</span>';
@@ -18792,8 +18893,15 @@ if (h.page) h.page.remove();
 h.box.remove();
 }
 window.mossadCloseTplHelp = mossadCloseTplHelp;
-function mossadToggleTplHelp(btn, input) {
-if (_tplHelp && _tplHelp.input === input) { mossadCloseTplHelp(false); return; }
+function mossadToggleTplHelp(btn, input, initialTab = null) {
+if (_tplHelp && _tplHelp.input === input) {
+if (initialTab && _tplHelp.activeTab !== initialTab && typeof _tplHelp.setActiveTab === 'function') {
+_tplHelp.setActiveTab(initialTab);
+return;
+}
+mossadCloseTplHelp(false);
+return;
+}
 mossadCloseTplHelp(false);
 if (!input) return;
 const initPinned = Array.isArray(config.filenameTemplatePinned) ? [...config.filenameTemplatePinned] : [];
@@ -19162,6 +19270,9 @@ mine.setActiveTab = setActiveTab;
 _tplRenderTable();
 _tplRenderDynamic();
 _tplRenderMetadata();
+if (initialTab === 'metadata' || initialTab === 'filename') {
+setActiveTab(initialTab);
+}
 mossadTplPreviewContext().then(ctx => {
 if (_tplHelp !== mine) return;
 mine.ctx = ctx;
@@ -19176,7 +19287,7 @@ function mossadWireTplHelp(root) {
 (root || document).querySelectorAll('.mossad-tpl-help-btn').forEach(b => {
 b.onclick = (e) => {
 e.preventDefault(); e.stopPropagation();
-mossadToggleTplHelp(b, document.getElementById(b.dataset.for));
+mossadToggleTplHelp(b, document.getElementById(b.dataset.for), b.dataset.tab || null);
 };
 });
 }
@@ -20130,6 +20241,14 @@ panel.innerHTML = `
                     <button class="mossad-tpl-help-btn" data-for="mossad-in-fn-tpl" title="Filename tags & live preview" style="background:#1f2937; border:1px solid #4b5563; color:#fbbf24; border-radius:4px; padding:2px 6px; cursor:pointer; font-size:10px; font-weight:700; font-family:monospace; flex:none;" data-mossad-label="tplTagsBtn">${LH('tplTagsBtn')}</button>
                     <button id="mossad-btn-reset-tpl-inline" type="button" title="Reset filename template to default for ${rootDomain}" style="background:#1f2937; border:1px solid #374151; color:#f87171; border-radius:4px; padding:2px 6px; cursor:pointer; font-size:11px; flex:none;">↺</button>
                   </div>
+                  <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                    <label title="Embed metadata (Source URL, prompt, model) into downloaded PNG / JPEG / WebP / MP4 files" style="display:flex; align-items:center; gap:4px; white-space:nowrap; cursor:pointer; font-size:11px; color:#e5e7eb;">
+                        <input id="mossad-cb-embed-meta" type="checkbox" style="accent-color:#10b981;" ${config.embedMetadataEnabled !== false ? 'checked' : ''}>
+                        <span>Metadata</span>
+                    </label>
+                    <span id="mossad-txt-meta-status" style="flex:1; min-width:0; font-size:10px; color:${config.embedMetadataEnabled !== false ? '#6ee7b7' : '#6b7280'}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${config.embedMetadataEnabled !== false ? ((isGrok || isHf) ? 'Prompt + URL' : 'Source URL') : 'off'}</span>
+                    <button class="mossad-tpl-help-btn" data-for="mossad-in-fn-tpl" data-tab="metadata" type="button" title="View metadata fields & live preview for current page" style="background:#1f2937; border:1px solid #4b5563; color:#6ee7b7; border-radius:4px; padding:2px 6px; cursor:pointer; font-size:10px; font-weight:700; flex:none;">👁 Meta</button>
+                  </div>
                   ${isHf ? `
                   <label title="Warn before generating if previous output has not been downloaded yet" style="display:flex; align-items:center; gap:5px; font-size:11px; color:#e5e7eb; cursor:pointer;"><input id="mossad-cb-hf-warn-unsaved" type="checkbox" style="accent-color:#f59e0b;" ${config.hfWarnUnsaved !== false ? 'checked' : ''}> Protect unsaved</label>
                   ` : ''}
@@ -20328,6 +20447,19 @@ showToast(`🤖 HF Автосохранение: ${selHfAutoSave.options[selHfAu
 };
 }
 panel.querySelector('#mossad-cb-fn-tpl').onchange = (e) => Settings.set('filenameTemplateEnabled', e.target.checked);
+const cbEmbedMeta = panel.querySelector('#mossad-cb-embed-meta');
+const txtMetaStatus = panel.querySelector('#mossad-txt-meta-status');
+if (cbEmbedMeta) {
+cbEmbedMeta.onchange = (e) => {
+const on = e.target.checked;
+Settings.set('embedMetadataEnabled', on);
+if (txtMetaStatus) {
+txtMetaStatus.textContent = on ? ((isGrok || isHf) ? 'Prompt + URL' : 'Source URL') : 'off';
+txtMetaStatus.style.color = on ? '#6ee7b7' : '#6b7280';
+}
+showToast(on ? '🏷 Сохранение метаданных: ВКЛ' : '🏷 Сохранение метаданных: ВЫКЛ');
+};
+}
 const fnTplInput = panel.querySelector('#mossad-in-fn-tpl');
 const btnTplF2 = panel.querySelector('#mossad-btn-tpl-f2');
 if (btnTplF2 && fnTplInput) {

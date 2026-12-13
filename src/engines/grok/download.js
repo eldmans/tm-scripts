@@ -244,6 +244,11 @@
 
             const handleBlobResponse = async (rawBlob) => {
                 try {
+                    if (typeof config !== 'undefined' && config && config.embedMetadataEnabled === false) {
+                        saveBlobToDisk(rawBlob, grokFilename, media.url, currentPostUrl, rawBlob);
+                        onDownloadFinalized();
+                        return;
+                    }
                     showToast('⏳ Запись метаданных...');
                     const enrichedBlob = await injectGrokMetadataToBlob(rawBlob, prompt, currentPostUrl, model, promptHash);
                     saveBlobToDisk(enrichedBlob, grokFilename, media.url, currentPostUrl, rawBlob);

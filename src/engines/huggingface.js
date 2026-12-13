@@ -258,6 +258,27 @@
             };
         }
 
+        function getPromptText() {
+            try {
+                const areas = Array.from(document.querySelectorAll('textarea')).filter(el => {
+                    if (!el || el.disabled || el.readOnly) return false;
+                    const r = el.getBoundingClientRect();
+                    return r.width > 40 && r.height > 18 && String(el.value || '').trim().length > 0;
+                });
+                if (!areas.length) return '';
+                const score = (el) => {
+                    const hint = `${el.placeholder || ''} ${el.getAttribute('aria-label') || ''} ${el.closest('label, .block')?.textContent?.slice(0, 80) || ''}`.toLowerCase();
+                    if (/negative/.test(hint)) return -10;
+                    if (/prompt|instruction|describe|описани|промпт/.test(hint)) return 10;
+                    return 1;
+                };
+                areas.sort((a, b) => score(b) - score(a) || String(b.value || '').length - String(a.value || '').length);
+                return String(areas[0].value || '').trim();
+            } catch (_) {
+                return '';
+            }
+        }
+
         function hasCrossOriginHfIframe() {
             if (!isTopHfHost()) return false;
             try {
@@ -1320,16 +1341,25 @@
                 setTimeout(() => pingIframeMedia(), 2800);
             }
 
-            // 4. v1.4.33: Отслеживание кликов по нативным кнопкам скачивания Gradio
+            // 4. v1.4.33 / v1.4.78: Перехват кликов по нативным кнопкам скачивания Gradio (Alt+клик — нативный обход)
             document.addEventListener('click', (e) => {
                 const target = e.target;
                 if (!target) return;
-                const dlBtn = target.closest('a[download], a.download-button, a[title*="Download" i], button[title*="Download" i], button[aria-label*="Download" i]');
-                if (dlBtn) {
+                const dlBtn = target.closest('a[download], a[data-testid="download-link"], a.download-button, a[title*="Download" i], button[title*="Download" i], button[aria-label*="Download" i]');
+                if (!dlBtn) return;
+                if (e.isTrusted && !e.altKey && !window._mossadPaused && typeof triggerDownload === 'function') {
                     const media = findMedia({ allowInput: true });
-                    if (media) {
-                        markMediaDownloaded(media);
+                    if (media && media.urls && media.urls.length) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+                        triggerDownload(true);
+                        return;
                     }
+                }
+                const media = findMedia({ allowInput: true });
+                if (media) {
+                    markMediaDownloaded(media);
                 }
             }, true);
         }
@@ -1346,6 +1376,7 @@
             id: 'huggingface',
             isSupported,
             getSpaceMetadata,
+            getPromptText,
             setSpaceAutoSave,
             findSubmitButton,
             findMedia,

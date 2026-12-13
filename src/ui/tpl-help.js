@@ -240,19 +240,22 @@
         if (!h) return;
         const wrap = h.box.querySelector('[data-th="meta-body"]');
         if (!wrap) return;
+        const liveMeta = (typeof mossadCollectDownloadMetadata === 'function') ? mossadCollectDownloadMetadata() : null;
         const mi = (h.ctx && h.ctx._metaInfo) || {
-            prompt: (h.vars && h.vars.desc) || '',
-            url: location.href,
-            model: '',
-            promptHash: '',
-            ext: (h.vars && h.vars.ext) || 'mp4',
+            prompt: (liveMeta && liveMeta.prompt) || (h.vars && h.vars.desc) || '',
+            url: (liveMeta && liveMeta.url) || location.href,
+            model: (liveMeta && liveMeta.model) || '',
+            promptHash: (liveMeta && liveMeta.promptHash) || '',
+            ext: (h.vars && h.vars.ext) || 'png',
             isGrok: rootDomain === 'grok.com',
         };
+        const metaEnabled = !(typeof config !== 'undefined' && config && config.embedMetadataEnabled === false);
         if (typeof mossadGetMetadataPreviewSpec !== 'function') {
             wrap.innerHTML = '<div style="color:#f87171;">Модуль предпросмотра метаданных не загружен.</div>';
             return;
         }
         const spec = mossadGetMetadataPreviewSpec(mi);
+        if (!metaEnabled) spec.willInject = false;
         const selContainer = h.metaContainer || spec.activeContainer || 'mp4';
 
         const statusBadge = (f) => {
@@ -415,8 +418,15 @@
     window.mossadCloseTplHelp = mossadCloseTplHelp;
 
     /** Открыть/закрыть окно «?» для поля шаблона input (btn — кнопка «?», к ней прикладывается окно). */
-    function mossadToggleTplHelp(btn, input) {
-        if (_tplHelp && _tplHelp.input === input) { mossadCloseTplHelp(false); return; }
+    function mossadToggleTplHelp(btn, input, initialTab = null) {
+        if (_tplHelp && _tplHelp.input === input) {
+            if (initialTab && _tplHelp.activeTab !== initialTab && typeof _tplHelp.setActiveTab === 'function') {
+                _tplHelp.setActiveTab(initialTab);
+                return;
+            }
+            mossadCloseTplHelp(false);
+            return;
+        }
         mossadCloseTplHelp(false);
         if (!input) return;
         const initPinned = Array.isArray(config.filenameTemplatePinned) ? [...config.filenameTemplatePinned] : [];
@@ -805,6 +815,9 @@
         _tplRenderTable();
         _tplRenderDynamic();
         _tplRenderMetadata();
+        if (initialTab === 'metadata' || initialTab === 'filename') {
+            setActiveTab(initialTab);
+        }
         mossadTplPreviewContext().then(ctx => {
             if (_tplHelp !== mine) return; // окно уже закрыто/переоткрыто
             mine.ctx = ctx;
@@ -821,7 +834,7 @@
         (root || document).querySelectorAll('.mossad-tpl-help-btn').forEach(b => {
             b.onclick = (e) => {
                 e.preventDefault(); e.stopPropagation();
-                mossadToggleTplHelp(b, document.getElementById(b.dataset.for));
+                mossadToggleTplHelp(b, document.getElementById(b.dataset.for), b.dataset.tab || null);
             };
         });
     }

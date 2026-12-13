@@ -36,6 +36,7 @@
         githubConfigPath: 'mossad-config.json',
         filenameTemplate: '',            // v1.3.53: пусто = шаблон сайта по умолчанию (getDefaultFilenameTemplate: Grok '{id8}-{domain}~{account}', прочие '{id8}-{domain}')
         filenameTemplateEnabled: true,   // использовать шаблон?
+        embedMetadataEnabled: true,      // v1.4.78: вшивать метаданные (URL, промпт, модель) при скачивании на всех сайтах
         filenameTemplatePinned: [],      // v1.4.71: закреплённые красные теги шаблона (нельзя удалить пока не снят lock)
         hfAutoSave: 'off',               // v1.3.70: HF Spaces авто-сохранение: 'off' | 'page' | 'space' | 'always'
         playlistRows: 30,                // v1.3.40: видимых строк списка при открытии / по ⤢
@@ -162,7 +163,7 @@
     const GLOBAL_DEFAULTS_GM_KEY = 'mossad_global_defaults';
     const GLOBAL_DEFAULT_KEYS = [
         'slideshowDelay', 'videoLoops', 'videoAutoAdvanceOnEnd', 'delayAfterVideo', 'slideshowDirections', 'loopFeed',
-        'downloadType', 'pdAction', 'filenameTemplateEnabled',
+        'downloadType', 'pdAction', 'filenameTemplateEnabled', 'embedMetadataEnabled',
         'stopOnTabSwitch', 'stopOnBrsrSwitch', 'playInWindowMode', 'floatOnTabSwitch', 'floatWinWidth', 'floatWinHeight', 'floatWinLeft', 'floatWinTop',
         'deleteAutoconfirm', 'deleteHoldpost', 'allowDuplicates', 'checkHistory', 'askAccountIfMissing', 'hfWarnUnsaved', 'hfDownloadInput', 'dblPosition', 'dblMarkEnabled',
         'autoFS', 'widgetZoom', 'closePanelOnOutsideClick', 'showSoundToast',
