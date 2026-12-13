@@ -551,12 +551,14 @@
                 const cbEnabled = pane.querySelector('#mossad-grok-quota-enabled');
                 const inputSep = pane.querySelector('#mossad-grok-quota-sep');
                 const selectTime = pane.querySelector('#mossad-grok-quota-timemode');
+                const selectFree = pane.querySelector('#mossad-grok-quota-freemode');
                 const cbHfEnabled = pane.querySelector('#mossad-hf-quota-enabled');
                 const cbHfApi = pane.querySelector('#mossad-hf-quota-api-fallback');
                 const cbHfI2Any = pane.querySelector('#mossad-hf-quota-i2any');
                 if (cbEnabled) config.grokQuotaEnabled = cbEnabled.checked;
                 if (inputSep) config.grokQuotaSep = inputSep.value;
                 if (selectTime) config.grokQuotaTimeMode = selectTime.value;
+                if (selectFree) config.grokQuotaFreeMode = selectFree.value;
                 if (cbHfEnabled) config.hfQuotaEnabled = cbHfEnabled.checked;
                 if (cbHfApi) config.hfQuotaApiFallback = cbHfApi.checked;
                 if (cbHfI2Any) config.hfQuotaPushToI2Any = cbHfI2Any.checked;
@@ -659,12 +661,21 @@
                     <span style="font-size:11px;color:#9ca3af;">(например: &quot; · &quot;, &quot; | &quot;, &quot; / &quot;)</span>
                 </div>
 
-                <div style="display:flex;align-items:center;gap:8px;font-size:12px;color:#d1d5db;margin-bottom:14px;">
+                <div style="display:flex;align-items:center;gap:8px;font-size:12px;color:#d1d5db;margin-bottom:10px;">
                     <span style="white-space:nowrap;">Время до сброса:</span>
                     <select id="mossad-grok-quota-timemode" style="background:#111827;border:1px solid #374151;border-radius:4px;color:#e5e7eb;padding:3px 8px;font-size:12px;">
                         <option value="auto" ${(config.grokQuotaTimeMode || 'auto') === 'auto' ? 'selected' : ''}>Авто: дни (если &gt;1 дня) или только часы (3д / 14ч)</option>
                         <option value="both" ${(config.grokQuotaTimeMode || 'auto') === 'both' ? 'selected' : ''}>Дни и часы одновременно (3д 14ч)</option>
                         <option value="hours" ${(config.grokQuotaTimeMode || 'auto') === 'hours' ? 'selected' : ''}>Всегда только в часах (72ч)</option>
+                    </select>
+                </div>
+
+                <div style="display:flex;align-items:center;gap:8px;font-size:12px;color:#d1d5db;margin-bottom:14px;" title="ПКМ по самой плашке квоты на Grok переключает ручной режим отдельно для текущего аккаунта/контейнера">
+                    <span style="white-space:nowrap;">Без тарифа (Free):</span>
+                    <select id="mossad-grok-quota-freemode" style="background:#111827;border:1px solid #374151;border-radius:4px;color:#e5e7eb;padding:3px 8px;font-size:12px;">
+                        <option value="auto" ${(config.grokQuotaFreeMode || 'auto') === 'auto' ? 'selected' : ''}>Авто: только F при 0% (если есть расход — показать %)</option>
+                        <option value="tier" ${(config.grokQuotaFreeMode || 'auto') === 'tier' ? 'selected' : ''}>Всегда только F</option>
+                        <option value="full" ${(config.grokQuotaFreeMode || 'auto') === 'full' ? 'selected' : ''}>Всегда показывать % и дни</option>
                     </select>
                 </div>
 
@@ -686,6 +697,7 @@
         const cbCompact = pane.querySelector('#mossad-grok-pills-compact');
         const inputSep = pane.querySelector('#mossad-grok-quota-sep');
         const selectTime = pane.querySelector('#mossad-grok-quota-timemode');
+        const selectFree = pane.querySelector('#mossad-grok-quota-freemode');
         const btnResetPos = pane.querySelector('#mossad-grok-quota-resetpos');
         const btnRefresh = pane.querySelector('#mossad-grok-quota-refresh');
         const previewEl = pane.querySelector('#mossad-grok-quota-preview');
@@ -763,6 +775,7 @@
             config.grokPillsCompact = cbCompact ? cbCompact.checked : false;
             config.grokQuotaSep = inputSep ? inputSep.value : ' · ';
             config.grokQuotaTimeMode = selectTime ? selectTime.value : 'auto';
+            config.grokQuotaFreeMode = selectFree ? selectFree.value : 'auto';
             config.hfQuotaEnabled = cbHfEnabled ? cbHfEnabled.checked : true;
             config.hfQuotaApiFallback = cbHfApi ? cbHfApi.checked : true;
             config.hfQuotaPushToI2Any = cbHfI2Any ? cbHfI2Any.checked : true;
@@ -777,6 +790,7 @@
         if (cbCompact) cbCompact.onchange = saveChanges;
         if (inputSep) inputSep.oninput = saveChanges;
         if (selectTime) selectTime.onchange = saveChanges;
+        if (selectFree) selectFree.onchange = saveChanges;
         if (cbHfEnabled) cbHfEnabled.onchange = saveChanges;
         if (cbHfApi) cbHfApi.onchange = saveChanges;
         if (cbHfI2Any) cbHfI2Any.onchange = saveChanges;
@@ -1325,7 +1339,7 @@
                 </div>
             </details>
             <div style="font-size:10px; color:#6b7280; margin-bottom:8px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-              <span>v${SCRIPT_VERSION} · 2026-12-06</span>
+              <span>v${SCRIPT_VERSION} · 2026-12-13</span>
               <a href="https://raw.githubusercontent.com/eldmans/tm-scripts/grok/mossad.user.js" 
                  title="Обновить скрипт в Tampermonkey" 
                  style="color:#60a5fa; text-decoration:none; font-size:13px; font-weight:bold; cursor:pointer;" data-mossad-label="updateLink">${LH('updateLink')}</a>

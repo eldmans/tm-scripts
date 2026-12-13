@@ -5,23 +5,46 @@
 - Если файл перенесён/переименован — находит его по (size_bytes + fast_hash_64k) или имени.
 - Слушает http://127.0.0.1:5998 (без внешних зависимостей, только stdlib).
 """
+import base64
 import hashlib
+import io
 import json
 import os
 import sqlite3
 import subprocess
+import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+try:
+    from PIL import Image as _PILImage
+except Exception:
+    _PILImage = None
+
+try:
+    import imagehash as _imagehash
+except Exception:
+    _imagehash = None
+
+try:
+    import cv2 as _cv2
+except Exception:
+    _cv2 = None
+
 HOST = "127.0.0.1"
 PORT = 5998
-API_VERSION = 1
+API_VERSION = 2
 FAST_HASH_BYTES = 65536
 SIZE_TOLERANCE_BYTES = 65536
 VIDEO_EXTS = {".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v"}
+PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".jfif"}
+ALL_MEDIA_EXTS = VIDEO_EXTS | PHOTO_EXTS
 DEFAULT_MEDIA_DB = Path(os.environ.get("MOSSAD_MEDIA_DB", r"C:\Library\AI_Media_Library\media_library.db"))
+CHARACTERS_TXT = Path(os.environ.get("MOSSAD_CHARACTERS_TXT", r"C:\AI\Order\characters.txt"))
 FAST_HASH_CACHE_FILE = Path(__file__).with_name("fast_hash_cache.json")
+DEEP_INDEX_DB = Path(__file__).with_name("deep_phash_index.sqlite")
 
 
 def _infer_media_type(filename_or_path: str) -> str:
@@ -358,6 +381,406 @@ def ensure_downloads_subfolder(subfolder: str) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
+def list_downloads_subfolders(prefix: str = "") -> dict:
+    """Возвращает реальные подпапки внутри папки Downloads для автодополнения и навигации."""
+    dl = get_downloads_dir()
+    if not dl.is_dir():
+        return {"ok": False, "error": "Downloads dir not found", "folders": [], "base": ""}
+
+    raw = str(prefix or "").replace("/", "\\").lstrip("\\")
+    if ":" in raw or ".." in raw.split("\\"):
+        return {"ok": False, "error": "Invalid path", "folders": [], "base": ""}
+
+    if raw.endswith("\\"):
+        base_rel = raw.rstrip("\\")
+    elif "\\" in raw:
+        base_rel = raw.rsplit("\\", 1)[0]
+    else:
+        base_rel = ""
+
+    target_dir = (dl / Path(*base_rel.split("\\"))) if base_rel else dl
+    if not target_dir.is_dir():
+        return {"ok": True, "base": base_rel, "folders": [], "downloads_dir": str(dl)}
+
+    folders: list[str] = []
+    try:
+        for entry in os.scandir(target_dir):
+            try:
+                if entry.is_dir() and not entry.name.startswith("."):
+                    rel = f"{base_rel}\\{entry.name}" if base_rel else entry.name
+                    folders.append(rel)
+            except OSError:
+                continue
+    except OSError:
+        pass
+    folders.sort(key=lambda s: s.lower())
+    return {"ok": True, "base": base_rel, "folders": folders, "downloads_dir": str(dl)}
+
+
+def get_known_tags() -> dict:
+    """Возвращает известные имена/персоны из media_library.db (persons) и C:\\AI\\Order\\characters.txt."""
+    seen: dict[str, str] = {}
+
+    def _add(name: str):
+        s = str(name or "").strip()
+        if not s:
+            return
+        key = s.lower()
+        if key not in seen:
+            seen[key] = s
+
+    conn = ADAPTER._connect()
+    if conn:
+        try:
+            for (name,) in conn.execute("SELECT name FROM persons WHERE name IS NOT NULL AND TRIM(name) != ''"):
+                _add(name)
+        except Exception:
+            pass
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    if CHARACTERS_TXT.is_file():
+        try:
+            for line in CHARACTERS_TXT.read_text(encoding="utf-8", errors="ignore").splitlines():
+                s = line.strip()
+                if s and not s.startswith("#"):
+                    _add(s)
+        except Exception:
+            pass
+
+    tags = sorted(seen.values(), key=lambda s: s.lower())
+    return {"ok": True, "tags": tags, "count": len(tags)}
+
+
+def _hex_to_u64(h: str) -> int | None:
+    s = str(h or "").strip().lower()
+    if not s or len(s) > 16:
+        return None
+    try:
+        return int(s, 16)
+    except ValueError:
+        return None
+
+
+def _hamming64(a: int, b: int) -> int:
+    return (a ^ b).bit_count()
+
+
+def _compute_image_phash_hex_from_pil(img) -> str:
+    if not _imagehash or img is None:
+        return ""
+    try:
+        if img.mode not in ("RGB", "L"):
+            img = img.convert("RGB")
+        return str(_imagehash.phash(img)).lower()
+    except Exception:
+        return ""
+
+
+def _compute_image_phash_hex_bytes(data: bytes) -> str:
+    if not _PILImage or not _imagehash or not data:
+        return ""
+    try:
+        with _PILImage.open(io.BytesIO(data)) as img:
+            return _compute_image_phash_hex_from_pil(img)
+    except Exception:
+        return ""
+
+
+def _compute_file_phash_hex(file_path: Path, media_type: str) -> str:
+    if not _imagehash:
+        return ""
+    if media_type == "photo":
+        if not _PILImage:
+            return ""
+        try:
+            with _PILImage.open(file_path) as img:
+                return _compute_image_phash_hex_from_pil(img)
+        except Exception:
+            return ""
+    if media_type == "video" and _cv2 is not None and _PILImage is not None:
+        cap = None
+        try:
+            cap = _cv2.VideoCapture(str(file_path))
+            if not cap.isOpened():
+                return ""
+            total_frames = int(cap.get(_cv2.CAP_PROP_FRAME_COUNT) or 0)
+            target_frame = max(0, int(total_frames * 0.1)) if total_frames > 10 else 0
+            if target_frame > 0:
+                cap.set(_cv2.CAP_PROP_POS_FRAMES, target_frame)
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                cap.set(_cv2.CAP_PROP_POS_FRAMES, 0)
+                ok, frame = cap.read()
+            if ok and frame is not None:
+                rgb = _cv2.cvtColor(frame, _cv2.COLOR_BGR2RGB)
+                return _compute_image_phash_hex_from_pil(_PILImage.fromarray(rgb))
+        except Exception:
+            return ""
+        finally:
+            if cap is not None:
+                try:
+                    cap.release()
+                except Exception:
+                    pass
+    return ""
+
+
+class DeepMediaIndex:
+    """Умный инкрементальный индекс по mtime+size для поиска дублей вне зависимости от метаданных (pHash)."""
+
+    def __init__(self, db_path: Path = DEEP_INDEX_DB):
+        self.db_path = db_path
+        self._lock = threading.Lock()
+        self._init_db()
+
+    def _init_db(self):
+        try:
+            conn = sqlite3.connect(str(self.db_path), timeout=5.0)
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS files (
+                    full_path TEXT PRIMARY KEY,
+                    mtime REAL NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    fast_hash TEXT NOT NULL,
+                    phash_hex TEXT NOT NULL,
+                    media_type TEXT NOT NULL
+                )
+                """
+            )
+            conn.commit()
+            conn.close()
+        except Exception:
+            pass
+
+    def sync_downloads(self, downloads_dir: Path, max_depth: int = 5) -> tuple[int, int]:
+        """Инкрементально обновляет индекс для папки Downloads по (mtime, size). Возвращает (scanned_new, total)."""
+        if not downloads_dir.is_dir():
+            return 0, 0
+        with self._lock:
+            conn = sqlite3.connect(str(self.db_path), timeout=5.0)
+            try:
+                existing: dict[str, tuple[float, int]] = {}
+                for fp, mt, sz in conn.execute("SELECT full_path, mtime, size_bytes FROM files"):
+                    existing[fp] = (float(mt), int(sz))
+
+                seen_paths: set[str] = set()
+                to_upsert: list[tuple[str, float, int, str, str, str]] = []
+                base_parts = len(downloads_dir.parts)
+
+                for root, dirs, files in os.walk(downloads_dir):
+                    if len(Path(root).parts) - base_parts >= max_depth:
+                        dirs[:] = []
+                    for fname in files:
+                        ext = os.path.splitext(fname)[1].lower()
+                        if ext not in ALL_MEDIA_EXTS:
+                            continue
+                        fp = Path(root) / fname
+                        fp_str = str(fp)
+                        seen_paths.add(fp_str)
+                        try:
+                            st = fp.stat()
+                        except OSError:
+                            continue
+                        mt = round(st.st_mtime, 2)
+                        sz = int(st.st_size)
+                        prev = existing.get(fp_str)
+                        if prev and abs(prev[0] - mt) < 0.05 and prev[1] == sz:
+                            continue
+                        mtype = "video" if ext in VIDEO_EXTS else "photo"
+                        fhash = compute_fast_hash_64k(fp).lower()
+                        ph = _compute_file_phash_hex(fp, mtype)
+                        to_upsert.append((fp_str, mt, sz, fhash, ph, mtype))
+
+                if to_upsert:
+                    conn.executemany(
+                        "INSERT OR REPLACE INTO files (full_path, mtime, size_bytes, fast_hash, phash_hex, media_type) VALUES (?,?,?,?,?,?)",
+                        to_upsert,
+                    )
+
+                stale = [p for p in existing.keys() if p not in seen_paths]
+                if stale:
+                    conn.executemany("DELETE FROM files WHERE full_path = ?", [(p,) for p in stale])
+
+                if to_upsert or stale:
+                    conn.commit()
+                total = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+                return len(to_upsert), int(total)
+            finally:
+                conn.close()
+
+    def deep_search(self, payload: dict) -> dict:
+        t0 = time.perf_counter()
+        media_type = str(payload.get("media_type") or payload.get("mediaType") or "").strip().lower()
+        max_hamming = int(payload.get("max_hamming") or 8)
+        max_hamming = max(0, min(20, max_hamming))
+
+        data_b64 = str(payload.get("data_b64") or "").strip()
+        frame_b64 = str(payload.get("frame_b64") or "").strip()
+        data_bytes = b""
+        frame_bytes = b""
+        if data_b64:
+            if "," in data_b64[:64]:
+                data_b64 = data_b64.split(",", 1)[1]
+            try:
+                data_bytes = base64.b64decode(data_b64)
+            except Exception:
+                data_bytes = b""
+        if frame_b64:
+            if "," in frame_b64[:64]:
+                frame_b64 = frame_b64.split(",", 1)[1]
+            try:
+                frame_bytes = base64.b64decode(frame_b64)
+            except Exception:
+                frame_bytes = b""
+
+        query_hashes: set[str] = set()
+        for k in ("hash", "diskHash"):
+            v = str(payload.get(k) or "").strip().lower()
+            if v:
+                query_hashes.add(v)
+        if data_bytes:
+            query_hashes.add(hashlib.sha256(data_bytes[:FAST_HASH_BYTES]).hexdigest().lower())
+            query_hashes.add(hashlib.sha256(data_bytes).hexdigest().lower())
+
+        query_phash_hex = ""
+        if frame_bytes:
+            query_phash_hex = _compute_image_phash_hex_bytes(frame_bytes)
+        elif data_bytes:
+            if media_type == "video":
+                tmp_path = None
+                try:
+                    with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as tf:
+                        tf.write(data_bytes)
+                        tmp_path = Path(tf.name)
+                    query_phash_hex = _compute_file_phash_hex(tmp_path, "video")
+                finally:
+                    if tmp_path:
+                        try:
+                            tmp_path.unlink(missing_ok=True)
+                        except Exception:
+                            pass
+            else:
+                query_phash_hex = _compute_image_phash_hex_bytes(data_bytes)
+
+        query_phash_int = _hex_to_u64(query_phash_hex)
+
+        # 1. Инкрементально обновляем индекс Downloads (по mtime+size)
+        scanned_new, dl_total = self.sync_downloads(get_downloads_dir())
+
+        matches_by_path: dict[str, dict] = {}
+        total_checked = 0
+
+        def _register(fp: str, fname: str, sz: int, match_type: str, hamming: int, source: str, date_str: str = ""):
+            p = Path(fp)
+            if not p.is_file():
+                return
+            sim = 100 if match_type == "exact" else max(0, round((1.0 - hamming / 64.0) * 100))
+            rec = {
+                "path": str(p),
+                "filename": fname or p.name,
+                "dir": str(p.parent),
+                "size": int(sz or 0),
+                "match_type": match_type,
+                "hamming": int(hamming),
+                "similarity": int(sim),
+                "source": source,
+                "date": str(date_str or ""),
+            }
+            prev = matches_by_path.get(str(p))
+            if not prev or (prev["match_type"] != "exact" and match_type == "exact") or hamming < prev["hamming"]:
+                matches_by_path[str(p)] = rec
+
+        # 2. Поиск по индексу Downloads
+        with self._lock:
+            conn = sqlite3.connect(str(self.db_path), timeout=5.0)
+            try:
+                for fp, mt, sz, fhash, ph_hex, mtype in conn.execute(
+                    "SELECT full_path, mtime, size_bytes, fast_hash, phash_hex, media_type FROM files"
+                ):
+                    if media_type and mtype and mtype != media_type:
+                        continue
+                    total_checked += 1
+                    if fhash and fhash in query_hashes:
+                        _register(fp, Path(fp).name, sz, "exact", 0, "downloads")
+                        continue
+                    if query_phash_int is not None and ph_hex:
+                        cand_int = _hex_to_u64(ph_hex)
+                        if cand_int is not None:
+                            dist = _hamming64(query_phash_int, cand_int)
+                            if dist <= max_hamming:
+                                _register(fp, Path(fp).name, sz, "visual", dist, "downloads")
+            finally:
+                conn.close()
+
+        # 3. Поиск по всей media_library.db (25k+ файлов, готовые phash / phash_video / sha256)
+        ml_conn = ADAPTER._connect()
+        if ml_conn:
+            try:
+                cols = ADAPTER._get_columns(ml_conn)
+                not_del = "AND COALESCE(is_deleted, 0) = 0" if "is_deleted" in cols else ""
+                ph_col = "phash" if "phash" in cols else "''"
+                vph_col = "phash_video" if "phash_video" in cols else "''"
+                sha_col = "sha256" if "sha256" in cols else "''"
+                sz_col = "size_bytes" if "size_bytes" in cols else "0"
+                dt_col = "created_at" if "created_at" in cols else "''"
+                sql = f"SELECT full_path, filename, {sz_col}, {sha_col}, {ph_col}, {vph_col}, {dt_col} FROM media_files WHERE 1=1 {not_del}"
+                for fp, fname, sz, sha, ph, vph, dt in ml_conn.execute(sql):
+                    if media_type and _infer_media_type(fname or fp) != media_type:
+                        continue
+                    total_checked += 1
+                    sha_l = str(sha or "").lower()
+                    if sha_l and sha_l in query_hashes:
+                        _register(fp, fname, sz, "exact", 0, "media_library", dt)
+                        continue
+                    if query_phash_int is not None:
+                        cand_hex = (vph if _infer_media_type(fname or fp) == "video" else ph) or ph or vph
+                        cand_int = _hex_to_u64(cand_hex)
+                        if cand_int is not None:
+                            dist = _hamming64(query_phash_int, cand_int)
+                            if dist <= max_hamming:
+                                _register(fp, fname, sz, "visual", dist, "media_library", dt)
+            except Exception:
+                pass
+            finally:
+                try:
+                    ml_conn.close()
+                except Exception:
+                    pass
+
+        # Также проверим fast_hash_64k индекс адаптера
+        if query_hashes:
+            with ADAPTER._lock:
+                for h in query_hashes:
+                    hit = ADAPTER._hash_index.get(h)
+                    if hit and (not media_type or _infer_media_type(hit["filename"]) == media_type):
+                        _register(hit["full_path"], hit["filename"], hit.get("size_bytes") or 0, "exact", 0, "media_library", hit.get("date") or "")
+
+        results = sorted(
+            matches_by_path.values(),
+            key=lambda r: (0 if r["match_type"] == "exact" else 1, r["hamming"], r["path"].lower()),
+        )[:8]
+        elapsed_ms = int((time.perf_counter() - t0) * 1000)
+        return {
+            "ok": True,
+            "version": API_VERSION,
+            "found": len(results) > 0,
+            "matches": results,
+            "query_phash": query_phash_hex,
+            "scanned_new": scanned_new,
+            "downloads_indexed": dl_total,
+            "total_checked": total_checked,
+            "elapsed_ms": elapsed_ms,
+        }
+
+
+DEEP_INDEX = DeepMediaIndex()
+
+
 def reveal_in_explorer(payload: dict) -> dict:
     source, rec, _ = resolve_media_record(payload)
     if rec and rec.get("full_path"):
@@ -409,7 +832,10 @@ class RevealHandler(BaseHTTPRequestHandler):
                 "version": API_VERSION,
                 "service": "mossad-reveal",
                 "db_available": ADAPTER.is_available(),
+                "deep_check_available": bool(_PILImage and _imagehash),
             })
+        elif self.path == "/api/known_tags":
+            self._send_json(200, get_known_tags())
         else:
             self._send_json(404, {"ok": False, "error": "not_found"})
 
@@ -431,6 +857,12 @@ class RevealHandler(BaseHTTPRequestHandler):
             elif self.path == "/api/ensure_folder":
                 res = ensure_downloads_subfolder(payload.get("subfolder") or "")
                 self._send_json(200 if res.get("ok") else 400, res)
+            elif self.path == "/api/list_folders":
+                res = list_downloads_subfolders(payload.get("prefix") or "")
+                self._send_json(200 if res.get("ok") else 400, res)
+            elif self.path == "/api/deep_check":
+                res = DEEP_INDEX.deep_search(payload)
+                self._send_json(200, res)
             elif self.path == "/api/check_media":
                 source, rec, deleted_on_disk = resolve_media_record(payload)
                 self._send_json(200, {

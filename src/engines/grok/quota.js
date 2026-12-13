@@ -373,6 +373,43 @@
         return totalHours + 'ч';
     }
 
+    const GROK_QUOTA_OVERRIDE_LS_KEY = 'mossad_grok_quota_override';
+
+    function _getGrokQuotaContainerOverride() {
+        try {
+            const v = localStorage.getItem(GROK_QUOTA_OVERRIDE_LS_KEY);
+            return (v === 'full' || v === 'tier') ? v : '';
+        } catch (e) {
+            return '';
+        }
+    }
+
+    function _setGrokQuotaContainerOverride(val) {
+        try {
+            if (!val) localStorage.removeItem(GROK_QUOTA_OVERRIDE_LS_KEY);
+            else localStorage.setItem(GROK_QUOTA_OVERRIDE_LS_KEY, val);
+        } catch (e) {}
+    }
+
+    function _grokHasActiveQuota(cachedUsage) {
+        if (!cachedUsage || typeof cachedUsage !== 'object') return false;
+        if (typeof cachedUsage.usagePercent === 'number' && cachedUsage.usagePercent > 0) return true;
+        if (Array.isArray(cachedUsage.productUsage) && cachedUsage.productUsage.some(p => p && p.usagePercent > 0)) return true;
+        return false;
+    }
+
+    function _grokShouldShowOnlyTier(cachedUsage, cfg, tierId) {
+        const ov = _getGrokQuotaContainerOverride();
+        if (ov === 'full') return false;
+        if (ov === 'tier') return true;
+        const mode = (cfg && cfg.grokQuotaFreeMode) || 'auto';
+        if (mode === 'full') return false;
+        const isFreeLike = (tierId === 'free' || tierId === 'guest');
+        if (mode === 'tier') return isFreeLike;
+        // auto: на Free/Guest без активного расхода лимита достаточно одной буквы F
+        return isFreeLike && !_grokHasActiveQuota(cachedUsage);
+    }
+
     function buildGrokQuotaText(cachedUsage, cfg) {
         const sep = (cfg && cfg.grokQuotaSep != null) ? cfg.grokQuotaSep : ' · ';
         const mode = (cfg && cfg.grokQuotaTimeMode) || 'auto';
@@ -380,6 +417,9 @@
         const pctStr = getGrokUsagePercentStr(cachedUsage);
         const tierId = detectGrokSubscription(cachedUsage);
         const tierLetter = getGrokTierLetter(tierId);
+        if (_grokShouldShowOnlyTier(cachedUsage, cfg, tierId)) {
+            return tierLetter;
+        }
         const resetIso = cachedUsage?.currentPeriod?.end;
         const timeStr = formatGrokResetTime(resetIso, mode);
 
@@ -391,6 +431,12 @@
 
     function renderGrokQuotaHtml(cachedUsage, cfg) {
         const isCompact = !!(cfg && cfg.grokPillsCompact);
+        const tierId = detectGrokSubscription(cachedUsage);
+        const tierLetter = getGrokTierLetter(tierId);
+        const tierColor = getGrokTierColor(tierId);
+        if (_grokShouldShowOnlyTier(cachedUsage, cfg, tierId)) {
+            return `<span style="color:${tierColor};font-weight:700;">${_grokEsc(tierLetter)}</span>`;
+        }
         const pctStr = getGrokUsagePercentStr(cachedUsage);
         const pctColor = getGrokQuotaPctColor(cachedUsage);
 
@@ -400,9 +446,6 @@
 
         const sep = (cfg && cfg.grokQuotaSep != null) ? cfg.grokQuotaSep : ' · ';
         const mode = (cfg && cfg.grokQuotaTimeMode) || 'auto';
-        const tierId = detectGrokSubscription(cachedUsage);
-        const tierLetter = getGrokTierLetter(tierId);
-        const tierColor = getGrokTierColor(tierId);
         const resetIso = cachedUsage?.currentPeriod?.end;
         const timeStr = formatGrokResetTime(resetIso, mode);
 
@@ -665,6 +708,18 @@
                     });
                 }
             });
+            _grokQuotaPillEl.addEventListener('contextmenu', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const cur = _getGrokQuotaContainerOverride();
+                const next = cur === '' ? 'full' : (cur === 'full' ? 'tier' : '');
+                _setGrokQuotaContainerOverride(next);
+                updateGrokQuotaPill();
+                const msg = next === 'full'
+                    ? '📊 Этот аккаунт: всегда показывать % и дни'
+                    : (next === 'tier' ? '📊 Этот аккаунт: только буква тарифа' : '📊 Этот аккаунт: авто-режим квоты');
+                showToast(msg);
+            });
             // Вставляем плашку квоты первой в контейнере (слева)
             if (wrap.firstChild) {
                 wrap.insertBefore(_grokQuotaPillEl, wrap.firstChild);
@@ -691,7 +746,9 @@
             tooltip += `\nСброс через: ${timeStr} (${new Date(resetIso).toLocaleString()})`;
         }
         tooltip += `\nТариф: ${tierId === 'super' ? 'SuperGrok' : tierId === 'premium' ? 'Premium' : 'Free'} (${tierLetter})`;
-        tooltip += `\n(Клик — обновить, двойной клик — компактный вид, зажатие — переместить)`;
+        const ov = _getGrokQuotaContainerOverride();
+        if (ov) tooltip += `\nРежим аккаунта: ${ov === 'full' ? 'полный (вручную)' : 'только тариф (вручную)'}`;
+        tooltip += `\n(ЛКМ — обновить · ПКМ — режим аккаунта · 2×ЛКМ — компакт · тянуть — перенос)`;
         _grokQuotaPillEl.title = tooltip;
 
         _checkGrokPillsWrapVisibility();

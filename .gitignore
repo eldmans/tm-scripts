@@ -11,3 +11,4 @@ Thumbs.db
 temp_syntax_check.html
 tools/*inbox*
 tools/wake_signal.txt
+tools/deep_phash_index.sqlite

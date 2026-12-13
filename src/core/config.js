@@ -62,7 +62,9 @@
         grokPillsCompact: false,           // v1.3.91: компактный вид плашек (по dblclick: только % и только номер)
         grokQuotaSep: ' · ',               // v1.3.87: разделитель между частями плашки
         grokQuotaTimeMode: 'auto',         // v1.3.87: время до сброса: 'auto' | 'both' | 'hours'
+        grokQuotaFreeMode: 'auto',         // v1.4.76: отображение на Free-тарифе: 'auto' (только F при 0%) | 'full' | 'tier'
         grokQuotaPos: null,                // v1.3.87: позиция плашки { left, top } (null = по центру вверху)
+        watchTagMatchAny: false,           // v1.4.76: поиск в поповере папок/тегов: false = с начала, true = в любой части
         grokCollapsePromptOnNav: true,     // v1.3.89: сворачивать поле промпта при любом листании слайдов
         grokHistoryDwellSec: 5,            // v1.3.89: секунд на слайде для сохранения в историю
         pinterestJumpKeys: 'focus',        // v1.3.59 / v1.4.14: похожий пин по клавише (по умолчанию 'focus')
@@ -166,7 +168,7 @@
         'autoFS', 'widgetZoom', 'closePanelOnOutsideClick', 'showSoundToast',
         'playlistRows', 'playlistWidth', 'collectWatchSec',
         'grokQuotaEnabled', 'hfQuotaEnabled', 'hfQuotaDisplayMode', 'hfQuotaBillingIntervalSec', 'hfQuotaApiFallback', 'hfQuotaPushToI2Any',
-        'grokHistPillEnabled', 'grokPillsCompact', 'grokQuotaSep', 'grokQuotaTimeMode',
+        'grokHistPillEnabled', 'grokPillsCompact', 'grokQuotaSep', 'grokQuotaTimeMode', 'grokQuotaFreeMode', 'watchTagMatchAny',
         'grokCollapsePromptOnNav', 'grokHistoryDwellSec', 'grokLibraryFilter',
         'pinterestMode', 'pinterestFilterType', 'pinterestPhotoPercent', 'pinterestMaxVideoDuration', 'pinterestAutoFS', 'pinterestJumpKeys',
         'relatedNavPreset', 'relatedNavArrows',
