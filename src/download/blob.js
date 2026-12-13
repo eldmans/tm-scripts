@@ -27,9 +27,16 @@
         let name = String(filename || 'file');
         const sessTag = mossadRenderSessionTag(typeof window._mossadSessionTag === 'string' ? window._mossadSessionTag : '');
         if (sessTag) {
-            const safeTag = sessTag.replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim();
+            const tagSep = ((typeof mossadTplSep === 'function') ? mossadTplSep() : '~') || '~';
+            const escSep = tagSep.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const safeTag = sessTag
+                .replace(/[\\/:*?"<>|]/g, tagSep)
+                .replace(/[\s_~]+/g, tagSep)
+                .replace(new RegExp(`(?:${escSep}){2,}`, 'g'), tagSep)
+                .replace(new RegExp(`^(?:${escSep})+|(?:${escSep})+$`, 'g'), '')
+                .trim();
             if (safeTag) {
-                name = `${safeTag}_${name}`;
+                name = `${safeTag}${tagSep}${name}`;
             }
         }
         const sessSub = (typeof window._mossadSessionSubfolder === 'string') ? window._mossadSessionSubfolder.trim() : '';

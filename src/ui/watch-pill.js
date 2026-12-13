@@ -25,6 +25,41 @@
         function _wpNormWinFolder(v) {
             return String(v || '').replace(/\//g, '\\').replace(/\\{2,}/g, '\\');
         }
+        function _wpGetTagSep() {
+            const raw = (typeof mossadTplSep === 'function') ? mossadTplSep() : '~';
+            return (raw && String(raw).length) ? String(raw) : '~';
+        }
+        function _wpEscapeRe(s) {
+            return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        }
+        function _wpNormTagInput(raw, keepTrailing = true) {
+            const sep = _wpGetTagSep();
+            const escSep = _wpEscapeRe(sep);
+            // Пробел, _, ~ и сам sep — все становятся единым разделителем sep
+            let s = String(raw || '').replace(/[\s_~]+/g, sep);
+            if (sep !== '~' && sep !== '_' && sep !== ' ') {
+                s = s.replace(new RegExp(`(?:${escSep})+`, 'g'), sep);
+            } else {
+                s = s.replace(new RegExp(`(?:${escSep}){2,}`, 'g'), sep);
+            }
+            // Никогда не ставим разделитель перед первым тегом
+            s = s.replace(new RegExp(`^(?:${escSep})+`), '');
+            if (!keepTrailing) {
+                s = s.replace(new RegExp(`(?:${escSep})+$`), '');
+            }
+            return s;
+        }
+        function _wpSplitActiveTag(raw) {
+            const sep = _wpGetTagSep();
+            const norm = _wpNormTagInput(raw, true);
+            const idx = norm.lastIndexOf(sep);
+            if (idx === -1) return { prefix: '', query: norm, sep };
+            return {
+                prefix: norm.slice(0, idx + sep.length),
+                query: norm.slice(idx + sep.length),
+                sep
+            };
+        }
 
         let _lastHref = '';
         let _lastMediaUrl = '';
@@ -1049,12 +1084,16 @@
                 const saveVal = () => {
                     const v = inp.value.trim();
                     if (!isFolder) {
-                        window._mossadSessionTag = v;
-                        if (v) recordGlobalItem('tag', v);
+                        const normTags = _wpNormTagInput(v, false);
+                        const sep = _wpGetTagSep();
+                        window._mossadSessionTag = normTags;
+                        if (normTags) {
+                            normTags.split(sep).map(t => t.trim()).filter(Boolean).forEach(t => recordGlobalItem('tag', t));
+                        }
                         _editPopoverEl.style.display = 'none';
                         _editMode = null;
                         syncSessionButtons();
-                        showToast(v ? `🏷 Тег вкладки: ${v}` : '🏷 Тег вкладки сброшен');
+                        showToast(normTags ? `🏷 Тег вкладки: ${normTags}` : '🏷 Тег вкладки сброшен');
                         return;
                     }
                     if (!v) {
@@ -1170,7 +1209,7 @@
                 const renderHistoryList = () => {
                     listBox.innerHTML = '';
                     visibleRows = [];
-                    const rawQ = inp.value;
+                    const rawQ = isFolder ? inp.value : _wpSplitActiveTag(inp.value).query;
                     const matchAny = !!(typeof config !== 'undefined' && config && config.watchTagMatchAny);
                     const pinnedArr = loadPinnedList(mode);
                     const pinnedSetLower = new Set(pinnedArr.map(x => x.toLowerCase()));
@@ -1266,6 +1305,24 @@
                             actions.appendChild(diveBtn);
                         }
 
+                        // Для тегов: кнопка «+» (добавить тег + разделитель и продолжить ввод следующего)
+                        if (!isFolder) {
+                            const addNextBtn = document.createElement('button');
+                            addNextBtn.type = 'button';
+                            addNextBtn.textContent = '+';
+                            addNextBtn.title = `Вставить и продолжить ввод следующего тега через "${_wpGetTagSep()}" (Tab)`;
+                            addNextBtn.style.cssText = 'background:transparent; border:none; color:#34d399; cursor:pointer; font-size:12px; font-weight:700; padding:0 3px; line-height:1; opacity:0.8;';
+                            addNextBtn.onclick = (ev) => {
+                                ev.stopPropagation();
+                                const { prefix, sep } = _wpSplitActiveTag(inp.value);
+                                inp.value = prefix + item.val + sep;
+                                inp.focus();
+                                activeIdx = -1;
+                                renderHistoryList();
+                            };
+                            actions.appendChild(addNextBtn);
+                        }
+
                         // Кнопка закрепления (слева от крестика)
                         const pinBtn = document.createElement('button');
                         pinBtn.type = 'button';
@@ -1296,7 +1353,15 @@
                             actions.appendChild(del);
                         }
 
-                        r.onclick = () => { inp.value = item.val; saveVal(); };
+                        r.onclick = () => {
+                            if (isFolder) {
+                                inp.value = item.val;
+                            } else {
+                                const { prefix } = _wpSplitActiveTag(inp.value);
+                                inp.value = prefix + item.val;
+                            }
+                            saveVal();
+                        };
                         r.appendChild(lbl);
                         r.appendChild(actions);
                         listBox.appendChild(r);
@@ -1332,6 +1397,14 @@
                         const pos = inp.selectionStart;
                         inp.value = _wpNormWinFolder(inp.value);
                         try { if (pos != null) inp.setSelectionRange(pos, pos); } catch (_) {}
+                    } else if (!isFolder) {
+                        const norm = _wpNormTagInput(inp.value, true);
+                        if (norm !== inp.value) {
+                            const pos = inp.selectionStart;
+                            const diff = inp.value.length - norm.length;
+                            inp.value = norm;
+                            try { if (pos != null) inp.setSelectionRange(Math.max(0, pos - diff), Math.max(0, pos - diff)); } catch (_) {}
+                        }
                     }
                     activeIdx = -1;
                     renderHistoryList();
@@ -1357,19 +1430,31 @@
                         ke.preventDefault();
                         activeIdx = activeIdx <= 0 ? (visibleRows.length - 1) : (activeIdx - 1);
                         highlightActive();
-                    } else if (ke.key === 'Tab' && isFolder && activeIdx >= 0 && visibleRows[activeIdx]) {
+                    } else if (ke.key === 'Tab' && activeIdx >= 0 && visibleRows[activeIdx]) {
                         ke.preventDefault();
-                        inp.value = visibleRows[activeIdx].val + '\\';
-                        activeIdx = -1;
-                        fetchDiskFoldersFromBridge(inp.value, (folders) => {
-                            currentDiskFolders = folders;
+                        if (isFolder) {
+                            inp.value = visibleRows[activeIdx].val + '\\';
+                            activeIdx = -1;
+                            fetchDiskFoldersFromBridge(inp.value, (folders) => {
+                                currentDiskFolders = folders;
+                                renderHistoryList();
+                            });
                             renderHistoryList();
-                        });
-                        renderHistoryList();
+                        } else {
+                            const { prefix, sep } = _wpSplitActiveTag(inp.value);
+                            inp.value = prefix + visibleRows[activeIdx].val + sep;
+                            activeIdx = -1;
+                            renderHistoryList();
+                        }
                     } else if (ke.key === 'Enter') {
                         ke.preventDefault();
                         if (activeIdx >= 0 && visibleRows[activeIdx]) {
-                            inp.value = visibleRows[activeIdx].val;
+                            if (isFolder) {
+                                inp.value = visibleRows[activeIdx].val;
+                            } else {
+                                const { prefix } = _wpSplitActiveTag(inp.value);
+                                inp.value = prefix + visibleRows[activeIdx].val;
+                            }
                         }
                         saveVal();
                     } else if (ke.key === 'Escape') {
