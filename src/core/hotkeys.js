@@ -555,13 +555,6 @@
         }
     }, true);
 
-    let _grokHomeWarnActive = false;
-    let _grokHomeWarnTimer = null;
-    let _grokArrowUpWarnActive = false;
-    let _grokArrowUpWarnTimer = null;
-    let _grokArrowDownWarnActive = false;
-    let _grokArrowDownWarnTimer = null;
-
     /** v1.3.69 / v1.4.2: стрелка ↑/↓ в контроле длительности/соотношения композера Grok — хоткеи MOSSAD её не трогают. */
     function _mossadGrokCtlArrow(e) {
         if (e.__mossadGrokCtlArrow) return true;
@@ -589,72 +582,13 @@
         if (_mossadGrokCtlArrow(e)) return; // v1.3.69 / v1.4.2: ↑/↓ в длительности/соотношении композера Grok
 
         const activeEl = document.activeElement;
+        if (activeEl && activeEl.closest && activeEl.closest('#mossad-watch-pill')) return;
         const isEditing = isEditableElement(activeEl);
-        const isPrompt = rootDomain === 'grok.com' && (isEditing || (typeof grokIsPromptInput === 'function' && grokIsPromptInput(activeEl)));
 
-        // v1.4.2: Стрелки ↑/↓ в текстовом поле промпта Grok:
-        // Если курсор в самом начале и нажали ↑ -> предупреждение -> повторное нажатие в течение 5 сек перелистывает слайд назад
-        // Если курсор в самом конце и нажали ↓ -> предупреждение -> повторное нажатие в течение 5 сек перелистывает слайд вперёд
-        if (isPrompt && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
-            if (e.key === 'ArrowUp') {
-                if (isCaretAtStart(activeEl)) {
-                    if (!_grokArrowUpWarnActive) {
-                        _grokArrowUpWarnActive = true;
-                        showToast('⚠️ Повторное нажатие ↑ перелистнёт слайд назад', false, 5000);
-                        if (_grokArrowUpWarnTimer) clearTimeout(_grokArrowUpWarnTimer);
-                        _grokArrowUpWarnTimer = setTimeout(() => { _grokArrowUpWarnActive = false; }, 5000);
-                        return;
-                    } else {
-                        _grokArrowUpWarnActive = false;
-                        if (_grokArrowUpWarnTimer) { clearTimeout(_grokArrowUpWarnTimer); _grokArrowUpWarnTimer = null; }
-                        hideToast();
-                        if (activeEl && typeof activeEl.blur === 'function') activeEl.blur();
-                        e.preventDefault();
-                        e.stopImmediatePropagation();
-                        cancelSlideTimers();
-                        playerStepSlide('prev');
-                        return;
-                    }
-                } else {
-                    _grokArrowUpWarnActive = false;
-                    return;
-                }
-            } else if (e.key === 'ArrowDown') {
-                if (isCaretAtEnd(activeEl)) {
-                    if (!_grokArrowDownWarnActive) {
-                        _grokArrowDownWarnActive = true;
-                        showToast('⚠️ Повторное нажатие ↓ перелистнёт слайд вперёд', false, 5000);
-                        if (_grokArrowDownWarnTimer) clearTimeout(_grokArrowDownWarnTimer);
-                        _grokArrowDownWarnTimer = setTimeout(() => { _grokArrowDownWarnActive = false; }, 5000);
-                        return;
-                    } else {
-                        _grokArrowDownWarnActive = false;
-                        if (_grokArrowDownWarnTimer) { clearTimeout(_grokArrowDownWarnTimer); _grokArrowDownWarnTimer = null; }
-                        hideToast();
-                        if (activeEl && typeof activeEl.blur === 'function') activeEl.blur();
-                        e.preventDefault();
-                        e.stopImmediatePropagation();
-                        cancelSlideTimers();
-                        playerStepSlide('next');
-                        return;
-                    }
-                } else {
-                    _grokArrowDownWarnActive = false;
-                    return;
-                }
-            }
-        }
-
-        // Сброс предупреждений при нажатии любой другой клавиши (игнорируя Shift, Control, Alt, Meta)
-        const isModKey = ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key);
-        const isHomeHkKey = !!(config.hk && config.hk.history && config.hk.history.key && hotkeyMatches(e, config.hk.history));
-        if (!isModKey && e.key !== 'ArrowUp' && e.key !== 'ArrowDown' && e.key !== 'Home' && !isHomeHkKey) {
-            if (_grokArrowUpWarnActive || _grokArrowDownWarnActive || _grokHomeWarnActive) {
-                _grokArrowUpWarnActive = false;
-                _grokArrowDownWarnActive = false;
-                _grokHomeWarnActive = false;
-                hideToast();
-            }
+        // v1.4.81: Внутри любых полей ввода/промпта стрелки (↑↓←→) и Home/End всегда работают строго как нативная навигация курсора
+        if (isEditing && !e.ctrlKey && !e.altKey && !e.metaKey &&
+            (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End')) {
+            return;
         }
 
         if (isEditing && !mossadPromptHotkeyPass(e)) return;
@@ -799,57 +733,12 @@
         if (rootDomain === 'grok.com' && config.hk && config.hk.grokCycle && hotkeyMatches(e, config.hk.grokCycle)) return;
         const isHistoryHk = !!(config.hk && config.hk.history && config.hk.history.key && hotkeyMatches(e, config.hk.history));
         if (isHistoryHk) {
-            if (isEditing && activeEl && activeEl.closest && activeEl.closest('#mossad-hk-modal, #mossad-todo-modal')) return;
+            if (activeEl && activeEl.closest && activeEl.closest('#mossad-hk-modal, #mossad-todo-modal, #mossad-watch-pill')) return;
             const isPrompt = (rootDomain === 'grok.com' && typeof grokIsPromptInput === 'function' && grokIsPromptInput(activeEl)) || isEditableElement(activeEl);
-            if (isPrompt) {
-                if (activeEl && activeEl.tagName === 'SELECT') return;
-                const textVal = ((activeEl.value !== undefined) ? String(activeEl.value) : (activeEl.textContent || '')).trim();
-                // Если поле полностью пустое — сразу срабатывает переход/сохранение домашней страницы
-                if (textVal.length === 0) {
-                    hideToast();
-                    _grokHomeWarnActive = false;
-                    if (_grokHomeWarnTimer) { clearTimeout(_grokHomeWarnTimer); _grokHomeWarnTimer = null; }
-                    e.preventDefault();
-                    e.stopImmediatePropagation();
-                    if (typeof mossadNavigateHome === 'function') mossadNavigateHome();
-                    return;
-                }
-
-                // Поле НЕ пустое:
-                // Если это обычный Home без модификаторов и каретка не в самом начале — оставляем нативное перемещение каретки
-                const isPlainHome = (e.key === 'Home' || e.code === 'Home') && !e.ctrlKey && !e.altKey && !e.metaKey;
-                if (isPlainHome && !isCaretAtStart(activeEl)) {
-                    _grokHomeWarnActive = false;
-                    return;
-                }
-
-                // Каретка в начале непустого поля (или назначен не-Home хоткей) — подтверждение повторным нажатием в течение 5 сек
-                if (!_grokHomeWarnActive) {
-                    _grokHomeWarnActive = true;
-                    const hkLabel = (typeof formatHotkey === 'function' && config.hk && config.hk.history) ? formatHotkey(config.hk.history) : 'Home';
-                    const hasHome = typeof mossadGetSiteHome === 'function' && !!mossadGetSiteHome();
-                    const warnMsg = hasHome
-                        ? `⚠️ Повторное нажатие ${hkLabel} в течение 5 сек перейдёт на домашнюю страницу`
-                        : `⚠️ Повторное нажатие ${hkLabel} в течение 5 сек сохранит страницу как домашнюю`;
-                    showToast(warnMsg, false, 5000);
-                    if (_grokHomeWarnTimer) clearTimeout(_grokHomeWarnTimer);
-                    _grokHomeWarnTimer = setTimeout(() => {
-                        _grokHomeWarnActive = false;
-                    }, 5000);
-                    return;
-                } else {
-                    _grokHomeWarnActive = false;
-                    if (_grokHomeWarnTimer) { clearTimeout(_grokHomeWarnTimer); _grokHomeWarnTimer = null; }
-                    hideToast();
-                    e.preventDefault();
-                    e.stopImmediatePropagation();
-                    if (typeof mossadNavigateHome === 'function') mossadNavigateHome();
-                    return;
-                }
-            }
+            // v1.4.81: Внутри полей ввода / промпта Home всегда работает строго нативно, без переходов на домашнюю
+            if (isPrompt) return;
 
             hideToast();
-            _grokHomeWarnActive = false;
             e.preventDefault();
             e.stopImmediatePropagation();
             if (typeof mossadNavigateHome === 'function') mossadNavigateHome();

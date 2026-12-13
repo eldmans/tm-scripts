@@ -849,21 +849,32 @@
             _editPopoverEl = document.createElement('div');
             _editPopoverEl.style.cssText = [
                 'display:none',
+                'flex-direction:column',
                 'position:absolute',
                 'top:calc(100% + 6px)',
                 'right:0',
-                'min-width:240px',
-                'max-width:340px',
+                'width:280px',
+                'height:290px',
+                'min-width:230px',
+                'min-height:140px',
+                'max-width:92vw',
+                'max-height:80vh',
                 'background:rgba(15,23,42,0.97)',
                 'border:1px solid rgba(56,189,248,0.45)',
                 'border-radius:8px',
-                'padding:8px 10px',
+                'padding:8px 10px 22px 10px',
                 'box-shadow:0 10px 25px rgba(0,0,0,0.65)',
                 'z-index:2147483647',
                 'color:#e5e7eb',
-                'font-size:11px'
+                'font-size:11px',
+                'box-sizing:border-box',
+                'overflow:hidden'
             ].join(';');
             _editPopoverEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+            // Изолируем ввод в поповере от глобальных хоткеев сайта и MOSSAD (в т.ч. Space и стрелок)
+            _editPopoverEl.addEventListener('keydown', (e) => { e.stopPropagation(); }, false);
+            _editPopoverEl.addEventListener('keyup', (e) => { e.stopPropagation(); }, false);
+            _editPopoverEl.addEventListener('keypress', (e) => { e.stopPropagation(); }, false);
 
             const GM_HIST_KEYS = {
                 folder: 'mossad_global_subfolder_history_v1',
@@ -1036,7 +1047,7 @@
             };
 
             const openEditPopover = async (mode) => {
-                if (_editMode === mode && _editPopoverEl.style.display === 'block') {
+                if (_editMode === mode && _editPopoverEl.style.display === 'flex') {
                     _editPopoverEl.style.display = 'none';
                     _editMode = null;
                     return;
@@ -1186,9 +1197,9 @@
                 _editPopoverEl.appendChild(headerRow);
                 _editPopoverEl.appendChild(row);
 
-                // Список: Закреплённые (в порядке закрепления) -> разделитель -> Остальные (алфавитно, с живой фильтрацией)
+                // Список: Закреплённые (в порядке закрепления) -> разделитель -> Недавние из истории (по lastUsed DESC) -> Остальные (алфавитно)
                 const listBox = document.createElement('div');
-                listBox.style.cssText = 'margin-top:6px; max-height:220px; overflow-y:auto; display:flex; flex-direction:column; gap:2px;';
+                listBox.style.cssText = 'margin-top:6px; flex:1 1 auto; min-height:60px; overflow-y:auto; display:flex; flex-direction:column; gap:2px;';
 
                 let knownTags = isFolder ? [] : loadCachedKnownTags();
                 let currentDiskFolders = [];
@@ -1225,12 +1236,14 @@
                             return { val, count: h ? h.count : 0, isHistory: Boolean(h), isDisk: false, isPinned: true };
                         });
 
-                    // 2. Остальные (история + дисковые подпапки / известные имена), дедуплицированные и по алфавиту
+                    // 2. Остальные (история + дисковые подпапки / известные имена):
+                    // Сначала использованные из истории — строго по последнему использованию (самые свежие вверху!),
+                    // затем неиспользованные дисковые папки / известные имена — по алфавиту.
                     const restMap = new Map();
                     historyArr.forEach(it => {
                         const k = it.val.toLowerCase();
                         if (!pinnedSetLower.has(k)) {
-                            restMap.set(k, { val: it.val, count: it.count || 1, isHistory: true, isDisk: false, isPinned: false });
+                            restMap.set(k, { val: it.val, count: it.count || 1, lastUsed: Number(it.lastUsed) || 0, isHistory: true, isDisk: false, isPinned: false });
                         }
                     });
                     if (isFolder) {
@@ -1241,7 +1254,7 @@
                             if (restMap.has(k)) {
                                 restMap.get(k).isDisk = true;
                             } else {
-                                restMap.set(k, { val: normF, count: 0, isHistory: false, isDisk: true, isPinned: false });
+                                restMap.set(k, { val: normF, count: 0, lastUsed: 0, isHistory: false, isDisk: true, isPinned: false });
                             }
                         });
                     } else {
@@ -1249,14 +1262,21 @@
                             const k = tVal.toLowerCase();
                             if (!tVal || pinnedSetLower.has(k)) return;
                             if (!restMap.has(k)) {
-                                restMap.set(k, { val: tVal, count: 0, isHistory: false, isDisk: false, isKnown: true, isPinned: false });
+                                restMap.set(k, { val: tVal, count: 0, lastUsed: 0, isHistory: false, isDisk: false, isKnown: true, isPinned: false });
                             }
                         });
                     }
 
                     const restItems = Array.from(restMap.values())
                         .filter(it => _itemMatchesQuery(it.val, rawQ, matchAny, isFolder))
-                        .sort((a, b) => a.val.localeCompare(b.val, undefined, { sensitivity: 'base', numeric: true }));
+                        .sort((a, b) => {
+                            if (a.isHistory !== b.isHistory) return a.isHistory ? -1 : 1;
+                            if (a.isHistory && b.isHistory) {
+                                const diff = (b.lastUsed || 0) - (a.lastUsed || 0);
+                                if (diff !== 0) return diff;
+                            }
+                            return a.val.localeCompare(b.val, undefined, { sensitivity: 'base', numeric: true });
+                        });
 
                     if (!pinnedItems.length && !restItems.length) {
                         listBox.style.display = 'none';
@@ -1420,18 +1440,22 @@
                 };
 
                 inp.onkeydown = (ke) => {
+                    ke.stopPropagation();
                     if (ke.key === 'ArrowDown') {
                         if (!visibleRows.length) return;
                         ke.preventDefault();
+                        ke.stopImmediatePropagation();
                         activeIdx = (activeIdx + 1) % visibleRows.length;
                         highlightActive();
                     } else if (ke.key === 'ArrowUp') {
                         if (!visibleRows.length) return;
                         ke.preventDefault();
+                        ke.stopImmediatePropagation();
                         activeIdx = activeIdx <= 0 ? (visibleRows.length - 1) : (activeIdx - 1);
                         highlightActive();
                     } else if (ke.key === 'Tab' && activeIdx >= 0 && visibleRows[activeIdx]) {
                         ke.preventDefault();
+                        ke.stopImmediatePropagation();
                         if (isFolder) {
                             inp.value = visibleRows[activeIdx].val + '\\';
                             activeIdx = -1;
@@ -1448,6 +1472,7 @@
                         }
                     } else if (ke.key === 'Enter') {
                         ke.preventDefault();
+                        ke.stopImmediatePropagation();
                         if (activeIdx >= 0 && visibleRows[activeIdx]) {
                             if (isFolder) {
                                 inp.value = visibleRows[activeIdx].val;
@@ -1459,6 +1484,7 @@
                         saveVal();
                     } else if (ke.key === 'Escape') {
                         ke.preventDefault();
+                        ke.stopImmediatePropagation();
                         _editPopoverEl.style.display = 'none';
                         _editMode = null;
                     }
@@ -1467,10 +1493,15 @@
                 renderHistoryList();
                 _editPopoverEl.appendChild(listBox);
 
+                // Подключаем ресайз за любой край/угол + кнопки S (сайт) и A (все сайты) из win.js
+                if (typeof mossadWinAttach === 'function') {
+                    mossadWinAttach(_editPopoverEl, isFolder ? 'watchpop_folder' : 'watchpop_tag', { resize: true, move: false });
+                }
+
                 // Подтягиваем реальные подпапки с диска или известные имена из моста 5998
                 if (isFolder) {
                     fetchDiskFoldersFromBridge(inp.value, (folders) => {
-                        if (_editMode === 'folder' && _editPopoverEl.style.display === 'block') {
+                        if (_editMode === 'folder' && _editPopoverEl.style.display === 'flex') {
                             currentDiskFolders = folders;
                             renderHistoryList();
                         }
@@ -1478,13 +1509,13 @@
                 } else {
                     fetchKnownTagsFromBridge((tags) => {
                         knownTags = tags;
-                        if (_editMode === 'tag' && _editPopoverEl.style.display === 'block') {
+                        if (_editMode === 'tag' && _editPopoverEl.style.display === 'flex') {
                             renderHistoryList();
                         }
                     });
                 }
 
-                _editPopoverEl.style.display = 'block';
+                _editPopoverEl.style.display = 'flex';
                 setTimeout(() => { inp.focus(); inp.select(); }, 10);
 
                 if (isFolder && navigator.clipboard && typeof navigator.clipboard.readText === 'function') {

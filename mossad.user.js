@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.80
+// @version      1.4.81
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -836,7 +836,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (window.top === window.self && typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.80';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.81';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -21764,21 +21764,31 @@ _tagBtn = mkMiniBtn();
 _editPopoverEl = document.createElement('div');
 _editPopoverEl.style.cssText = [
 'display:none',
+'flex-direction:column',
 'position:absolute',
 'top:calc(100% + 6px)',
 'right:0',
-'min-width:240px',
-'max-width:340px',
+'width:280px',
+'height:290px',
+'min-width:230px',
+'min-height:140px',
+'max-width:92vw',
+'max-height:80vh',
 'background:rgba(15,23,42,0.97)',
 'border:1px solid rgba(56,189,248,0.45)',
 'border-radius:8px',
-'padding:8px 10px',
+'padding:8px 10px 22px 10px',
 'box-shadow:0 10px 25px rgba(0,0,0,0.65)',
 'z-index:2147483647',
 'color:#e5e7eb',
-'font-size:11px'
+'font-size:11px',
+'box-sizing:border-box',
+'overflow:hidden'
 ].join(';');
 _editPopoverEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+_editPopoverEl.addEventListener('keydown', (e) => { e.stopPropagation(); }, false);
+_editPopoverEl.addEventListener('keyup', (e) => { e.stopPropagation(); }, false);
+_editPopoverEl.addEventListener('keypress', (e) => { e.stopPropagation(); }, false);
 const GM_HIST_KEYS = {
 folder: 'mossad_global_subfolder_history_v1',
 tag: 'mossad_global_tag_history_v1'
@@ -21941,7 +21951,7 @@ return false;
 return checkOne(q) || (qFlip !== q && checkOne(qFlip));
 };
 const openEditPopover = async (mode) => {
-if (_editMode === mode && _editPopoverEl.style.display === 'block') {
+if (_editMode === mode && _editPopoverEl.style.display === 'flex') {
 _editPopoverEl.style.display = 'none';
 _editMode = null;
 return;
@@ -22080,7 +22090,7 @@ row.appendChild(btnClr);
 _editPopoverEl.appendChild(headerRow);
 _editPopoverEl.appendChild(row);
 const listBox = document.createElement('div');
-listBox.style.cssText = 'margin-top:6px; max-height:220px; overflow-y:auto; display:flex; flex-direction:column; gap:2px;';
+listBox.style.cssText = 'margin-top:6px; flex:1 1 auto; min-height:60px; overflow-y:auto; display:flex; flex-direction:column; gap:2px;';
 let knownTags = isFolder ? [] : loadCachedKnownTags();
 let currentDiskFolders = [];
 let visibleRows = [];
@@ -22115,7 +22125,7 @@ const restMap = new Map();
 historyArr.forEach(it => {
 const k = it.val.toLowerCase();
 if (!pinnedSetLower.has(k)) {
-restMap.set(k, { val: it.val, count: it.count || 1, isHistory: true, isDisk: false, isPinned: false });
+restMap.set(k, { val: it.val, count: it.count || 1, lastUsed: Number(it.lastUsed) || 0, isHistory: true, isDisk: false, isPinned: false });
 }
 });
 if (isFolder) {
@@ -22126,7 +22136,7 @@ if (!normF || pinnedSetLower.has(k)) return;
 if (restMap.has(k)) {
 restMap.get(k).isDisk = true;
 } else {
-restMap.set(k, { val: normF, count: 0, isHistory: false, isDisk: true, isPinned: false });
+restMap.set(k, { val: normF, count: 0, lastUsed: 0, isHistory: false, isDisk: true, isPinned: false });
 }
 });
 } else {
@@ -22134,13 +22144,20 @@ knownTags.forEach(tVal => {
 const k = tVal.toLowerCase();
 if (!tVal || pinnedSetLower.has(k)) return;
 if (!restMap.has(k)) {
-restMap.set(k, { val: tVal, count: 0, isHistory: false, isDisk: false, isKnown: true, isPinned: false });
+restMap.set(k, { val: tVal, count: 0, lastUsed: 0, isHistory: false, isDisk: false, isKnown: true, isPinned: false });
 }
 });
 }
 const restItems = Array.from(restMap.values())
 .filter(it => _itemMatchesQuery(it.val, rawQ, matchAny, isFolder))
-.sort((a, b) => a.val.localeCompare(b.val, undefined, { sensitivity: 'base', numeric: true }));
+.sort((a, b) => {
+if (a.isHistory !== b.isHistory) return a.isHistory ? -1 : 1;
+if (a.isHistory && b.isHistory) {
+const diff = (b.lastUsed || 0) - (a.lastUsed || 0);
+if (diff !== 0) return diff;
+}
+return a.val.localeCompare(b.val, undefined, { sensitivity: 'base', numeric: true });
+});
 if (!pinnedItems.length && !restItems.length) {
 listBox.style.display = 'none';
 activeIdx = -1;
@@ -22285,18 +22302,22 @@ renderHistoryList();
 }
 };
 inp.onkeydown = (ke) => {
+ke.stopPropagation();
 if (ke.key === 'ArrowDown') {
 if (!visibleRows.length) return;
 ke.preventDefault();
+ke.stopImmediatePropagation();
 activeIdx = (activeIdx + 1) % visibleRows.length;
 highlightActive();
 } else if (ke.key === 'ArrowUp') {
 if (!visibleRows.length) return;
 ke.preventDefault();
+ke.stopImmediatePropagation();
 activeIdx = activeIdx <= 0 ? (visibleRows.length - 1) : (activeIdx - 1);
 highlightActive();
 } else if (ke.key === 'Tab' && activeIdx >= 0 && visibleRows[activeIdx]) {
 ke.preventDefault();
+ke.stopImmediatePropagation();
 if (isFolder) {
 inp.value = visibleRows[activeIdx].val + '\\';
 activeIdx = -1;
@@ -22313,6 +22334,7 @@ renderHistoryList();
 }
 } else if (ke.key === 'Enter') {
 ke.preventDefault();
+ke.stopImmediatePropagation();
 if (activeIdx >= 0 && visibleRows[activeIdx]) {
 if (isFolder) {
 inp.value = visibleRows[activeIdx].val;
@@ -22324,15 +22346,19 @@ inp.value = prefix + visibleRows[activeIdx].val;
 saveVal();
 } else if (ke.key === 'Escape') {
 ke.preventDefault();
+ke.stopImmediatePropagation();
 _editPopoverEl.style.display = 'none';
 _editMode = null;
 }
 };
 renderHistoryList();
 _editPopoverEl.appendChild(listBox);
+if (typeof mossadWinAttach === 'function') {
+mossadWinAttach(_editPopoverEl, isFolder ? 'watchpop_folder' : 'watchpop_tag', { resize: true, move: false });
+}
 if (isFolder) {
 fetchDiskFoldersFromBridge(inp.value, (folders) => {
-if (_editMode === 'folder' && _editPopoverEl.style.display === 'block') {
+if (_editMode === 'folder' && _editPopoverEl.style.display === 'flex') {
 currentDiskFolders = folders;
 renderHistoryList();
 }
@@ -22340,12 +22366,12 @@ renderHistoryList();
 } else {
 fetchKnownTagsFromBridge((tags) => {
 knownTags = tags;
-if (_editMode === 'tag' && _editPopoverEl.style.display === 'block') {
+if (_editMode === 'tag' && _editPopoverEl.style.display === 'flex') {
 renderHistoryList();
 }
 });
 }
-_editPopoverEl.style.display = 'block';
+_editPopoverEl.style.display = 'flex';
 setTimeout(() => { inp.focus(); inp.select(); }, 10);
 if (isFolder && navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
 try {
@@ -26495,12 +26521,6 @@ try { el.blur(); } catch (err) {}
 }
 }
 }, true);
-let _grokHomeWarnActive = false;
-let _grokHomeWarnTimer = null;
-let _grokArrowUpWarnActive = false;
-let _grokArrowUpWarnTimer = null;
-let _grokArrowDownWarnActive = false;
-let _grokArrowDownWarnTimer = null;
 function _mossadGrokCtlArrow(e) {
 if (e.__mossadGrokCtlArrow) return true;
 if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return false;
@@ -26524,66 +26544,11 @@ if (window._mossadPaused) return;
 if (window.capturingFor !== null) return;
 if (_mossadGrokCtlArrow(e)) return;
 const activeEl = document.activeElement;
+if (activeEl && activeEl.closest && activeEl.closest('#mossad-watch-pill')) return;
 const isEditing = isEditableElement(activeEl);
-const isPrompt = rootDomain === 'grok.com' && (isEditing || (typeof grokIsPromptInput === 'function' && grokIsPromptInput(activeEl)));
-if (isPrompt && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
-if (e.key === 'ArrowUp') {
-if (isCaretAtStart(activeEl)) {
-if (!_grokArrowUpWarnActive) {
-_grokArrowUpWarnActive = true;
-showToast('⚠️ Повторное нажатие ↑ перелистнёт слайд назад', false, 5000);
-if (_grokArrowUpWarnTimer) clearTimeout(_grokArrowUpWarnTimer);
-_grokArrowUpWarnTimer = setTimeout(() => { _grokArrowUpWarnActive = false; }, 5000);
+if (isEditing && !e.ctrlKey && !e.altKey && !e.metaKey &&
+(e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End')) {
 return;
-} else {
-_grokArrowUpWarnActive = false;
-if (_grokArrowUpWarnTimer) { clearTimeout(_grokArrowUpWarnTimer); _grokArrowUpWarnTimer = null; }
-hideToast();
-if (activeEl && typeof activeEl.blur === 'function') activeEl.blur();
-e.preventDefault();
-e.stopImmediatePropagation();
-cancelSlideTimers();
-playerStepSlide('prev');
-return;
-}
-} else {
-_grokArrowUpWarnActive = false;
-return;
-}
-} else if (e.key === 'ArrowDown') {
-if (isCaretAtEnd(activeEl)) {
-if (!_grokArrowDownWarnActive) {
-_grokArrowDownWarnActive = true;
-showToast('⚠️ Повторное нажатие ↓ перелистнёт слайд вперёд', false, 5000);
-if (_grokArrowDownWarnTimer) clearTimeout(_grokArrowDownWarnTimer);
-_grokArrowDownWarnTimer = setTimeout(() => { _grokArrowDownWarnActive = false; }, 5000);
-return;
-} else {
-_grokArrowDownWarnActive = false;
-if (_grokArrowDownWarnTimer) { clearTimeout(_grokArrowDownWarnTimer); _grokArrowDownWarnTimer = null; }
-hideToast();
-if (activeEl && typeof activeEl.blur === 'function') activeEl.blur();
-e.preventDefault();
-e.stopImmediatePropagation();
-cancelSlideTimers();
-playerStepSlide('next');
-return;
-}
-} else {
-_grokArrowDownWarnActive = false;
-return;
-}
-}
-}
-const isModKey = ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key);
-const isHomeHkKey = !!(config.hk && config.hk.history && config.hk.history.key && hotkeyMatches(e, config.hk.history));
-if (!isModKey && e.key !== 'ArrowUp' && e.key !== 'ArrowDown' && e.key !== 'Home' && !isHomeHkKey) {
-if (_grokArrowUpWarnActive || _grokArrowDownWarnActive || _grokHomeWarnActive) {
-_grokArrowUpWarnActive = false;
-_grokArrowDownWarnActive = false;
-_grokHomeWarnActive = false;
-hideToast();
-}
 }
 if (isEditing && !mossadPromptHotkeyPass(e)) return;
 if (!mossadSlideshowHotkeysEnabled() && rootDomain === 'grok.com'
@@ -26703,50 +26668,10 @@ return;
 if (rootDomain === 'grok.com' && config.hk && config.hk.grokCycle && hotkeyMatches(e, config.hk.grokCycle)) return;
 const isHistoryHk = !!(config.hk && config.hk.history && config.hk.history.key && hotkeyMatches(e, config.hk.history));
 if (isHistoryHk) {
-if (isEditing && activeEl && activeEl.closest && activeEl.closest('#mossad-hk-modal, #mossad-todo-modal')) return;
+if (activeEl && activeEl.closest && activeEl.closest('#mossad-hk-modal, #mossad-todo-modal, #mossad-watch-pill')) return;
 const isPrompt = (rootDomain === 'grok.com' && typeof grokIsPromptInput === 'function' && grokIsPromptInput(activeEl)) || isEditableElement(activeEl);
-if (isPrompt) {
-if (activeEl && activeEl.tagName === 'SELECT') return;
-const textVal = ((activeEl.value !== undefined) ? String(activeEl.value) : (activeEl.textContent || '')).trim();
-if (textVal.length === 0) {
+if (isPrompt) return;
 hideToast();
-_grokHomeWarnActive = false;
-if (_grokHomeWarnTimer) { clearTimeout(_grokHomeWarnTimer); _grokHomeWarnTimer = null; }
-e.preventDefault();
-e.stopImmediatePropagation();
-if (typeof mossadNavigateHome === 'function') mossadNavigateHome();
-return;
-}
-const isPlainHome = (e.key === 'Home' || e.code === 'Home') && !e.ctrlKey && !e.altKey && !e.metaKey;
-if (isPlainHome && !isCaretAtStart(activeEl)) {
-_grokHomeWarnActive = false;
-return;
-}
-if (!_grokHomeWarnActive) {
-_grokHomeWarnActive = true;
-const hkLabel = (typeof formatHotkey === 'function' && config.hk && config.hk.history) ? formatHotkey(config.hk.history) : 'Home';
-const hasHome = typeof mossadGetSiteHome === 'function' && !!mossadGetSiteHome();
-const warnMsg = hasHome
-? `⚠️ Повторное нажатие ${hkLabel} в течение 5 сек перейдёт на домашнюю страницу`
-: `⚠️ Повторное нажатие ${hkLabel} в течение 5 сек сохранит страницу как домашнюю`;
-showToast(warnMsg, false, 5000);
-if (_grokHomeWarnTimer) clearTimeout(_grokHomeWarnTimer);
-_grokHomeWarnTimer = setTimeout(() => {
-_grokHomeWarnActive = false;
-}, 5000);
-return;
-} else {
-_grokHomeWarnActive = false;
-if (_grokHomeWarnTimer) { clearTimeout(_grokHomeWarnTimer); _grokHomeWarnTimer = null; }
-hideToast();
-e.preventDefault();
-e.stopImmediatePropagation();
-if (typeof mossadNavigateHome === 'function') mossadNavigateHome();
-return;
-}
-}
-hideToast();
-_grokHomeWarnActive = false;
 e.preventDefault();
 e.stopImmediatePropagation();
 if (typeof mossadNavigateHome === 'function') mossadNavigateHome();
