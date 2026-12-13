@@ -36,7 +36,8 @@
                 .replace(new RegExp(`^(?:${escSep})+|(?:${escSep})+$`, 'g'), '')
                 .trim();
             if (safeTag) {
-                name = `${safeTag}${tagSep}${name}`;
+                const cleanName = name.replace(new RegExp(`^(?:${escSep})+`), '');
+                name = `${safeTag}${tagSep}${tagSep}${cleanName}`;
             }
         }
         const sessSub = (typeof window._mossadSessionSubfolder === 'string') ? window._mossadSessionSubfolder.trim() : '';
