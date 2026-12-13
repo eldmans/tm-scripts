@@ -59,25 +59,36 @@
         } catch (e) {}
     }
 
-    /** Картинка/видео под точкой (x, y): сам элемент или внутри стопки элементов (оверлеи сайтов поверх медиа). */
+    /** Картинка/видео под точкой (x, y): приоритет видимому <video> поверх постеров/превью <img>. */
     function mossadMediaAt(x, y, target) {
         const pick = (el) => {
             if (!el || !el.tagName) return null;
             const tag = el.tagName;
-            if (tag === 'IMG' || tag === 'VIDEO') return el;
+            if (tag === 'VIDEO' || tag === 'IMG') return el;
             if (tag === 'PICTURE' || tag === 'SOURCE') return el.closest('picture') && el.closest('picture').querySelector('img');
             return null;
         };
-        let m = pick(target);
-        if (m) return m;
-        if (document.elementsFromPoint) {
+        const isGoodVideo = (v) => {
+            if (!v || v.tagName !== 'VIDEO') return false;
+            const r = v.getBoundingClientRect ? v.getBoundingClientRect() : null;
+            if (r && (r.width < 16 || r.height < 16)) return false;
+            return Boolean(v.currentSrc || v.src || v.querySelector('source[src]') || v.videoWidth > 0);
+        };
+        let firstImg = null;
+        const t = pick(target);
+        if (isGoodVideo(t)) return t;
+        if (t && t.tagName === 'IMG') firstImg = t;
+
+        if (document.elementsFromPoint && Number.isFinite(x) && Number.isFinite(y)) {
             for (const el of document.elementsFromPoint(x, y)) {
                 if (el.id && String(el.id).indexOf('mossad') === 0) continue;
-                m = pick(el);
-                if (m) return m;
+                const m = pick(el);
+                if (!m) continue;
+                if (isGoodVideo(m)) return m;
+                if (!firstImg && m.tagName === 'IMG') firstImg = m;
             }
         }
-        return null;
+        return firstImg || t;
     }
     function mossadMediaUrl(el) {
         if (!el) return '';
@@ -434,7 +445,37 @@
         m._mossadOff = () => { window.removeEventListener('pointerdown', off, true); window.removeEventListener('keydown', off, true); window.removeEventListener('blur', off); };
     }
 
-    // ── два слушателя на всю страницу; без Ctrl — мгновенный выход ──
+    // ── Нативный Drag & Drop для <video> (чтобы тянулось видео, а не картинка-постер поверх него) ──
+    function _dndOnMouseDown(e) {
+        if (e.button !== 0 || !mossadDndCfg().enabled) return;
+        const el = mossadMediaAt(e.clientX, e.clientY, e.target);
+        if (!el || el.tagName !== 'VIDEO') return;
+        // Не мешаем перетаскиванию ползунка в нижней полосе нативных контролов плеера
+        const r = el.getBoundingClientRect();
+        if (el.controls && (r.bottom - e.clientY) < 48) {
+            if (el.draggable) el.draggable = false;
+            return;
+        }
+        el.draggable = true;
+    }
+    function _dndOnDragStart(e) {
+        if (!mossadDndCfg().enabled || !e.dataTransfer) return;
+        const el = mossadMediaAt(e.clientX, e.clientY, e.target);
+        if (!el || el.tagName !== 'VIDEO') return;
+        const url = mossadMediaUrl(el);
+        if (!url || /\.m3u8(\?|$)/i.test(url)) return;
+        const fname = mossadDndFileName(url, el);
+        const mime = /\.webm(\?|$)/i.test(url) ? 'video/webm' : 'video/mp4';
+        try {
+            e.dataTransfer.effectAllowed = 'copyLink';
+            e.dataTransfer.setData('DownloadURL', `${mime}:${fname}:${url}`);
+            e.dataTransfer.setData('text/uri-list', url);
+            e.dataTransfer.setData('text/plain', url);
+            e.dataTransfer.setData('text/x-moz-url', `${url}\n${fname}`);
+        } catch (_) {}
+    }
+
+    // ── слушатели лёгкого слоя на всю страницу ──
     function _dndOnClick(e) {
         const cfg = mossadDndCfg();
         if (!mossadDndModMatch(e, cfg.leftMod) || e.button !== 0) return;
@@ -451,5 +492,7 @@
         e.preventDefault(); e.stopPropagation();
         mossadDndMenu(el, e.clientX, e.clientY);
     }
+    window.addEventListener('mousedown', _dndOnMouseDown, true);
+    window.addEventListener('dragstart', _dndOnDragStart, true);
     window.addEventListener('click', _dndOnClick, true);
     window.addEventListener('contextmenu', _dndOnContext, true);
