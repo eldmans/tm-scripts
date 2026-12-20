@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.83
+// @version      1.4.84
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -168,6 +168,42 @@ mossadLightToast('⚠️ Не скачалось' + (why ? ' (' + why + ')' : ''
 mossadLightToast('⬇ ' + folder + name);
 } catch (e) { mossadLightToast('⚠️ GM_download: ' + e.message, true); }
 return true;
+}
+function mossadDndDownloadCached(el) {
+const url = mossadMediaUrl(el);
+if (!url) { mossadLightToast('⚠️ У элемента нет адреса файла', true); return; }
+if (/^(blob|data):/.test(url)) { mossadDndDownload(el); return; }
+const name = mossadDndFileName(url, el);
+const isBad = (r, b) => !r.ok || !b || b.size < 2048 || /^(text|application\/(json|xml))/i.test(b.type || '');
+let sameOrigin = false;
+try { sameOrigin = new URL(url, location.href).origin === location.origin; } catch (e) {}
+const tries = [];
+if (sameOrigin) tries.push({ cache: 'only-if-cached', mode: 'same-origin', credentials: 'include' });
+tries.push({ cache: 'force-cache', credentials: sameOrigin ? 'include' : 'omit' });
+const canvasFallback = () => {
+if (el.tagName !== 'IMG' || !el.naturalWidth) return false;
+try {
+const c = document.createElement('canvas');
+c.width = el.naturalWidth; c.height = el.naturalHeight;
+c.getContext('2d').drawImage(el, 0, 0);
+c.toBlob(b => { if (b) { const n = name.replace(/\.[a-z0-9]+$/i, '') + '.png'; _dndSaveBlob(b, n); mossadLightToast('✅ Из отрисованной картинки: ' + n); } }, 'image/png');
+return true;
+} catch (e) { return false; }
+};
+const fail = (why) => {
+if (canvasFallback()) return;
+mossadLightToast('⚠️ В кэше браузера файла нет целиком' + (why ? ' (' + why + ')' : '') + '. Видео: досмотрите до конца (чтобы закэшировалось) и повторите, либо обновите страницу', true);
+};
+mossadLightToast('⏳ Ищу в кэше браузера…');
+const step = (i) => {
+if (i >= tries.length) { fail(''); return; }
+fetch(url, tries[i]).then(r => r.blob().then(b => {
+if (isBad(r, b)) { console.warn('[MOSSAD DND] cache try', i, r.status, b && b.size, b && b.type); step(i + 1); return; }
+_dndSaveBlob(b, name);
+mossadLightToast('✅ Из кэша: ' + name + ' (' + (b.size / 1048576).toFixed(1) + ' МБ, в корень «Загрузок»)');
+})).catch(err => { console.warn('[MOSSAD DND] cache try', i, err); step(i + 1); });
+};
+step(0);
 }
 function mossadEnhanceImageData(imgData) {
 const d = imgData.data;
@@ -381,6 +417,7 @@ m.style.cssText = 'position:fixed;z-index:2147483647;background:#111827;border:1
 const folder = mossadDndNormFolder(mossadDndCfg().folder) || '(корень)';
 const items = [
 ['dl', '⬇ Скачать'],
+['cache', '💾 Скачать из кэша браузера'],
 ['folder', '📁 Папка… (' + folder + ')'],
 ['frame', '📋 Копировать кадр'],
 ['enhance', '✨ Улучшить и скопировать']
@@ -389,7 +426,7 @@ m.innerHTML = items.map(([k, t]) => `<div data-dnd="${k}" style="padding:6px 10p
 (document.fullscreenElement || document.body || document.documentElement).appendChild(m);
 const vw = window.innerWidth || 1024, vh = window.innerHeight || 768;
 m.style.left = Math.max(2, Math.min(x, vw - 215)) + 'px';
-m.style.top = Math.max(2, Math.min(y, vh - 150)) + 'px';
+m.style.top = Math.max(2, Math.min(y, vh - 180)) + 'px';
 m.addEventListener('mouseover', (e) => { const it = e.target.closest('[data-dnd]'); m.querySelectorAll('[data-dnd]').forEach(d => { d.style.background = d === it ? '#1f2937' : ''; }); });
 m.addEventListener('click', (e) => {
 const it = e.target.closest('[data-dnd]');
@@ -398,6 +435,7 @@ e.preventDefault(); e.stopPropagation();
 const k = it.getAttribute('data-dnd');
 mossadDndCloseMenu();
 if (k === 'dl') mossadDndDownload(el);
+else if (k === 'cache') mossadDndDownloadCached(el);
 else if (k === 'frame') mossadCopyFrame(el, false);
 else if (k === 'enhance') mossadCopyFrame(el, true);
 else if (k === 'folder') {
@@ -875,7 +913,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (window.top === window.self && typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.83';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.84';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
