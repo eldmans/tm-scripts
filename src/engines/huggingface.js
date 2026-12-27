@@ -1312,6 +1312,8 @@
                             } else if (typeof openSettingsWindow === 'function') {
                                 openSettingsWindow();
                             }
+                        } else if (d.cmd === 'openSettings') {
+                            openSettingsWindow();
                         } else if (d.cmd === 'openTodos') {
                             if (typeof toggleSettingsWindow === 'function') toggleSettingsWindow('todos');
                         } else if (d.cmd === 'slideshowPanel') {

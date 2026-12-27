@@ -73,7 +73,8 @@
                 const ctx = (m && m.error)
                     ? mossadFilenameContext({ type: 'video', desc: (pinterestCachedPinInfo() || {}).desc || '' })
                     : mossadFilenameContext(m || {});
-                ctx._metaInfo = { prompt: ctx.desc || '', url: (m && m.postUrl) || location.href, model: '', promptHash: '', ext: ctx.ext || 'jpg', isGrok: false };
+                const postUrl = mossadDownloadPostUrl(m || {});
+                ctx._metaInfo = { ...mossadCollectDownloadMetadata(postUrl, mossadDownloadDetails(m || {}, ctx)), ext: ctx.ext || 'jpg', isGrok: false };
                 return ctx;
             }
             const m = typeof findMediaForDownload === 'function' ? findMediaForDownload() : null;
@@ -82,7 +83,8 @@
             const mUrl = m && m.urls && m.urls[0] ? String(m.urls[0]) : '';
             const extM = mUrl.match(/\.(png|jpe?g|webp|mp4|webm)(?:[?#]|$)/i);
             if (extM) ext = extM[1].toLowerCase();
-            ctx._metaInfo = { prompt: ctx.desc || '', url: (m && m.postUrl) || location.href, model: '', promptHash: '', ext, isGrok: false };
+            const postUrl = mossadDownloadPostUrl(m || {});
+            ctx._metaInfo = { ...mossadCollectDownloadMetadata(postUrl, mossadDownloadDetails(m || {}, ctx)), ext, isGrok: false };
             return ctx;
         } catch (e) {
             console.warn('[MOSSAD] tpl preview context:', e);
@@ -691,7 +693,7 @@
             if (tplClear) {
                 tplClear.onclick = () => {
                     if (draft.pinnedTags.length) {
-                        const kept = draft.pinnedTags.map(k => `{${k}}`).join(draft.sep || '~');
+                        const kept = draft.pinnedTags.map(k => `{${k}}`).join(draft.sep);
                         applyDraftTpl(kept, { allowMissingPinned: true });
                         showLockMsg('🔒 Незакреплённые теги удалены; закреплённые красные теги сохранены');
                     } else {

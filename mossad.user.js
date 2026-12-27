@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.84
+// @version      1.4.93
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
+// @run-at       document-start
 // @grant        GM_openInTab
 // @grant        GM_xmlhttpRequest
 // @grant        GM_download
@@ -25,6 +26,24 @@
 (function () {
     'use strict';
 
+// ── src/light/editor-keys.js ──
+let mossadHandleEarlyKey;
+const mossadEditorKeysDown = new Set();
+window.addEventListener('blur', () => mossadEditorKeysDown.clear());
+for (const type of ['keydown', 'keypress', 'keyup']) {
+window.addEventListener(type, (e) => {
+const editor = e.target?.closest?.('#mossad-watch-editor, [data-mossad-todo-editor]');
+const key = e.code || e.key;
+const wasHandled = type === 'keyup' && mossadEditorKeysDown.delete(key);
+const handled = type === 'keydown' && mossadHandleEarlyKey?.(e, editor);
+if (type === 'keydown' && (handled || editor)) mossadEditorKeysDown.add(key);
+if (handled || editor || wasHandled) e.stopImmediatePropagation();
+}, true);
+}
+
+if (document.body || document.readyState !== 'loading') initializeMossad();
+else document.addEventListener('DOMContentLoaded', initializeMossad, { once: true });
+function initializeMossad() {
 // ── src/light/dnd.js ──
 const MOSSAD_DND_GM_KEY = 'mossad_dnd';
 function mossadDndCfg() {
@@ -504,12 +523,12 @@ const MOSSAD_SPEED_GM_KEY = 'mossad_speed';
 const MOSSAD_SPEED_LIST_DEFAULT = '0.1,0.2,0.3,0.5,0.7,0.8,0.9,1,1.1,1.2,1.3,1.5,1.7,2,2.5,3,4,5,7.5,10,15,20';
 const MOSSAD_SPEED_ACTIONS = [
 ['badge', 'Показать/скрыть скорость'], ['slower', 'Медленнее'], ['faster', 'Быстрее'],
-['rewind', 'Перемотка назад'], ['advance', 'Вперёд'], ['reset', 'Сброс'], ['fav', 'Любимая скорость'],
+['rewind', 'Перемотка назад'], ['advance', 'Вперёд'], ['lastSlow', 'Замедление ↔ 1×'], ['lastFast', 'Ускорение ↔ 1×'], ['reset', 'Сброс'], ['fav', 'Любимая скорость'],
 ];
 const _spRow = (a, code, key, v) => ({ a, code, key, ctrl: false, alt: false, shift: false, v: v == null ? '' : String(v) });
 const MOSSAD_SPEED_ROWS_DEFAULT = [
 _spRow('badge', 'F2', 'F2'), _spRow('slower', 'KeyW', 'w'), _spRow('faster', 'KeyE', 'e'),
-_spRow('rewind', 'KeyZ', 'z', 5), _spRow('advance', 'KeyX', 'x', 5), _spRow('reset', 'KeyR', 'r'),
+_spRow('rewind', 'KeyZ', 'z', 5), _spRow('advance', 'KeyX', 'x', 5), _spRow('lastSlow', 'KeyQ', 'q'), _spRow('lastFast', 'KeyR', 'r'),
 _spRow('fav', 'KeyG', 'g', 2), _spRow('advance', 'KeyV', 'v', 30), _spRow('rewind', 'KeyC', 'c', 30),
 _spRow('rewind', 'Numpad0', '0', 5), _spRow('advance', 'NumpadDecimal', '.', 5), _spRow('reset', 'Numpad3', '3'),
 ];
@@ -522,10 +541,18 @@ try { if (typeof o === 'string') o = JSON.parse(o); } catch (e) { o = null; }
 o = (o && typeof o === 'object') ? o : {};
 _spCfg = {
 enabled: o.enabled !== false, remember: o.remember !== false, hold: o.hold !== false, audio: !!o.audio,
-badge: ['off', 'ne1', 'always'].includes(o.badge) ? o.badge : 'ne1',
+badge: ['off', 'always'].includes(o.badge) ? o.badge : 'boosted',
 list: typeof o.list === 'string' && o.list.trim() ? o.list : MOSSAD_SPEED_LIST_DEFAULT,
 rows: Array.isArray(o.rows) ? o.rows.filter(r => r && typeof r === 'object' && r.a) : MOSSAD_SPEED_ROWS_DEFAULT.map(r => Object.assign({}, r)),
 };
+if (Array.isArray(o.rows) && o.rows.length && !o.splitRates) {
+for (const def of MOSSAD_SPEED_ROWS_DEFAULT.filter(r => ['lastSlow', 'lastFast'].includes(r.a))) {
+const existing = _spCfg.rows.find(r => mossadSpeedComboId(r) === mossadSpeedComboId(def));
+if (!existing) _spCfg.rows.push({ ...def });
+else if (existing.code === 'KeyR' && existing.a === 'reset') existing.a = 'lastFast';
+}
+}
+_spCfg.splitRates = true;
 return _spCfg;
 }
 function mossadSpeedSave(patch) {
@@ -548,7 +575,7 @@ function mossadSpeedBusyCodes() {
 const c = mossadSpeedCfg();
 return c.enabled ? c.rows.filter(r => r.code && !r.ctrl && !r.alt).map(r => r.code) : [];
 }
-const _sp = { x: -1, y: -1, last: 1, hidden: false, badge: null, badgeFor: null, onMove: null };
+const _sp = { x: -1, y: -1, rates: {}, timer: null, hint: null, mode: null, badge: null, badgeFor: null, onMove: null };
 function _spEditable(el) {
 if (!el || !el.tagName) return false;
 const t = el.tagName;
@@ -576,22 +603,39 @@ return best(all.filter(m => !m.paused && !m.ended)) || best(all) || (audio ? all
 }
 function _spFmt(r) { return (Math.round(r * 100) / 100).toString(); }
 function _spGetBadgeMode() {
+if (_sp.mode) return _sp.mode;
 try {
 const v = localStorage.getItem('mossad_speed_badge_mode');
-if (v === 'always' || v === 'off' || v === 'boosted') return v;
-if (v === 'ne1') return 'boosted';
+if (v === 'always' || v === 'off') return v;
+if (v === 'boosted' || v === 'ne1') return 'boosted';
 } catch (e) {}
-return 'boosted';
+return mossadSpeedCfg().badge;
 }
 function _spSetBadgeMode(mode) {
+_sp.mode = mode;
 try { localStorage.setItem('mossad_speed_badge_mode', mode); } catch (e) {}
 }
 function _spBadgeWanted(m) {
 if (!m || m.tagName !== 'VIDEO') return false;
+if (_sp.timer !== null && _sp.badgeFor === m) return true;
 const mode = _spGetBadgeMode();
-if (mode === 'off') return false;
-if (mode === 'always') return true;
-return (m.playbackRate || 1) > 1.0001;
+return mode === 'always' || (mode === 'boosted' && m.playbackRate > 1);
+}
+function _spFlash(m, mode) {
+const label = { always: 'всегда', boosted: '👁 > 1×', off: 'только при смене' }[mode];
+if (m.tagName !== 'VIDEO') {
+mossadLightToast(_spFmt(m.playbackRate) + '×' + (label ? ' (' + label + ')' : ''));
+return;
+}
+clearTimeout(_sp.timer);
+_sp.badgeFor = m;
+_sp.hint = label;
+_sp.timer = setTimeout(() => {
+_sp.timer = null;
+_sp.hint = null;
+_spPlaceBadge();
+}, _spGetBadgeMode() === 'boosted' && m.playbackRate === 1 ? 3000 : 2000);
+mossadSpeedShowBadge(m);
 }
 function _spPlaceBadge() {
 const b = _sp.badge, m = _sp.badgeFor;
@@ -599,23 +643,31 @@ if (!b || !m) return;
 if (!m.isConnected || !_spBadgeWanted(m)) { _spHideBadge(); return; }
 const r = m.getBoundingClientRect();
 b.textContent = _spFmt(m.playbackRate) + '×';
+if (_sp.hint) {
+const hint = document.createElement('span');
+hint.style.cssText = 'color:#ff7373;font-size:15px;';
+hint.textContent = ' (' + _sp.hint + ')';
+b.appendChild(hint);
+}
 const host = document.fullscreenElement && document.fullscreenElement !== m && document.fullscreenElement.contains(m) ? document.fullscreenElement : (document.body || document.documentElement);
 if (b.parentNode !== host) host.appendChild(b);
-b.style.top = Math.max(0, r.top) + 'px';
-b.style.left = Math.max(0, r.right - (b.offsetWidth || 40)) + 'px';
+b.style.top = Math.max(0, r.top + 10) + 'px';
+b.style.left = (r.left + r.width / 2) + 'px';
 }
 function _spHideBadge() {
+clearTimeout(_sp.timer);
+_sp.timer = _sp.hint = null;
 if (_sp.badge) _sp.badge.remove();
 _sp.badge = null; _sp.badgeFor = null;
 if (_sp.onMove) { window.removeEventListener('scroll', _sp.onMove, true); window.removeEventListener('resize', _sp.onMove); _sp.onMove = null; }
 }
 function mossadSpeedShowBadge(m) {
-if (!_spBadgeWanted(m)) { if (!m || _sp.badgeFor === m || !_sp.badgeFor || mossadSpeedCfg().badge === 'off') _spHideBadge(); return; }
+if (!_spBadgeWanted(m)) { _spHideBadge(); return; }
 if (!_sp.badge) {
 const b = document.createElement('div');
 b.id = 'mossad-speed-badge';
-b.style.cssText = 'position:fixed;z-index:2147483646;pointer-events:none;padding:1px 6px;border-radius:0 0 0 6px;background:rgba(0,0,0,0.65);' +
-'color:#fff;font:600 12px/16px system-ui,sans-serif;';
+b.style.cssText = 'position:fixed;z-index:2147483646;pointer-events:none;transform:translateX(-50%);white-space:nowrap;padding:0 6px;border-radius:5px;background:rgba(0,0,0,0.35);' +
+'color:#fff;font:600 18px/18px system-ui,sans-serif;text-shadow:0 1px 3px #000;';
 _sp.badge = b;
 _sp.onMove = () => _spPlaceBadge();
 window.addEventListener('scroll', _sp.onMove, { capture: true, passive: true });
@@ -625,33 +677,39 @@ _sp.badgeFor = m;
 _spPlaceBadge();
 }
 function _spRememberKey() { return 'mossad_speed_rate'; }
-function _spGetLastRate() {
-let r = null;
-if (_sp.last && typeof _sp.last === 'number' && Math.abs(_sp.last - 1) > 1e-6) {
-r = _sp.last;
-} else {
+function _spGetLastRate(side = 'any') {
+if (_sp.rates[side]) return _sp.rates[side];
+const fallback = side === 'slow' ? 0.5 : 2;
 try {
-const s = localStorage.getItem('mossad_speed_last_rate');
-const n = parseFloat(s);
-if (isFinite(n) && Math.abs(n - 1) > 1e-6) r = n;
+const key = 'mossad_speed_last_rate';
+const r = Number((side !== 'any' && localStorage.getItem(key + '_' + side)) || localStorage.getItem(key));
+if (r >= 0.0625 && r <= 100 && r !== 1 && (side === 'any' || (side === 'slow' ? r < 1 : r > 1))) return r;
 } catch (e) {}
-}
-return r;
+return fallback;
 }
 function _spSaveLastRate(r) {
-if (!r || !isFinite(r) || Math.abs(r - 1) <= 1e-6) return;
-_sp.last = r;
-try { localStorage.setItem('mossad_speed_last_rate', String(r)); } catch (e) {}
+if (!Number.isFinite(r) || r <= 0 || Math.abs(r - 1) <= 1e-6) return;
+const side = r < 1 ? 'slow' : 'fast';
+_sp.rates[side] = _sp.rates.any = r;
+try {
+const old = Number(localStorage.getItem('mossad_speed_last_rate'));
+if (old > 0 && old !== 1) {
+const oldKey = 'mossad_speed_last_rate_' + (old < 1 ? 'slow' : 'fast');
+if (!localStorage.getItem(oldKey)) localStorage.setItem(oldKey, String(old));
+}
+localStorage.setItem('mossad_speed_last_rate_' + side, String(r));
+localStorage.setItem('mossad_speed_last_rate', String(r));
+} catch (e) {}
 }
 function mossadSetRate(m, r) {
+_spSaveLastRate(m.playbackRate);
 r = Math.max(0.0625, Math.round(r * 1000) / 1000);
 m._mossadRate = r;
 m._mossadGuardUntil = Date.now() + 2000;
 try { m.playbackRate = r; } catch (e) { r = Math.min(r, 16); m._mossadRate = r; try { m.playbackRate = r; } catch (e2) {} }
 if (mossadSpeedCfg().remember) { try { localStorage.setItem(_spRememberKey(), String(r)); } catch (e) {} }
-if (Math.abs(r - 1) > 1e-6) _spSaveLastRate(r);
-if (_spBadgeWanted(m)) mossadSpeedShowBadge(m); else _spHideBadge();
-if (!_sp.badge || _sp.badgeFor !== m) mossadLightToast('⏩ ' + _spFmt(r) + '×');
+_spSaveLastRate(m.playbackRate);
+_spFlash(m);
 return r;
 }
 function mossadSpeedAction(row, m) {
@@ -660,22 +718,9 @@ const cur = m.playbackRate || 1;
 const num = parseFloat(row.v);
 switch (row.a) {
 case 'badge': {
-const curMode = _spGetBadgeMode();
-let nextMode = 'boosted';
-if (curMode === 'boosted') nextMode = 'always';
-else if (curMode === 'always') nextMode = 'off';
-else nextMode = 'boosted';
+const nextMode = { boosted: 'always', always: 'off', off: 'boosted' }[_spGetBadgeMode()];
 _spSetBadgeMode(nextMode);
-if (nextMode === 'off') {
-_spHideBadge();
-mossadLightToast('⚡ Значок скорости: НЕ показывать');
-} else if (nextMode === 'always') {
-mossadSpeedShowBadge(m);
-mossadLightToast('⚡ Значок скорости: ВСЕГДА');
-} else {
-if (_spBadgeWanted(m)) mossadSpeedShowBadge(m); else _spHideBadge();
-mossadLightToast('⚡ Значок скорости: когда > 1×');
-}
+_spFlash(m, nextMode);
 return;
 }
 case 'faster': case 'slower': {
@@ -683,7 +728,6 @@ const up = row.a === 'faster';
 let next;
 if (isFinite(num) && num > 0) next = up ? cur + num : cur - num;
 else next = up ? (list.find(x => x > cur + 1e-6) || list[list.length - 1] || cur) : (list.slice().reverse().find(x => x < cur - 1e-6) || list[0] || cur);
-if (Math.abs(cur - 1) > 1e-6) _spSaveLastRate(cur);
 mossadSetRate(m, next);
 return;
 }
@@ -692,32 +736,40 @@ const s = isFinite(num) ? num : 5;
 try { m.currentTime = Math.max(0, (m.currentTime || 0) + (row.a === 'advance' ? s : -s)); } catch (e) {}
 return;
 }
-case 'reset': {
-if (Math.abs(cur - 1) > 1e-6) {
-_spSaveLastRate(cur);
-mossadSetRate(m, 1);
-mossadLightToast('⏪ Скорость: 1×');
-} else {
-let target = _spGetLastRate();
-if (!target) {
-const favRow = (mossadSpeedCfg().rows || []).find(r => r && r.a === 'fav');
-const favVal = favRow ? parseFloat(favRow.v) : NaN;
-target = (isFinite(favVal) && favVal > 0) ? favVal : 2.0;
-}
-_spSaveLastRate(target);
-mossadSetRate(m, target);
-mossadLightToast('⏩ Скорость: ' + _spFmt(target) + '×');
-}
+case 'lastSlow': case 'lastFast': {
+const slow = row.a === 'lastSlow';
+const sameSide = slow ? cur < 1 : cur > 1;
+mossadSetRate(m, sameSide ? 1 : _spGetLastRate(slow ? 'slow' : 'fast'));
 return;
 }
+case 'reset':
+mossadSetRate(m, cur === 1 ? _spGetLastRate() : 1);
+return;
 case 'fav': {
-if (Math.abs(cur - 1) > 1e-6) _spSaveLastRate(cur);
 const favRate = (isFinite(num) && num > 0) ? num : 2.0;
-_spSaveLastRate(favRate);
 mossadSetRate(m, favRate);
 return;
 }
 }
+}
+let speedAudioContext;
+function playSpeedClick() {
+const AudioContext = window.AudioContext || window.webkitAudioContext;
+if (!AudioContext) return;
+try {
+speedAudioContext ||= new AudioContext();
+const ctx = speedAudioContext;
+if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+const click = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.012), ctx.sampleRate);
+const samples = click.getChannelData(0);
+for (let i = 0; i < samples.length; i++) {
+samples[i] = (Math.random() * 2 - 1) * 0.045 * (1 - i / samples.length) ** 2;
+}
+const source = ctx.createBufferSource();
+source.buffer = click;
+source.connect(ctx.destination);
+source.start();
+} catch (_) {}
 }
 function _spOnKey(e) {
 if (e.repeat && !/^(faster|slower|rewind|advance)$/.test((mossadSpeedMatch(e) || {}).a || '')) return;
@@ -726,7 +778,9 @@ const row = mossadSpeedMatch(e);
 if (!row || _spEditable(document.activeElement) || _spEditable(e.target)) return;
 const m = mossadSpeedTarget();
 if (!m) return;
+const before = m.playbackRate;
 mossadSpeedAction(row, m);
+if ((row.a === 'lastSlow' || row.a === 'lastFast') && m.playbackRate !== before) playSpeedClick();
 }
 window.addEventListener('keydown', _spOnKey, true);
 window.addEventListener('pointermove', (e) => { _sp.x = e.clientX; _sp.y = e.clientY; }, { capture: true, passive: true });
@@ -748,7 +802,7 @@ let r = NaN;
 try { r = parseFloat(localStorage.getItem(_spRememberKey())); } catch (err) {}
 if (isFinite(r) && r > 0 && Math.abs(r - (m.playbackRate || 1)) > 1e-6) { m._mossadRate = r; m._mossadGuardUntil = Date.now() + 2000; try { m.playbackRate = r; } catch (err) {} }
 }
-if (_spBadgeWanted(m)) mossadSpeedShowBadge(m); else _spHideBadge();
+if (_sp.timer === null || _sp.badgeFor === m) mossadSpeedShowBadge(m);
 }, true);
 function mossadSpeedOwners(binding, comboId, exceptIdx) {
 const id = comboId(binding);
@@ -832,13 +886,13 @@ sec.innerHTML = `<div style="font-weight:bold;color:#fff;margin-bottom:4px;">⏩
             <button data-sp-add style="background:#374151;border:1px solid #4b5563;border-radius:4px;color:#e5e7eb;padding:2px 10px;cursor:pointer;font-size:12px;margin-bottom:8px;">+ Добавить</button>
             ${cb('enabled', 'Включено')}${cb('remember', 'Запоминать скорость')}${cb('hold', 'Удерживать скорость (если сайт её сбрасывает)')}${cb('audio', 'Работать на аудио')}
             <label style="display:flex;align-items:center;gap:6px;margin:4px 0;">Значок скорости:
-              <select data-sp-cfg="badge" style="${inCss}"><option value="boosted">показывать, когда > 1×</option><option value="always">всегда</option><option value="off">не показывать</option></select></label>
+              <select data-sp-cfg="badge" style="${inCss}"><option value="boosted">выше 1×</option><option value="always">всегда</option><option value="off">только при смене</option></select></label>
             <label style="display:flex;align-items:center;gap:6px;">Скорости:
               <input data-sp-cfg="list" type="text" value="${esc(c.list)}" style="flex:1;min-width:0;${inCss}"></label>
-            <div style="color:#9ca3af;line-height:1.35;margin-top:4px;">Медленнее/Быстрее: значение пусто — соседняя скорость из списка, число — шаг. Назад/Вперёд — секунды. Сброс: ≠1 → 1, при 1 — прошлая. Клавиши работают на всех сайтах, кроме полей ввода.</div>`;
+            <div style="color:#9ca3af;line-height:1.35;margin-top:4px;">Медленнее/Быстрее: значение пусто — соседняя скорость из списка, число — шаг. Назад/Вперёд — секунды. Замедление и ускорение запоминаются отдельно (по умолчанию 0.5× и 2×). Повторное нажатие возвращает 1×. Сброс: ≠1 → 1, при 1 — прошлая. Клавиши работают на всех сайтах, кроме полей ввода.</div>`;
 sec.querySelector('[data-sp-cfg="badge"]').value = (typeof _spGetBadgeMode === "function" ? _spGetBadgeMode() : c.badge);
 ['enabled', 'remember', 'hold', 'audio'].forEach(k => { sec.querySelector(`[data-sp-cfg="${k}"]`).onchange = (e) => mossadSpeedSave({ [k]: e.target.checked }); });
-sec.querySelector('[data-sp-cfg="badge"]').onchange = (e) => { if (typeof _spSetBadgeMode === 'function') _spSetBadgeMode(e.target.value); mossadSpeedSave({ badge: e.target.value }); const m = mossadSpeedTarget(); if (m) { if (_spBadgeWanted(m)) mossadSpeedShowBadge(m); else _spHideBadge(); } };
+sec.querySelector('[data-sp-cfg="badge"]').onchange = (e) => { if (typeof _spSetBadgeMode === 'function') _spSetBadgeMode(e.target.value); mossadSpeedSave({ badge: e.target.value }); const m = mossadSpeedTarget(); if (m) _spFlash(m, e.target.value); };
 const listIn = sec.querySelector('[data-sp-cfg="list"]');
 listIn.onchange = () => { const v = listIn.value.trim() || MOSSAD_SPEED_LIST_DEFAULT; mossadSpeedSave({ list: v }); listIn.value = v; };
 const rowsBox = sec.querySelector('[data-sp-rows]');
@@ -849,7 +903,7 @@ const rows = mossadSpeedCfg().rows;
 rowsBox.innerHTML = rows.map((r, i) => `<div data-sp-row="${i}" style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
                 <select data-sp="a" style="width:190px;${inCss}">${opts}</select>
                 <button data-sp="key" style="min-width:70px;${inCss}cursor:pointer;color:#93c5fd;font-weight:bold;">${esc(keyLabel(r))}</button>
-                <input data-sp="v" type="text" value="${esc(r.v)}" placeholder="${r.a === 'slower' || r.a === 'faster' ? 'шаг списка' : (r.a === 'fav' ? '2' : (r.a === 'reset' || r.a === 'badge' ? '' : '5'))}" ${r.a === 'reset' || r.a === 'badge' ? 'disabled' : ''} style="width:60px;${inCss}">
+                <input data-sp="v" type="text" value="${esc(r.v)}" placeholder="${r.a === 'slower' || r.a === 'faster' ? 'шаг списка' : (r.a === 'fav' ? '2' : (['reset','badge','lastSlow','lastFast'].includes(r.a) ? '' : '5'))}" ${['reset','badge','lastSlow','lastFast'].includes(r.a) ? 'disabled' : ''} style="width:60px;${inCss}">
                 <button data-sp="x" title="Удалить строку" style="background:#374151;border:1px solid #4b5563;border-radius:4px;color:#f87171;cursor:pointer;padding:1px 7px;">X</button></div>`).join('');
 rowsBox.querySelectorAll('[data-sp-row]').forEach(el => { el.querySelector('[data-sp="a"]').value = rows[+el.dataset.spRow].a; });
 };
@@ -906,6 +960,15 @@ p.id = 'mossad-light-panel';
 p.style.cssText = 'position:fixed;top:40px;right:20px;z-index:2147483646;width:440px;max-width:94vw;max-height:85vh;overflow:auto;background:rgba(17,24,39,0.97);' +
 'border:1px solid #4b5563;border-radius:10px;padding:10px 12px;box-shadow:0 10px 30px rgba(0,0,0,0.6);font:12px system-ui,sans-serif;color:#e5e7eb;';
 p.innerHTML = '<div style="display:flex;align-items:center;margin-bottom:6px;"><b style="flex:1;">🎬 MOSSAD: видео и DND</b><button data-x style="background:none;border:none;color:#9ca3af;font-size:16px;cursor:pointer;">×</button></div><div data-body></div>';
+const update = document.createElement('a');
+update.href = 'https://raw.githubusercontent.com/eldmans/tm-scripts/grok/mossad.user.js';
+update.target = '_blank';
+update.rel = 'noopener';
+update.style.cssText = 'color:#60a5fa;margin:0 10px;';
+update.textContent = '↻ Обновить';
+const version = document.createElement('span');
+if (typeof GM_info !== 'undefined' && GM_info.script?.version) version.textContent = 'v' + GM_info.script.version;
+p.querySelector('[data-x]').before(version, update);
 (document.body || document.documentElement).appendChild(p);
 p.querySelector('[data-x]').onclick = () => p.remove();
 mossadLightRenderSettings(p.querySelector('[data-body]'));
@@ -913,7 +976,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (window.top === window.self && typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.84';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.93';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -1197,6 +1260,9 @@ promptHotkeysOn: true,
 promptHotkeys: 'download',
 grokNoPromptKeys: 'RWEZXGVCF',
 grokKeepSound: true,
+grokKeepVolume: null,
+grokKeepMute: null,
+watchPhotoRoute: false,
 grokQuotaEnabled: true,
 hfQuotaEnabled: true,
 hfQuotaDisplayMode: 'rem',
@@ -2749,12 +2815,12 @@ try { window.dispatchEvent(new KeyboardEvent('keyup', eventInit)); } catch(e) {}
 triggerUniversalFullScreen();
 }
 window.sendDpadKeyEvent = sendDpadKeyEvent;
-function findGrokNavButton(dir) {
+function findGrokNavButton(dir, scope = document) {
 const isNext = (dir === 'down' || dir === 'right');
 const labels = isNext
 ? ['next post', 'next', 'следующий', 'следующая', 'следующее']
 : ['previous post', 'previous', 'prev', 'предыдущий', 'предыдущая', 'предыдущее'];
-const btns = Array.from(document.querySelectorAll('button, [role="button"]'));
+const btns = Array.from(scope.querySelectorAll('button, [role="button"]'));
 return btns.find(b => {
 if (b.offsetWidth === 0 && b.offsetHeight === 0 && (!b.getClientRects || !b.getClientRects().length)) return false;
 const aria = (b.getAttribute('aria-label') || '').toLowerCase();
@@ -3992,6 +4058,20 @@ const LABEL_DEFS = [
 ['uiModeLabel', 'UI:', 'подпись переключателя режима интерфейса Grok'],
 ['watchDownload', '↓ Download', 'синяя кнопка скачивания на плашке-слушателе'],
 ['watchFolder', '📁…', 'кнопка временной подпапки на плашке-слушателе'],
+['watchPhotoRoute', 'Photos → 14Pics_HERE', 'подсказка переключателя отдельной папки для фото'],
+['grokRememberVolume', 'Запоминать громкость Grok / Remember volume', 'настройка сохранения громкости между роликами'],
+['grokRememberMute', 'Запоминать mute Grok / Remember mute', 'настройка сохранения mute между роликами'],
+['defaultsSlideshow', 'Слайд-шоу / Slideshow', 'раздел умолчаний'],
+['defaultsDownloads', 'Скачивание / Downloads', 'раздел умолчаний'],
+['defaultsInterface', 'Интерфейс / Interface', 'раздел умолчаний'],
+['defaultsPinterest', 'Pinterest', 'раздел умолчаний'],
+['defaultsOther', 'Прочее / Other', 'раздел умолчаний'],
+['defaultsApplyHint', '⇄ Отметь поля для применения во всех контейнерах / Apply checked fields to all containers', 'подсказка вкладки умолчаний'],
+['defaultsSave', '💾 Сохранить умолчания / Save defaults', 'кнопка сохранения умолчаний'],
+['defaultsTakeSite', '⬇ Взять настройки сайта / Load site settings', 'кнопка заполнения формы умолчаний'],
+['defaultsFactory', '↺ Заводские / Factory defaults', 'кнопка сброса умолчаний'],
+['defaultsApplyAll', '⇄ Все контейнеры / All containers', 'кнопка применения отмеченных умолчаний'],
+['defaultsApplySite', '➜ Этот сайт / This site', 'кнопка применения формы к текущему сайту'],
 ['watchTag', '<tag>', 'кнопка временного тега на плашке-слушателе'],
 ['hfTopAutoDl', '🤖', 'значок селектора HF Авто-DL в верхней полосе'],
 ];
@@ -4327,25 +4407,41 @@ return raw.replace(/\{([a-z0-9_]+)\}/gi, (_, k) => (vars[k] != null ? String(var
 return raw;
 }
 window.mossadRenderSessionTag = mossadRenderSessionTag;
-function _buildDownloadTargetParts(filename) {
+function mossadSessionTagWithCurrentSeparator() {
+const tag = window._mossadSessionTag || '';
+const oldSep = window._mossadSessionTagSep;
+const sep = mossadTplSep();
+return oldSep && oldSep !== sep ? tag.split(oldSep).join(sep) : tag;
+}
+function _buildDownloadTargetParts(filename, mediaType, mimeType = '') {
 let name = String(filename || 'file');
-const sessTag = mossadRenderSessionTag(typeof window._mossadSessionTag === 'string' ? window._mossadSessionTag : '');
+const sessTag = mossadRenderSessionTag(mossadSessionTagWithCurrentSeparator());
+let hasTag = false;
 if (sessTag) {
-const tagSep = ((typeof mossadTplSep === 'function') ? mossadTplSep() : '~') || '~';
+const tagSep = mossadTplSep();
 const escSep = tagSep.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const safeTag = sessTag
 .replace(/[\\/:*?"<>|]/g, tagSep)
 .replace(/[\s_~]+/g, tagSep)
-.replace(new RegExp(`(?:${escSep}){2,}`, 'g'), tagSep)
-.replace(new RegExp(`^(?:${escSep})+|(?:${escSep})+$`, 'g'), '')
 .trim();
-if (safeTag) {
-const cleanName = name.replace(new RegExp(`^(?:${escSep})+`), '');
-name = `${safeTag}${tagSep}${tagSep}${cleanName}`;
+const cleanTag = tagSep ? safeTag
+.replace(new RegExp(`(?:${escSep}){2,}`, 'g'), () => tagSep)
+.replace(new RegExp(`^(?:${escSep})+|(?:${escSep})+$`, 'g'), '') : safeTag;
+if (cleanTag) {
+hasTag = true;
+const cleanName = tagSep ? name.replace(new RegExp(`^(?:${escSep})+`), '') : name;
+name = `${cleanTag}${tagSep}${cleanName}`;
 }
 }
 const sessSub = (typeof window._mossadSessionSubfolder === 'string') ? window._mossadSessionSubfolder.trim() : '';
-const subfolder = sessSub || (typeof mossadGetSiteSubfolder === 'function' ? mossadGetSiteSubfolder() : '') || (config && config.subfolder) || '';
+const isPhoto = mediaType && mediaType !== 'photo' && mediaType !== 'image' ? false
+: mimeType && mimeType !== 'application/octet-stream' ? mimeType.startsWith('image/')
+: !!mediaType || /\.(?:jpe?g|png|gif|webp|avif|bmp|heic|tiff?)$/i.test(name);
+const usualSubfolder = sessSub || (typeof mossadGetSiteSubfolder === 'function' ? mossadGetSiteSubfolder() : '') || (config && config.subfolder) || '';
+const subfolder = window._mossadSessionW
+? (sessSub || hasTag ? ['W', sessSub].filter(Boolean).join('/') : '')
+: config.watchPhotoRoute === true && isPhoto
+? ['14Pics_HERE', sessSub].filter(Boolean).join('/') : usualSubfolder;
 const cleanSub = subfolder ? subfolder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : '';
 return {
 file: name,
@@ -4353,7 +4449,7 @@ subfolder: cleanSub,
 full: cleanSub ? `${cleanSub}/${name}` : name
 };
 }
-function mossadCollectDownloadMetadata(postUrl = null) {
+function mossadCollectDownloadMetadata(postUrl = null, details = {}) {
 const url = String(postUrl || location.href || '').trim();
 let prompt = '';
 let model = (typeof rootDomain !== 'undefined' && rootDomain) ? rootDomain : (location.hostname || '');
@@ -4376,17 +4472,17 @@ model = base ? (sm.subtype ? `${base} (${sm.subtype})` : base) : (sm.subtype || 
 }
 }
 } catch (_) {}
-return { prompt, url, model, promptHash };
+return { prompt, url, model, promptHash, author: details.author || '', title: details.title || '' };
 }
 window.mossadCollectDownloadMetadata = mossadCollectDownloadMetadata;
-async function _maybeInjectDownloadMetadata(rawBlob, postUrl = null) {
+async function _maybeInjectDownloadMetadata(rawBlob, postUrl = null, details = {}) {
 if (!rawBlob) return rawBlob;
 if (typeof config !== 'undefined' && config && config.embedMetadataEnabled === false) return rawBlob;
 if (typeof injectGrokMetadataToBlob !== 'function') return rawBlob;
 if (rawBlob.size > 120 * 1024 * 1024) return rawBlob;
 try {
-const meta = mossadCollectDownloadMetadata(postUrl);
-return await injectGrokMetadataToBlob(rawBlob, meta.prompt, meta.url, meta.model, meta.promptHash);
+const meta = mossadCollectDownloadMetadata(postUrl, details);
+return await injectGrokMetadataToBlob(rawBlob, meta.prompt, meta.url, meta.model, meta.promptHash, meta);
 } catch (err) {
 console.warn('[MOSSAD] _maybeInjectDownloadMetadata error:', err);
 return rawBlob;
@@ -4403,23 +4499,23 @@ return false;
 }
 return true;
 }
-function triggerDirectBlobDownload(url, filename, onErrorCallback, postUrl = null, onSuccess = null) {
+function triggerDirectBlobDownload(url, filename, onErrorCallback, postUrl = null, onSuccess = null, details = {}) {
 if (url && typeof url === 'string' && url.startsWith('blob:')) {
-fetchBlobFallback(url, filename, postUrl, onSuccess);
+fetchBlobFallback(url, filename, postUrl, onSuccess, details);
 return;
 }
 if (_shouldEmbedViaXhr(url, filename)) {
 _downloadViaXhrOrFetch(url, filename, () => {
-_triggerRawGmDownload(url, filename, onErrorCallback, postUrl, onSuccess);
-}, postUrl, onSuccess);
+_triggerRawGmDownload(url, filename, onErrorCallback, postUrl, onSuccess, details);
+}, postUrl, onSuccess, details);
 return;
 }
-_triggerRawGmDownload(url, filename, onErrorCallback, postUrl, onSuccess);
+_triggerRawGmDownload(url, filename, onErrorCallback, postUrl, onSuccess, details);
 }
-function _triggerRawGmDownload(url, filename, onErrorCallback, postUrl = null, onSuccess = null) {
+function _triggerRawGmDownload(url, filename, onErrorCallback, postUrl = null, onSuccess = null, details = {}) {
 if (typeof GM_download === 'function') {
 try {
-const parts = _buildDownloadTargetParts(filename);
+const parts = _buildDownloadTargetParts(filename, details.type);
 showToast(`⏳ Скачивание: ${parts.full}...`);
 GM_download({
 url: url,
@@ -4452,7 +4548,7 @@ doSave('', 0);
 },
 onerror: (err) => {
 console.warn('[MOSSAD] GM_download failed, trying fallback:', err);
-_downloadViaXhrOrFetch(url, filename, onErrorCallback, postUrl, onSuccess);
+_downloadViaXhrOrFetch(url, filename, onErrorCallback, postUrl, onSuccess, details);
 }
 });
 return;
@@ -4460,9 +4556,9 @@ return;
 console.warn('[MOSSAD] GM_download call exception:', e);
 }
 }
-_downloadViaXhrOrFetch(url, filename, onErrorCallback, postUrl, onSuccess);
+_downloadViaXhrOrFetch(url, filename, onErrorCallback, postUrl, onSuccess, details);
 }
-function _downloadViaXhrOrFetch(url, filename, onErrorCallback, postUrl = null, onSuccess = null) {
+function _downloadViaXhrOrFetch(url, filename, onErrorCallback, postUrl = null, onSuccess = null, details = {}) {
 if (typeof GM_xmlhttpRequest === 'function') {
 GM_xmlhttpRequest({
 method: 'GET',
@@ -4477,53 +4573,55 @@ showToast(`⏳ Скачивание: ${pct}%`);
 onload: async (res) => {
 if (res.status === 200 && res.response) {
 const rawBlob = res.response;
-const finalBlob = await _maybeInjectDownloadMetadata(rawBlob, postUrl);
-saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob);
+const finalBlob = await _maybeInjectDownloadMetadata(rawBlob, postUrl, details);
+saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob, details.type);
 if (onSuccess) { try { onSuccess(); } catch (e) {} }
 } else {
 if (onErrorCallback) onErrorCallback();
-else fetchBlobFallback(url, filename, postUrl);
+else fetchBlobFallback(url, filename, postUrl, null, details);
 }
 },
 onerror: () => {
 if (onErrorCallback) onErrorCallback();
-else fetchBlobFallback(url, filename, postUrl);
+else fetchBlobFallback(url, filename, postUrl, null, details);
 }
 });
 } else {
 if (onErrorCallback) onErrorCallback();
-else fetchBlobFallback(url, filename, postUrl);
+else fetchBlobFallback(url, filename, postUrl, null, details);
 }
 }
-function downloadBlobMedia(url, filename, postUrl = null) {
-triggerDirectBlobDownload(url, filename, null, postUrl);
+function downloadBlobMedia(url, filename, postUrl = null, details = {}) {
+triggerDirectBlobDownload(url, filename, null, postUrl, null, details);
 }
-function fetchBlobFallback(url, filename, postUrl = null, onSuccess = null) {
+function fetchBlobFallback(url, filename, postUrl = null, onSuccess = null, details = {}) {
 fetch(url).then(res => {
 if (!res.ok) throw new Error('HTTP ' + res.status);
 return res.blob();
 }).then(async (rawBlob) => {
-const finalBlob = await _maybeInjectDownloadMetadata(rawBlob, postUrl);
-saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob);
+const finalBlob = await _maybeInjectDownloadMetadata(rawBlob, postUrl, details);
+saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob, details.type);
 if (onSuccess) { try { onSuccess(); } catch (e) {} }
 })
 .catch(err => {
 console.warn('[MOSSAD] fetch blob failed, using <a> download:', err);
 const a = document.createElement('a');
 a.href = url;
-a.download = filename;
+const parts = _buildDownloadTargetParts(filename, details.type);
+a.download = parts.file;
 a.target = '_self';
 document.body.appendChild(a);
 a.click();
 setTimeout(() => a.remove(), 1000);
-showToast('📥 Скачивание запущено через браузер');
+showToast(parts.subfolder ? `⚠️ Браузер скачивает без подпапки: ${parts.file}` : '📥 Скачивание запущено через браузер', !!parts.subfolder);
 if (onSuccess) { try { onSuccess(); } catch (e) {} }
 });
 }
-function saveBlobToDisk(blob, filename, directUrl = null, postUrl = null, rawBlobForHash = null) {
+function saveBlobToDisk(blob, filename, directUrl = null, postUrl = null, rawBlobForHash = null, mediaType = null) {
 const activeDom = (typeof canonicalDomain !== 'undefined' ? canonicalDomain : rootDomain);
-const parts = _buildDownloadTargetParts(filename);
-if (typeof computeSHA256 === 'function' && typeof saveFileToHistory === 'function') {
+const parts = _buildDownloadTargetParts(filename, mediaType, blob.type);
+const recordDownload = (savedPath) => {
+if (typeof computeSHA256 !== 'function' || typeof saveFileToHistory !== 'function') return;
 const hashSrc = rawBlobForHash || blob;
 const rawSlice = hashSrc.slice(0, 65536);
 const hasEnriched = Boolean(rawBlobForHash && rawBlobForHash !== blob);
@@ -4536,7 +4634,7 @@ hash,
 diskHash: diskHash || '',
 diskSize: blob.size,
 filename: parts.file,
-path: parts.full,
+path: savedPath,
 rootFilename: extractRootFilename(parts.file),
 url: directUrl || location.href,
 postUrl: postUrl || location.href,
@@ -4545,7 +4643,7 @@ domain: activeDom
 });
 if (typeof mossadRecordSiteDownload === 'function') mossadRecordSiteDownload(activeDom);
 });
-}
+};
 const blobUrl = URL.createObjectURL(blob);
 const fallbackAnchorSave = (warnSub = false) => {
 const a = document.createElement('a');
@@ -4553,6 +4651,7 @@ a.href = blobUrl;
 a.download = parts.file;
 document.body.appendChild(a);
 a.click();
+recordDownload(parts.file);
 setTimeout(() => { a.remove(); URL.revokeObjectURL(blobUrl); }, 2000);
 const siteCount = (typeof mossadGetSiteDlCount === 'function') ? mossadGetSiteDlCount() : 0;
 if (warnSub) {
@@ -4568,6 +4667,7 @@ url: blobUrl,
 name: parts.full,
 saveAs: false,
 onload: () => {
+recordDownload(parts.full);
 setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
 const siteCount = (typeof mossadGetSiteDlCount === 'function') ? mossadGetSiteDlCount() : 0;
 showToast(siteCount ? `✅ Сохранено в ${parts.subfolder}! [№${siteCount}]` : `✅ Сохранено в ${parts.subfolder}!`);
@@ -4577,7 +4677,7 @@ onerror: () => fallbackAnchorSave(true)
 return;
 } catch (_) {}
 }
-fallbackAnchorSave(false);
+fallbackAnchorSave(!!parts.subfolder);
 }
 
 // ── src/download/history.js ──
@@ -5787,7 +5887,16 @@ crc = table[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
 }
 return (crc ^ 0xFFFFFFFF) >>> 0;
 }
-function injectPngMetadata(buffer, prompt, url, model = '', promptHash = '') {
+function mossadMetadataComment(prompt, url, model, promptHash, author = '', title = '') {
+return [
+`Prompt: ${prompt}`, `URL: ${url}`,
+...(author ? [`Author: ${author}`] : []),
+...(title ? [`Title: ${title}`] : []),
+...(model ? [`Model: ${model}`] : []),
+...(promptHash ? [`Hash: ${promptHash}`] : [])
+].join('\n');
+}
+function injectPngMetadata(buffer, prompt, url, model = '', promptHash = '', { author = '', title = '' } = {}) {
 try {
 const u8 = new Uint8Array(buffer);
 if (u8.length < 33 || u8[0] !== 0x89 || u8[1] !== 0x50 || u8[2] !== 0x4E || u8[3] !== 0x47) {
@@ -5813,7 +5922,7 @@ const crc = calculateCrc32(crcBytes);
 view.setUint32(8 + chunkLen, crc, false);
 return chunk;
 }
-const commentText = `Prompt: ${prompt}\nURL: ${url}${model ? `\nModel: ${model}` : ''}${promptHash ? `\nHash: ${promptHash}` : ''}`;
+const commentText = mossadMetadataComment(prompt, url, model, promptHash, author, title);
 const chunks = [
 makeTextChunk('Description', prompt),
 makeTextChunk('Comment', commentText),
@@ -5821,6 +5930,8 @@ makeTextChunk('Source', url),
 makeTextChunk('prompt', prompt),
 makeTextChunk('parameters', prompt)
 ];
+if (author) chunks.push(makeTextChunk('Author', author));
+if (title) chunks.push(makeTextChunk('Title', title));
 if (model) {
 chunks.push(makeTextChunk('source', model));
 chunks.push(makeTextChunk('model', model));
@@ -5844,14 +5955,14 @@ console.warn('[MOSSAD] injectPngMetadata error:', e);
 return buffer;
 }
 }
-function injectJpegMetadata(buffer, prompt, url, model = '', promptHash = '') {
+function injectJpegMetadata(buffer, prompt, url, model = '', promptHash = '', { author = '', title = '' } = {}) {
 try {
 const u8 = new Uint8Array(buffer);
 if (u8.length < 4 || u8[0] !== 0xFF || u8[1] !== 0xD8) {
 return buffer;
 }
 const textEncoder = new TextEncoder();
-const comText = `Prompt: ${prompt}\nURL: ${url}${model ? `\nModel: ${model}` : ''}${promptHash ? `\nHash: ${promptHash}` : ''}`;
+const comText = mossadMetadataComment(prompt, url, model, promptHash, author, title);
 const comBytes = textEncoder.encode(comText);
 const comLen = Math.min(comBytes.length, 65530);
 const comMarker = new Uint8Array(4 + comLen);
@@ -5862,8 +5973,8 @@ comMarker.set(comBytes.subarray(0, comLen), 4);
 const escapeXml = (s) => (s || '').replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '\'': '&apos;', '"': '&quot;' }[c]));
 const cleanXmlPrompt = escapeXml(prompt);
 const cleanXmlUrl = escapeXml(url);
-const cleanXmlModel = escapeXml(model || 'Grok');
-const cleanXmlTitle = escapeXml((prompt || '').slice(0, 60));
+const cleanXmlModel = escapeXml(author || model || 'Grok');
+const cleanXmlTitle = escapeXml(title || (prompt || '').slice(0, 60));
 const cleanXmlHash = escapeXml(promptHash);
 const xmpXml = `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:description><rdf:Alt><rdf:li xml:lang="x-default">${cleanXmlPrompt}</rdf:li></rdf:Alt></dc:description><dc:source>${cleanXmlUrl}</dc:source><dc:creator><rdf:Seq><rdf:li>${cleanXmlModel}</rdf:li></rdf:Seq></dc:creator><dc:title><rdf:Alt><rdf:li xml:lang="x-default">${cleanXmlTitle}</rdf:li></rdf:Alt></dc:title><dc:identifier>${cleanXmlHash}</dc:identifier></rdf:Description></rdf:RDF></x:xmpmeta>`;
 const xmpHeader = textEncoder.encode('http://ns.adobe.com/xap/1.0/\0');
@@ -5900,7 +6011,7 @@ console.warn('[MOSSAD] injectJpegMetadata error:', e);
 return buffer;
 }
 }
-function injectMp4Metadata(buffer, prompt, url, model = '', promptHash = '') {
+function injectMp4Metadata(buffer, prompt, url, model = '', promptHash = '', { author = '', title = '' } = {}) {
 try {
 const u8 = new Uint8Array(buffer);
 const view = new DataView(buffer);
@@ -5965,18 +6076,18 @@ const tagUrl1 = new Uint8Array([0x70, 0x75, 0x72, 0x6C]);
 const tagUrl2 = new Uint8Array([0xA9, 0x75, 0x72, 0x6C]);
 const tagArt = new Uint8Array([0xA9, 0x41, 0x52, 0x54]);
 const tagNam = new Uint8Array([0xA9, 0x6E, 0x61, 0x6D]);
-const commentText = `Prompt: ${prompt}\nURL: ${url}${model ? `\nModel: ${model}` : ''}${promptHash ? `\nHash: ${promptHash}` : ''}`;
+const commentText = mossadMetadataComment(prompt, url, model, promptHash, author, title);
 const items = [
 makeIlstItem(tagDes, prompt),
 makeIlstItem(tagCmt, commentText),
 makeIlstItem(tagUrl1, url),
 makeIlstItem(tagUrl2, url)
 ];
-if (model) {
-items.push(makeIlstItem(tagArt, model));
+if (author || model) {
+items.push(makeIlstItem(tagArt, author || model));
 }
-if (prompt) {
-items.push(makeIlstItem(tagNam, prompt.slice(0, 60)));
+if (title || prompt) {
+items.push(makeIlstItem(tagNam, title || prompt.slice(0, 60)));
 }
 const totalItemsLen = items.reduce((acc, it) => acc + it.length, 0);
 const ilstPayload = new Uint8Array(totalItemsLen);
@@ -6079,7 +6190,7 @@ console.warn('[MOSSAD] injectMp4Metadata error:', e);
 return buffer;
 }
 }
-function injectWebpMetadata(buffer, prompt, url, model = '', promptHash = '') {
+function injectWebpMetadata(buffer, prompt, url, model = '', promptHash = '', { author = '', title = '' } = {}) {
 try {
 const u8 = new Uint8Array(buffer);
 const view = new DataView(buffer);
@@ -6091,8 +6202,8 @@ const textEncoder = new TextEncoder();
 const escapeXml = (s) => (s || '').replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '\'': '&apos;', '"': '&quot;' }[c]));
 const cleanXmlPrompt = escapeXml(prompt);
 const cleanXmlUrl = escapeXml(url);
-const cleanXmlModel = escapeXml(model || 'Grok');
-const cleanXmlTitle = escapeXml((prompt || '').slice(0, 60));
+const cleanXmlModel = escapeXml(author || model || 'Grok');
+const cleanXmlTitle = escapeXml(title || (prompt || '').slice(0, 60));
 const cleanXmlHash = escapeXml(promptHash);
 const xmpXml = `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:description><rdf:Alt><rdf:li xml:lang="x-default">${cleanXmlPrompt}</rdf:li></rdf:Alt></dc:description><dc:source>${cleanXmlUrl}</dc:source><dc:creator><rdf:Seq><rdf:li>${cleanXmlModel}</rdf:li></rdf:Seq></dc:creator><dc:title><rdf:Alt><rdf:li xml:lang="x-default">${cleanXmlTitle}</rdf:li></rdf:Alt></dc:title><dc:identifier>${cleanXmlHash}</dc:identifier></rdf:Description></rdf:RDF></x:xmpmeta>`;
 const xmpBytes = textEncoder.encode(xmpXml);
@@ -6114,7 +6225,7 @@ console.warn('[MOSSAD] injectWebpMetadata error:', e);
 return buffer;
 }
 }
-async function injectGrokMetadataToBlob(rawBlob, prompt, url, model = '', promptHash = '') {
+async function injectGrokMetadataToBlob(rawBlob, prompt, url, model = '', promptHash = '', { author = '', title = '' } = {}) {
 if (!rawBlob) return rawBlob;
 const cleanPrompt = (prompt || '').trim();
 const cleanUrl = (url || location.href || '').trim();
@@ -6125,17 +6236,17 @@ const u8 = new Uint8Array(arrayBuffer);
 if (u8.length < 12) return rawBlob;
 let enrichedBuffer = arrayBuffer;
 if (u8[4] === 0x66 && u8[5] === 0x74 && u8[6] === 0x79 && u8[7] === 0x70) {
-enrichedBuffer = injectMp4Metadata(arrayBuffer, cleanPrompt, cleanUrl, model, promptHash);
+enrichedBuffer = injectMp4Metadata(arrayBuffer, cleanPrompt, cleanUrl, model, promptHash, { author, title });
 }
 else if (u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4E && u8[3] === 0x47) {
-enrichedBuffer = injectPngMetadata(arrayBuffer, cleanPrompt, cleanUrl, model, promptHash);
+enrichedBuffer = injectPngMetadata(arrayBuffer, cleanPrompt, cleanUrl, model, promptHash, { author, title });
 }
 else if (u8[0] === 0xFF && u8[1] === 0xD8) {
-enrichedBuffer = injectJpegMetadata(arrayBuffer, cleanPrompt, cleanUrl, model, promptHash);
+enrichedBuffer = injectJpegMetadata(arrayBuffer, cleanPrompt, cleanUrl, model, promptHash, { author, title });
 }
 else if (u8[0] === 0x52 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x46 &&
 u8[8] === 0x57 && u8[9] === 0x45 && u8[10] === 0x42 && u8[11] === 0x50) {
-enrichedBuffer = injectWebpMetadata(arrayBuffer, cleanPrompt, cleanUrl, model, promptHash);
+enrichedBuffer = injectWebpMetadata(arrayBuffer, cleanPrompt, cleanUrl, model, promptHash, { author, title });
 }
 return new Blob([enrichedBuffer], { type: rawBlob.type || 'application/octet-stream' });
 } catch (err) {
@@ -6147,17 +6258,23 @@ function mossadGetMetadataPreviewSpec(info = {}) {
 const cleanPrompt = String(info.prompt || '').trim();
 const cleanUrl = String(info.url || (typeof location !== 'undefined' ? location.href : '') || '').trim();
 const cleanModel = String(info.model || '').trim();
+const author = String(info.author || '').trim();
+const title = String(info.title || '').trim();
+const artist = author || cleanModel;
+const displayTitle = title || cleanPrompt.slice(0, 60);
 const cleanHash = String(info.promptHash || '').trim();
 const cleanTs = String(info.timestamp || new Date().toISOString().replace('T', ' ').slice(0, 19));
 const ext = String(info.ext || 'mp4').toLowerCase().replace(/^\./, '');
 const willInject = Boolean(cleanPrompt || cleanUrl || cleanModel);
-const commentText = `Prompt: ${cleanPrompt}\nURL: ${cleanUrl}${cleanModel ? `\nModel: ${cleanModel}` : ''}${cleanHash ? `\nHash: ${cleanHash}` : ''}`;
+const commentText = mossadMetadataComment(cleanPrompt, cleanUrl, cleanModel, cleanHash, author, title);
 const fields = [
 { name: 'Description', value: cleanPrompt, empty: !cleanPrompt, where: 'PNG tEXt:Description', emptyBehavior: 'empty_written' },
 { name: 'Comment', value: commentText, empty: !commentText, where: 'PNG tEXt:Comment / JPEG COM / MP4 ©cmt', emptyBehavior: 'empty_written' },
 { name: 'Source', value: cleanUrl, empty: !cleanUrl, where: 'PNG tEXt:Source / XMP dc:source / MP4 purl,©url', emptyBehavior: 'empty_written' },
 { name: 'prompt', value: cleanPrompt, empty: !cleanPrompt, where: 'PNG tEXt:prompt / XMP dc:description / MP4 ©des', emptyBehavior: 'empty_written' },
 { name: 'parameters', value: cleanPrompt, empty: !cleanPrompt, where: 'PNG tEXt:parameters', emptyBehavior: 'empty_written' },
+...(author ? [{ name: 'Author', value: author, empty: false, where: 'PNG Author / XMP dc:creator / MP4 ©ART', emptyBehavior: 'skipped' }] : []),
+...(title ? [{ name: 'Title', value: title, empty: false, where: 'PNG Title / XMP dc:title / MP4 ©nam', emptyBehavior: 'skipped' }] : []),
 { name: 'model', value: cleanModel, empty: !cleanModel, where: 'PNG model,source / XMP dc:creator / MP4 ©ART', emptyBehavior: 'conditional_fallback' },
 { name: 'prompt_hash', value: cleanHash, empty: !cleanHash, where: 'PNG prompt_hash / XMP dc:identifier / Comment', emptyBehavior: 'skipped' },
 { name: 'timestamp', value: cleanTs, empty: false, where: 'PNG tEXt:timestamp', emptyBehavior: 'always' },
@@ -6172,21 +6289,23 @@ png: [
 { atom: 'tEXt: source', val: cleanModel, written: willInject && Boolean(cleanModel), empty: !cleanModel, skippedIfEmpty: true },
 { atom: 'tEXt: model', val: cleanModel, written: willInject && Boolean(cleanModel), empty: !cleanModel, skippedIfEmpty: true },
 { atom: 'tEXt: prompt_hash', val: cleanHash, written: willInject && Boolean(cleanHash), empty: !cleanHash, skippedIfEmpty: true },
+...(author ? [{ atom: 'tEXt: Author', val: author, written: willInject, empty: false }] : []),
+...(title ? [{ atom: 'tEXt: Title', val: title, written: willInject, empty: false }] : []),
 { atom: 'tEXt: timestamp', val: cleanTs, written: willInject, empty: false },
 ],
 jpeg: [
 { atom: 'COM (FF FE)', val: commentText, written: willInject, empty: false },
 { atom: 'XMP dc:description', val: cleanPrompt, written: willInject, empty: !cleanPrompt },
 { atom: 'XMP dc:source', val: cleanUrl, written: willInject, empty: !cleanUrl },
-{ atom: 'XMP dc:creator', val: cleanModel || 'Grok', written: willInject, empty: !cleanModel, fallback: !cleanModel ? 'Grok' : '' },
-{ atom: 'XMP dc:title', val: cleanPrompt.slice(0, 60), written: willInject, empty: !cleanPrompt },
+{ atom: 'XMP dc:creator', val: artist || 'Grok', written: willInject, empty: !artist, fallback: !artist ? 'Grok' : '' },
+{ atom: 'XMP dc:title', val: displayTitle, written: willInject, empty: !displayTitle },
 { atom: 'XMP dc:identifier', val: cleanHash, written: willInject, empty: !cleanHash },
 ],
 webp: [
 { atom: 'RIFF XMP dc:description', val: cleanPrompt, written: willInject, empty: !cleanPrompt },
 { atom: 'RIFF XMP dc:source', val: cleanUrl, written: willInject, empty: !cleanUrl },
-{ atom: 'RIFF XMP dc:creator', val: cleanModel || 'Grok', written: willInject, empty: !cleanModel, fallback: !cleanModel ? 'Grok' : '' },
-{ atom: 'RIFF XMP dc:title', val: cleanPrompt.slice(0, 60), written: willInject, empty: !cleanPrompt },
+{ atom: 'RIFF XMP dc:creator', val: artist || 'Grok', written: willInject, empty: !artist, fallback: !artist ? 'Grok' : '' },
+{ atom: 'RIFF XMP dc:title', val: displayTitle, written: willInject, empty: !displayTitle },
 { atom: 'RIFF XMP dc:identifier', val: cleanHash, written: willInject, empty: !cleanHash },
 ],
 mp4: [
@@ -6194,8 +6313,8 @@ mp4: [
 { atom: 'ilst.©cmt (Comment)', val: commentText, written: willInject, empty: false },
 { atom: 'ilst.purl (Posting URL)', val: cleanUrl, written: willInject, empty: !cleanUrl },
 { atom: 'ilst.©url (URL)', val: cleanUrl, written: willInject, empty: !cleanUrl },
-{ atom: 'ilst.©ART (Artist/Model)', val: cleanModel, written: willInject && Boolean(cleanModel), empty: !cleanModel, skippedIfEmpty: true },
-{ atom: 'ilst.©nam (Title)', val: cleanPrompt.slice(0, 60), written: willInject && Boolean(cleanPrompt), empty: !cleanPrompt, skippedIfEmpty: true },
+{ atom: 'ilst.©ART (Artist/Model)', val: artist, written: willInject && Boolean(artist), empty: !artist, skippedIfEmpty: true },
+{ atom: 'ilst.©nam (Title)', val: displayTitle, written: willInject && Boolean(displayTitle), empty: !displayTitle, skippedIfEmpty: true },
 ],
 };
 let activeContainer = 'mp4';
@@ -6598,21 +6717,31 @@ if (r.width > 0 && r.height > 0 && r.width <= 80 && r.height <= 80 && v.closest(
 return false;
 }
 function grokReadSoundPref() {
-try { const p = JSON.parse(sessionStorage.getItem(GROK_SOUND_PREF_KEY) || 'null'); return (p && typeof p.muted === 'boolean') ? p : null; } catch (e) { return null; }
+try {
+const p = JSON.parse(sessionStorage.getItem(GROK_SOUND_PREF_KEY) || 'null');
+return p && (typeof p.muted === 'boolean' || typeof p.volume === 'number') ? p : null;
+} catch (e) { return null; }
+}
+function grokRememberSoundField(field) {
+return rootDomain === 'grok.com' && (config[field] ?? config.grokKeepSound) !== false;
 }
 function grokSaveSoundPref(v) {
-if (!v) return;
-try { sessionStorage.setItem(GROK_SOUND_PREF_KEY, JSON.stringify({ muted: !!v.muted, volume: (typeof v.volume === 'number' && isFinite(v.volume)) ? v.volume : 1, t: Date.now() })); } catch (e) {}
+if (!v || !_grokSoundPersistOn()) return;
+const pref = grokReadSoundPref() || {};
+if (grokRememberSoundField('grokKeepMute')) pref.muted = !!v.muted;
+if (grokRememberSoundField('grokKeepVolume') && Number.isFinite(v.volume)) pref.volume = v.volume;
+pref.t = Date.now();
+try { sessionStorage.setItem(GROK_SOUND_PREF_KEY, JSON.stringify(pref)); } catch (e) {}
 }
 function _grokSoundPersistOn() {
-return rootDomain === 'grok.com' && config.grokKeepSound !== false;
+return grokRememberSoundField('grokKeepVolume') || grokRememberSoundField('grokKeepMute');
 }
 function grokApplySoundPref(v) {
 const p = grokReadSoundPref();
 if (!p || !v || !v.isConnected || _isGrokFilmstripVideo(v)) return false;
 let changed = false;
-if (typeof p.volume === 'number' && p.volume >= 0 && p.volume <= 1 && Math.abs((v.volume || 0) - p.volume) > 0.01) { _soundApplyingUntil = Date.now() + 600; try { v.volume = p.volume; changed = true; } catch (e) {} }
-if (!!v.muted !== p.muted) {
+if (grokRememberSoundField('grokKeepVolume') && typeof p.volume === 'number' && p.volume >= 0 && p.volume <= 1 && Math.abs((v.volume || 0) - p.volume) > 0.01) { _soundApplyingUntil = Date.now() + 600; try { v.volume = p.volume; changed = true; } catch (e) {} }
+if (grokRememberSoundField('grokKeepMute') && typeof p.muted === 'boolean' && !!v.muted !== p.muted) {
 changed = true;
 _soundApplyingUntil = Date.now() + 600;
 const active = (typeof getActiveVideo === 'function') ? getActiveVideo() : null;
@@ -6622,9 +6751,13 @@ const lbl = (btn.getAttribute('aria-label') || btn.getAttribute('title') || '').
 const btnShowsMuted = lbl.includes('unmute') || lbl.includes('включить');
 if (btnShowsMuted !== p.muted) triggerClick(btn);
 }
+const gestureAt = _soundGestureAt;
 [150, 450].forEach(delay => {
 setTimeout(() => {
-if (v.isConnected && !!v.muted !== p.muted) { _soundApplyingUntil = Date.now() + 300; v.muted = p.muted; }
+if (grokRememberSoundField('grokKeepMute') && _soundGestureAt === gestureAt && v.isConnected && !!v.muted !== p.muted) {
+_soundApplyingUntil = Date.now() + 300;
+v.muted = p.muted;
+}
 }, delay);
 });
 }
@@ -6666,7 +6799,7 @@ document.addEventListener('play', _grokSoundOnVideoStart, true);
 document.addEventListener('loadeddata', _grokSoundOnVideoStart, true);
 document.addEventListener('volumechange', (e) => {
 const v = e.target;
-if (!v || v.tagName !== 'VIDEO' || _isGrokFilmstripVideo(v)) return;
+if (!v || v.tagName !== 'VIDEO' || _isGrokFilmstripVideo(v) || !_grokSoundPersistOn()) return;
 const now = Date.now();
 if (now < _soundApplyingUntil) return;
 if (now - _soundGestureAt > 800) return;
@@ -7261,17 +7394,17 @@ const isBlobUrl = media.url.startsWith('blob:');
 const handleBlobResponse = async (rawBlob) => {
 try {
 if (typeof config !== 'undefined' && config && config.embedMetadataEnabled === false) {
-saveBlobToDisk(rawBlob, grokFilename, media.url, currentPostUrl, rawBlob);
+saveBlobToDisk(rawBlob, grokFilename, media.url, currentPostUrl, rawBlob, media.type);
 onDownloadFinalized();
 return;
 }
 showToast('⏳ Запись метаданных...');
 const enrichedBlob = await injectGrokMetadataToBlob(rawBlob, prompt, currentPostUrl, model, promptHash);
-saveBlobToDisk(enrichedBlob, grokFilename, media.url, currentPostUrl, rawBlob);
+saveBlobToDisk(enrichedBlob, grokFilename, media.url, currentPostUrl, rawBlob, media.type);
 onDownloadFinalized();
 } catch (err) {
 console.error('[MOSSAD] Metadata injection failed, saving raw blob:', err);
-saveBlobToDisk(rawBlob, grokFilename, media.url, currentPostUrl, rawBlob);
+saveBlobToDisk(rawBlob, grokFilename, media.url, currentPostUrl, rawBlob, media.type);
 onDownloadFinalized();
 }
 };
@@ -7349,8 +7482,8 @@ if (!urlOrStr) return '';
 const m = urlOrStr.match(/(?:post|generated)\/([a-f0-9-]{36})/i);
 return m ? m[1].toLowerCase() : '';
 }
-function grokGetFilmstripItems() {
-return Array.from(document.querySelectorAll('[data-filmstrip-item="true"], button[aria-label*="Thumbnail"], button[aria-label*="thumbnail"]'));
+function grokGetFilmstripItems(scope = document) {
+return Array.from(scope.querySelectorAll('[data-filmstrip-item="true"], button[aria-label*="Thumbnail"], button[aria-label*="thumbnail"]'));
 }
 function grokFindFilmstripItemByUuid(uuid) {
 if (!uuid) return null;
@@ -7367,8 +7500,7 @@ if (dataId && dataId.includes(cleanUuid)) return true;
 return false;
 }) || null;
 }
-function grokGetActiveFilmstripIndex() {
-const items = grokGetFilmstripItems();
+function grokGetActiveFilmstripIndex(items = grokGetFilmstripItems()) {
 if (items.length === 0) return -1;
 const activeByClass = items.findIndex(btn => {
 if (btn.getAttribute('aria-selected') === 'true') return true;
@@ -7392,10 +7524,10 @@ if (activeByMatch !== -1) return activeByMatch;
 }
 return -1;
 }
-function grokStepFilmstrip(isNext = true) {
-const items = grokGetFilmstripItems();
+function grokStepFilmstrip(isNext = true, scope = document) {
+const items = grokGetFilmstripItems(scope);
 if (items.length <= 1) return false;
-const curIdx = grokGetActiveFilmstripIndex();
+const curIdx = grokGetActiveFilmstripIndex(items);
 const safeCurIdx = curIdx !== -1 ? curIdx : 0;
 const loop = !!config.loopFeed;
 let nextIdx;
@@ -8014,12 +8146,37 @@ _grokAutoSkipHiddenLibrarySlide(dir, curKey, attempt + 1);
 }
 }, 180);
 }
+function grokLibraryHandleViewerArrow(e) {
+if (!isGrokLibraryMediaView()) return false;
+const dir = e.key === 'ArrowDown' ? 'down' : 'up';
+const viewer = _grokHasOpenViewer();
+const nav = findGrokNavButton(dir, viewer || document);
+if (!nav && !viewer?.querySelector('video, img')) return false;
+if (grokGetLibraryFilter() !== 'all') return grokLibraryStepFiltered(dir, false);
+if (nav) {
+nav.click();
+return true;
+}
+const active = document.activeElement;
+if (viewer.contains(active) && !active.matches('input[type="range"]') && !grokIsFocusTrappedInPlayer()) return false;
+if (grokStepFilmstrip(dir === 'down', viewer)) return true;
+if (!viewer.hasAttribute('tabindex')) viewer.tabIndex = -1;
+viewer.focus({ preventScroll: true });
+const keyCode = e.key === 'ArrowDown' ? 40 : 38;
+const step = new KeyboardEvent('keydown', {
+key: e.key, code: e.key, keyCode, which: keyCode,
+bubbles: true, cancelable: true, composed: true, repeat: e.repeat
+});
+step.__mossadLibraryArrow = true;
+viewer.dispatchEvent(step);
+return true;
+}
 function grokLibraryStepFiltered(dir = 'down', isSlideshow = false) {
 if (!isGrokLibraryMediaView()) return false;
 const mode = grokGetLibraryFilter();
 const isFwd = (dir === 'down' || dir === 'right');
 const openViewer = _grokHasOpenViewer();
-const viewerNavBtn = (typeof findGrokNavButton === 'function') ? findGrokNavButton(dir) : null;
+const viewerNavBtn = (typeof findGrokNavButton === 'function') ? findGrokNavButton(dir, openViewer || document) : null;
 if (mode !== 'all' && !openViewer && !viewerNavBtn) {
 grokApplyLibraryFilterAndBadges();
 const visibleEntries = _grokCollectLibraryCardEntries().filter(e => e.type === mode && e.card.getAttribute('data-mossad-lib-hidden') !== '1');
@@ -11075,6 +11232,7 @@ function grokComposerArrowCtl(e) {
 if (rootDomain !== 'grok.com' || !e || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return null;
 if (e.ctrlKey || e.altKey || e.metaKey) return null;
 const ae = document.activeElement;
+if (ae?.closest('#mossad-watch-editor') || e.__mossadLibraryArrow) return null;
 const pop = _gcOpenPopover();
 if (pop) {
 return { kind: 'popover', pop, cur: (ae && pop.contains(ae)) ? ae : null };
@@ -11198,6 +11356,7 @@ return;
 window.addEventListener('keydown', function grokComposerEnterKey(e) {
 if (rootDomain !== 'grok.com' || window.capturingFor !== null) return;
 if (e.key !== 'Enter') return;
+if (document.activeElement?.closest('#mossad-watch-editor')) return;
 if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
 const pop = _gcOpenPopover();
 if (pop) {
@@ -15081,6 +15240,8 @@ if (typeof closeSettingsWindow === 'function') closeSettingsWindow(true);
 } else if (typeof openSettingsWindow === 'function') {
 openSettingsWindow();
 }
+} else if (d.cmd === 'openSettings') {
+openSettingsWindow();
 } else if (d.cmd === 'openTodos') {
 if (typeof toggleSettingsWindow === 'function') toggleSettingsWindow('todos');
 } else if (d.cmd === 'slideshowPanel') {
@@ -16091,6 +16252,17 @@ account: typeof mossadGetAccount === 'function' ? mossadGetAccount() : '',
 isInput: Boolean(media && media.isInput),
 };
 }
+function mossadDownloadPostUrl(media) {
+const redGifsId = rootDomain.includes('redgifs.com') && media.itemId !== 'video' && /^[a-z0-9]+$/i.test(media.itemId || '') ? media.itemId : '';
+return redGifsId ? `https://www.redgifs.com/watch/${redGifsId}` : (media.postUrl || location.href);
+}
+function mossadDownloadDetails(media, fctx) {
+return {
+type: media.type,
+author: fctx.authorName,
+title: media.title || document.querySelector('meta[property="og:title"]')?.content || document.title
+};
+}
 let _activeDuplicateRecord = null;
 function triggerDownload(bypassDuplicateCheck = false, duplicateRecord = null, onDoneCallback = null, presetMedia = null) {
 if (typeof window.mossadShowPillsIfHidden === 'function') {
@@ -16139,7 +16311,7 @@ else if (onDoneCallback) onDoneCallback();
 return;
 }
 const primaryUrl = media.urls[0];
-const canonicalPostUrl = media.postUrl || location.href;
+const canonicalPostUrl = mossadDownloadPostUrl(media);
 const hfEngine = window.MOSSAD_ENGINES?.huggingface;
 const isHfTab = Boolean(hfEngine && hfEngine.isSupported && hfEngine.isSupported());
 if (isHfTab && !bypassDuplicateCheck && !isDuplicateConfirmed(primaryUrl)) {
@@ -16222,6 +16394,7 @@ const dupNum = dupInfo ? (dupInfo.count || 1) : 1;
 const dblSuffix = isDup ? ` DBL${dupNum}` : '';
 const siteCount = (typeof mossadIncSiteDlCount === 'function') ? mossadIncSiteDlCount(rootDomain) : 1;
 const fctx = mossadFilenameContext(media);
+const downloadDetails = mossadDownloadDetails(media, fctx);
 const postId = fctx.postId;
 const convId = fctx.convId;
 const shortId = postId.replace(/^grok-video-/, '').slice(0, 8);
@@ -16274,12 +16447,12 @@ function tryNext() {
 if (attemptedIndex >= urls.length) {
 console.warn('Все ссылки не сработали, fallback на Blob...');
 if (onDoneCallback) onDoneCallback();
-downloadBlobMedia(urls[0], filename, canonicalPostUrl);
+downloadBlobMedia(urls[0], filename, canonicalPostUrl, downloadDetails);
 return;
 }
 const targetUrl = urls[attemptedIndex++];
 showToast('⏳ Запуск скачивания...');
-triggerDirectBlobDownload(targetUrl, filename, tryNext, canonicalPostUrl, onDoneCallback);
+triggerDirectBlobDownload(targetUrl, filename, tryNext, canonicalPostUrl, onDoneCallback, downloadDetails);
 if (!postActionDone) { postActionDone = true; try { mossadBeep('start'); } catch (e) {} performPostDownloadAction(); }
 }
 tryNext();
@@ -18669,7 +18842,8 @@ const m = await pinterestResolveMedia();
 const ctx = (m && m.error)
 ? mossadFilenameContext({ type: 'video', desc: (pinterestCachedPinInfo() || {}).desc || '' })
 : mossadFilenameContext(m || {});
-ctx._metaInfo = { prompt: ctx.desc || '', url: (m && m.postUrl) || location.href, model: '', promptHash: '', ext: ctx.ext || 'jpg', isGrok: false };
+const postUrl = mossadDownloadPostUrl(m || {});
+ctx._metaInfo = { ...mossadCollectDownloadMetadata(postUrl, mossadDownloadDetails(m || {}, ctx)), ext: ctx.ext || 'jpg', isGrok: false };
 return ctx;
 }
 const m = typeof findMediaForDownload === 'function' ? findMediaForDownload() : null;
@@ -18678,7 +18852,8 @@ let ext = ctx.ext || (m && m.type === 'video' ? 'mp4' : 'jpg');
 const mUrl = m && m.urls && m.urls[0] ? String(m.urls[0]) : '';
 const extM = mUrl.match(/\.(png|jpe?g|webp|mp4|webm)(?:[?#]|$)/i);
 if (extM) ext = extM[1].toLowerCase();
-ctx._metaInfo = { prompt: ctx.desc || '', url: (m && m.postUrl) || location.href, model: '', promptHash: '', ext, isGrok: false };
+const postUrl = mossadDownloadPostUrl(m || {});
+ctx._metaInfo = { ...mossadCollectDownloadMetadata(postUrl, mossadDownloadDetails(m || {}, ctx)), ext, isGrok: false };
 return ctx;
 } catch (e) {
 console.warn('[MOSSAD] tpl preview context:', e);
@@ -19245,7 +19420,7 @@ tplEdit.oninput = () => applyDraftTpl(tplEdit.value);
 if (tplClear) {
 tplClear.onclick = () => {
 if (draft.pinnedTags.length) {
-const kept = draft.pinnedTags.map(k => `{${k}}`).join(draft.sep || '~');
+const kept = draft.pinnedTags.map(k => `{${k}}`).join(draft.sep);
 applyDraftTpl(kept, { allowMissingPinned: true });
 showLockMsg('🔒 Незакреплённые теги удалены; закреплённые красные теги сохранены');
 } else {
@@ -21077,12 +21252,20 @@ let _statusEl = null;
 let _deepCheckBtn = null;
 let _folderBtn = null;
 let _tagBtn = null;
+let _photoRouteBtn = null;
 let _infoCardEl = null;
 let _deepCardEl = null;
 let _editPopoverEl = null;
 let _editMode = null;
 let _activePopoverSaveFn = null;
 let _deepBusy = false;
+function closeEditPopover() {
+if (!_editPopoverEl) return;
+_editPopoverEl.style.display = 'none';
+_editMode = null;
+_activePopoverSaveFn = null;
+if (_editPopoverEl.parentElement !== _pillEl) _pillEl.appendChild(_editPopoverEl);
+}
 const _WP_RU_EN_FROM = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`йцукенгшщзхъфывапролджэячсмитьбюё";
 const _WP_RU_EN_TO = "йцукенгшщзхъфывапролджэячсмитьбюёqwertyuiop[]asdfghjkl;'zxcvbnm,.`";
 function _wpFlipLayout(s) {
@@ -21095,35 +21278,15 @@ function _wpNormWinFolder(v) {
 return String(v || '').replace(/\//g, '\\').replace(/\\{2,}/g, '\\');
 }
 function _wpGetTagSep() {
-const raw = (typeof mossadTplSep === 'function') ? mossadTplSep() : '~';
-return (raw && String(raw).length) ? String(raw) : '~';
-}
-function _wpEscapeRe(s) {
-return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-function _wpNormTagInput(raw, keepTrailing = true) {
-const sep = _wpGetTagSep();
-const escSep = _wpEscapeRe(sep);
-let s = String(raw || '').replace(/[\s_~]+/g, sep);
-if (sep !== '~' && sep !== '_' && sep !== ' ') {
-s = s.replace(new RegExp(`(?:${escSep})+`, 'g'), sep);
-} else {
-s = s.replace(new RegExp(`(?:${escSep}){2,}`, 'g'), sep);
-}
-s = s.replace(new RegExp(`^(?:${escSep})+`), '');
-if (!keepTrailing) {
-s = s.replace(new RegExp(`(?:${escSep})+$`), '');
-}
-return s;
+return mossadTplSep();
 }
 function _wpSplitActiveTag(raw) {
 const sep = _wpGetTagSep();
-const norm = _wpNormTagInput(raw, true);
-const idx = norm.lastIndexOf(sep);
-if (idx === -1) return { prefix: '', query: norm, sep };
+const idx = sep ? raw.lastIndexOf(sep) : -1;
+if (idx === -1) return { prefix: '', query: raw, sep };
 return {
-prefix: norm.slice(0, idx + sep.length),
-query: norm.slice(idx + sep.length),
+prefix: raw.slice(0, idx + sep.length),
+query: raw.slice(idx + sep.length),
 sep
 };
 }
@@ -21213,13 +21376,9 @@ return null;
 function syncSessionButtons() {
 if (!_folderBtn || !_tagBtn) return;
 const show = Boolean(_matchedPrefix);
-_folderBtn.style.display = show ? 'inline-flex' : 'none';
-_tagBtn.style.display = show ? 'inline-flex' : 'none';
+_folderBtn.style.display = 'inline-flex';
+_tagBtn.style.display = 'inline-flex';
 if (_deepCheckBtn) _deepCheckBtn.style.display = show ? 'inline-flex' : 'none';
-if (!show && _editPopoverEl) {
-_editPopoverEl.style.display = 'none';
-_editMode = null;
-}
 if (!show && _deepCardEl) {
 _deepCardEl.style.display = 'none';
 }
@@ -21228,7 +21387,7 @@ const defFolderLbl = (typeof L === 'function' ? L('watchFolder') : '') || '📁�
 _folderBtn.textContent = sub ? `📁 ${sub.length > 14 ? sub.slice(0, 13) + '…' : sub}` : defFolderLbl;
 _folderBtn.style.borderColor = sub ? '#38bdf8' : 'rgba(255,255,255,0.18)';
 _folderBtn.style.color = sub ? '#7dd3fc' : '#cbd5e1';
-_folderBtn.title = sub ? `Подпапка вкладки (до F5): ${sub} — клик изменить` : 'Задать подпапку для этой вкладки (до перезагрузки)';
+_folderBtn.title = sub ? `Подпапка вкладки (до F5): ${sub} — клик или Alt+F2` : 'Задать подпапку для этой вкладки (Alt+F2)';
 const rawTag = (typeof window._mossadSessionTag === 'string') ? window._mossadSessionTag.trim() : '';
 const renderedTag = (rawTag && typeof window.mossadRenderSessionTag === 'function')
 ? window.mossadRenderSessionTag(rawTag).trim()
@@ -21422,10 +21581,7 @@ _statusEl.innerHTML = `<span style="color:#10b981; font-weight:800; font-size:14
 }
 _statusEl.style.cursor = 'pointer';
 if (_infoOpen && _currentRecord) {
-if (_editPopoverEl) {
-_editPopoverEl.style.display = 'none';
-_editMode = null;
-}
+closeEditPopover();
 renderDownloadedInfoCard();
 _infoCardEl.style.display = 'block';
 } else {
@@ -21704,7 +21860,7 @@ return;
 }
 _infoOpen = false;
 _infoCardEl.style.display = 'none';
-if (_editPopoverEl) { _editPopoverEl.style.display = 'none'; _editMode = null; }
+closeEditPopover();
 _deepBusy = true;
 _deepCheckBtn.textContent = '⏳';
 _deepCardEl.style.display = 'block';
@@ -21934,7 +22090,27 @@ return b;
 };
 _folderBtn = mkMiniBtn();
 _tagBtn = mkMiniBtn();
+_photoRouteBtn = mkMiniBtn();
+_photoRouteBtn.id = 'mossad-watch-photo-route';
+_photoRouteBtn.style.display = 'inline-flex';
+_photoRouteBtn.textContent = '📁🖼';
+_photoRouteBtn.title = L('watchPhotoRoute');
+_photoRouteBtn.setAttribute('aria-label', _photoRouteBtn.title);
+const paintPhotoRoute = () => {
+const on = config.watchPhotoRoute === true;
+_photoRouteBtn.setAttribute('aria-pressed', String(on));
+_photoRouteBtn.style.opacity = on ? '1' : '0.55';
+_photoRouteBtn.style.background = on ? '#075985' : 'rgba(255,255,255,0.07)';
+_photoRouteBtn.style.color = on ? '#e0f2fe' : '#cbd5e1';
+};
+_photoRouteBtn.onclick = (e) => {
+e.stopPropagation();
+Settings.setQuiet('watchPhotoRoute', config.watchPhotoRoute !== true);
+paintPhotoRoute();
+};
+paintPhotoRoute();
 _editPopoverEl = document.createElement('div');
+_editPopoverEl.id = 'mossad-watch-editor';
 _editPopoverEl.style.cssText = [
 'display:none',
 'flex-direction:column',
@@ -21989,7 +22165,7 @@ val: modeKey === 'folder' ? _wpNormWinFolder(x.val).replace(/^\\+|\\+$/g, '') : 
 const saveGlobalList = (modeKey, arr) => {
 try {
 const k = GM_HIST_KEYS[modeKey];
-const json = JSON.stringify(arr.slice(0, 120));
+const json = JSON.stringify(arr);
 if (typeof GM_setValue === 'function') GM_setValue(k, json);
 else localStorage.setItem(k, json);
 } catch (_) {}
@@ -22073,34 +22249,6 @@ if (onUpdate) onUpdate(data.tags);
 }
 });
 };
-const _diskFoldersCache = {};
-const fetchDiskFoldersFromBridge = (prefix, onUpdate) => {
-const normPref = _wpNormWinFolder(prefix).replace(/^\\+/, '');
-const base = normPref.endsWith('\\')
-? normPref.replace(/\\+$/, '')
-: (normPref.includes('\\') ? normPref.slice(0, normPref.lastIndexOf('\\')) : '');
-if (Object.prototype.hasOwnProperty.call(_diskFoldersCache, base)) {
-onUpdate(_diskFoldersCache[base], base);
-return;
-}
-if (typeof GM_xmlhttpRequest !== 'function') return;
-GM_xmlhttpRequest({
-method: 'POST',
-url: 'http://127.0.0.1:5998/api/list_folders',
-headers: { 'Content-Type': 'application/json' },
-data: JSON.stringify({ prefix: base ? (base + '\\') : '' }),
-timeout: 2000,
-onload: (res) => {
-try {
-const data = JSON.parse(res.responseText || '{}');
-if (data && data.ok && Array.isArray(data.folders)) {
-_diskFoldersCache[base] = data.folders;
-onUpdate(data.folders, base);
-}
-} catch (_) {}
-}
-});
-};
 const _itemMatchesQuery = (val, rawQ, matchAny, isFolder) => {
 const q = String(rawQ || '').trim().toLowerCase();
 if (!q) return true;
@@ -22123,12 +22271,14 @@ return false;
 };
 return checkOne(q) || (qFlip !== q && checkOne(qFlip));
 };
-const openEditPopover = async (mode) => {
-if (_editMode === mode && _editPopoverEl.style.display === 'flex') {
-_editPopoverEl.style.display = 'none';
-_editMode = null;
-return;
-}
+const openEditPopover = (mode) => {
+const viewer = rootDomain === 'grok.com' && typeof _grokHasOpenViewer === 'function'
+? _grokHasOpenViewer() : null;
+const host = viewer || _pillEl;
+if (_editPopoverEl.parentElement !== host) host.appendChild(_editPopoverEl);
+_editPopoverEl.style.left = 'auto';
+_editPopoverEl.style.right = viewer ? '12px' : '0';
+_editPopoverEl.style.top = viewer ? '12px' : 'calc(100% + 6px)';
 _editMode = mode;
 _infoOpen = false;
 _infoCardEl.style.display = 'none';
@@ -22136,7 +22286,7 @@ if (_deepCardEl) _deepCardEl.style.display = 'none';
 const isFolder = mode === 'folder';
 const curVal = isFolder
 ? _wpNormWinFolder((typeof window._mossadSessionSubfolder === 'string') ? window._mossadSessionSubfolder : '')
-: ((typeof window._mossadSessionTag === 'string') ? window._mossadSessionTag : '');
+: mossadSessionTagWithCurrentSeparator();
 _editPopoverEl.innerHTML = '';
 const headerRow = document.createElement('div');
 headerRow.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:5px;';
@@ -22160,31 +22310,31 @@ const row = document.createElement('div');
 row.style.cssText = 'display:flex; gap:4px; align-items:center;';
 const inp = document.createElement('input');
 inp.type = 'text';
+inp.autocomplete = 'off';
 inp.value = curVal;
 inp.placeholder = isFolder ? 'Например: Folder\\Sub' : 'Например: Alina';
 inp.style.cssText = 'flex:1; min-width:0; background:#1f2937; border:1px solid #374151; border-radius:4px; color:#fff; padding:4px 6px; font-size:11px;';
-const saveVal = () => {
-_activePopoverSaveFn = null;
+const saveVal = (advanceToTag = false) => {
 const v = inp.value.trim();
-if (!isFolder) {
-const normTags = _wpNormTagInput(v, false);
-const sep = _wpGetTagSep();
-window._mossadSessionTag = normTags;
-if (normTags) {
-normTags.split(sep).map(t => t.trim()).filter(Boolean).forEach(t => recordGlobalItem('tag', t));
-}
-_editPopoverEl.style.display = 'none';
-_editMode = null;
+const finish = (message) => {
+closeEditPopover();
 syncSessionButtons();
-showToast(normTags ? `🏷 Тег вкладки: ${normTags}` : '🏷 Тег вкладки сброшен');
+showToast(message);
+if (isFolder && advanceToTag) openEditPopover('tag');
+};
+if (!isFolder) {
+const sep = _wpGetTagSep();
+const tags = (sep ? v.split(sep) : [v]).map(tag => tag.trim()).filter(Boolean);
+window._mossadSessionTagSep = sep;
+const normTags = tags.join(sep);
+window._mossadSessionTag = normTags;
+tags.forEach(tag => recordGlobalItem('tag', tag));
+finish(normTags ? `🏷 Тег вкладки: ${normTags}` : '🏷 Тег вкладки сброшен');
 return;
 }
 if (!v) {
 window._mossadSessionSubfolder = '';
-_editPopoverEl.style.display = 'none';
-_editMode = null;
-syncSessionButtons();
-showToast('📁 Подпапка вкладки сброшена');
+finish('📁 Подпапка вкладки сброшена');
 return;
 }
 const normWin = _wpNormWinFolder(v).replace(/^\\+|\\+$/g, '');
@@ -22193,55 +22343,58 @@ if (!normWin || normWin.includes(':') || normSlash.split('/').includes('..') || 
 showToast('❌ Недопустимая подпапка (укажите путь внутри «Загрузок» без диска и <>:"|?*)', true, 4000);
 return;
 }
-const applyFolder = (msg) => {
 window._mossadSessionSubfolder = normWin;
 recordGlobalItem('folder', normWin);
-const parentBase = normWin.includes('\\') ? normWin.slice(0, normWin.lastIndexOf('\\')) : '';
-delete _diskFoldersCache[parentBase];
-_editPopoverEl.style.display = 'none';
-_editMode = null;
-syncSessionButtons();
-showToast(msg);
-};
-if (typeof GM_xmlhttpRequest === 'function') {
-GM_xmlhttpRequest({
-method: 'POST',
-url: 'http://127.0.0.1:5998/api/ensure_folder',
-headers: { 'Content-Type': 'application/json' },
-data: JSON.stringify({ subfolder: normSlash }),
-timeout: 1200,
-onload: (res) => {
-try {
-const data = JSON.parse(res.responseText || '{}');
-if (data.ok) {
-applyFolder(data.created ? `📁 Папка создана: ${normWin}` : `📁 Подпапка: ${normWin}`);
-} else {
-showToast('❌ Не удалось создать папку: ' + (data.error || 'ошибка'), true, 4000);
-}
-return;
-} catch (_) {}
-applyFolder(`📁 Подпапка: ${normWin}`);
-},
-onerror: () => applyFolder(`📁 Подпапка: ${normWin} (создастся при скачивании)`),
-ontimeout: () => applyFolder(`📁 Подпапка: ${normWin} (создастся при скачивании)`)
-});
-} else {
-applyFolder(`📁 Подпапка: ${normWin}`);
-}
+finish(`📁 Подпапка: ${normWin}`);
 };
 _activePopoverSaveFn = saveVal;
 const btnOk = document.createElement('button');
 btnOk.type = 'button';
 btnOk.textContent = 'OK';
 btnOk.style.cssText = 'background:#2563eb; border:none; color:#fff; border-radius:4px; padding:4px 8px; cursor:pointer; font-weight:700; font-size:11px;';
-btnOk.onclick = saveVal;
+btnOk.onclick = () => saveVal();
 const btnClr = document.createElement('button');
 btnClr.type = 'button';
 btnClr.textContent = '×';
 btnClr.title = 'Очистить';
 btnClr.style.cssText = 'background:#7f1d1d; border:none; color:#fecaca; border-radius:4px; padding:4px 7px; cursor:pointer; font-weight:700; font-size:11px;';
 btnClr.onclick = () => { inp.value = ''; saveVal(); };
+const wRoute = document.createElement('button');
+wRoute.type = 'button';
+wRoute.textContent = 'W\\';
+wRoute.title = 'Сохранять в W\\ при заданной подпапке или теге. Без них — в загрузки браузера. До F5.';
+wRoute.style.cssText = 'flex:none;cursor:pointer;background:#162337;color:#7dd3fc;border:1px solid currentColor;border-radius:4px;padding:3px 5px;font:bold 12px monospace;';
+const paintW = () => {
+wRoute.setAttribute('aria-pressed', String(!!window._mossadSessionW));
+wRoute.style.opacity = window._mossadSessionW ? '1' : '0.45';
+};
+wRoute.onclick = () => {
+window._mossadSessionW = !window._mossadSessionW;
+paintW();
+inp.focus();
+};
+paintW();
+row.appendChild(wRoute);
 row.appendChild(inp);
+if (isFolder && navigator.clipboard?.readText) {
+const btnPaste = document.createElement('button');
+btnPaste.type = 'button';
+btnPaste.textContent = '📋';
+btnPaste.title = 'Вставить путь из буфера обмена';
+btnPaste.style.cssText = 'background:#1f2937; border:1px solid #4b5563; border-radius:4px; padding:3px 6px; cursor:pointer; font-size:11px;';
+btnPaste.onclick = async () => {
+try {
+const clip = (await navigator.clipboard.readText()).trim();
+if (_editMode !== 'folder' || !_editPopoverEl.contains(inp)) return;
+if (clip && !/[\r\n]/.test(clip)) {
+inp.value = _wpNormWinFolder(clip);
+inp.focus();
+renderHistoryList();
+}
+} catch (_) {}
+};
+row.appendChild(btnPaste);
+}
 if (isFolder && typeof window.showDirectoryPicker === 'function') {
 const btnPick = document.createElement('button');
 btnPick.type = 'button';
@@ -22251,7 +22404,7 @@ btnPick.style.cssText = 'background:#1f2937; border:1px solid #4b5563; color:#fd
 btnPick.onclick = async () => {
 try {
 const h = await window.showDirectoryPicker();
-if (h && h.name) {
+if (h?.name && _editMode === 'folder' && _editPopoverEl.contains(inp)) {
 inp.value = _wpNormWinFolder(h.name);
 inp.focus();
 renderHistoryList();
@@ -22267,9 +22420,15 @@ _editPopoverEl.appendChild(row);
 const listBox = document.createElement('div');
 listBox.style.cssText = 'margin-top:6px; flex:1 1 auto; min-height:60px; overflow-y:auto; display:flex; flex-direction:column; gap:2px;';
 let knownTags = isFolder ? [] : loadCachedKnownTags();
-let currentDiskFolders = [];
 let visibleRows = [];
 let activeIdx = -1;
+const completeFolder = (val) => {
+inp.value = val.replace(/\\/g, '/').replace(/\/+$/, '') + '/';
+inp.focus({ preventScroll: true });
+inp.setSelectionRange(inp.value.length, inp.value.length);
+activeIdx = -1;
+renderHistoryList();
+};
 const highlightActive = () => {
 visibleRows.forEach((entry, idx) => {
 const isAct = idx === activeIdx;
@@ -22281,98 +22440,49 @@ try { entry.el.scrollIntoView({ block: 'nearest' }); } catch (_) {}
 });
 };
 const renderHistoryList = () => {
+const selected = visibleRows[activeIdx]?.val;
 listBox.innerHTML = '';
 visibleRows = [];
-const rawQ = isFolder ? inp.value : _wpSplitActiveTag(inp.value).query;
-const matchAny = !!(typeof config !== 'undefined' && config && config.watchTagMatchAny);
-const pinnedArr = loadPinnedList(mode);
-const pinnedSetLower = new Set(pinnedArr.map(x => x.toLowerCase()));
-const historyArr = loadGlobalList(mode);
-const historyMapLower = new Map();
-historyArr.forEach(it => historyMapLower.set(it.val.toLowerCase(), it));
-const pinnedItems = pinnedArr
-.filter(val => _itemMatchesQuery(val, rawQ, matchAny, isFolder))
-.map(val => {
-const h = historyMapLower.get(val.toLowerCase());
-return { val, count: h ? h.count : 0, isHistory: Boolean(h), isDisk: false, isPinned: true };
-});
-const restMap = new Map();
-historyArr.forEach(it => {
-const k = it.val.toLowerCase();
-if (!pinnedSetLower.has(k)) {
-restMap.set(k, { val: it.val, count: it.count || 1, lastUsed: Number(it.lastUsed) || 0, isHistory: true, isDisk: false, isPinned: false });
+const rawQ = isFolder ? _wpNormWinFolder(inp.value) : _wpSplitActiveTag(inp.value).query;
+const matchAny = !!config.watchTagMatchAny;
+const pinned = new Map(loadPinnedList(mode).map((val, idx) => [val.toLowerCase(), idx]));
+const items = new Map();
+for (const entry of loadGlobalList(mode)) {
+items.set(entry.val.toLowerCase(), { ...entry, isHistory: true });
 }
-});
-if (isFolder) {
-currentDiskFolders.forEach(fVal => {
-const normF = _wpNormWinFolder(fVal).replace(/^\\+|\\+$/g, '');
-const k = normF.toLowerCase();
-if (!normF || pinnedSetLower.has(k)) return;
-if (restMap.has(k)) {
-restMap.get(k).isDisk = true;
-} else {
-restMap.set(k, { val: normF, count: 0, lastUsed: 0, isHistory: false, isDisk: true, isPinned: false });
+for (const val of knownTags) {
+if (typeof val !== 'string' || !val.trim()) continue;
+const name = val.trim();
+const key = name.toLowerCase();
+if (!items.has(key)) items.set(key, { val: name, isHistory: false });
 }
-});
-} else {
-knownTags.forEach(tVal => {
-const k = tVal.toLowerCase();
-if (!tVal || pinnedSetLower.has(k)) return;
-if (!restMap.has(k)) {
-restMap.set(k, { val: tVal, count: 0, lastUsed: 0, isHistory: false, isDisk: false, isKnown: true, isPinned: false });
-}
-});
-}
-const restItems = Array.from(restMap.values())
+const matches = Array.from(items.values())
 .filter(it => _itemMatchesQuery(it.val, rawQ, matchAny, isFolder))
+.map(it => ({ ...it, pinIndex: pinned.get(it.val.toLowerCase()) ?? Infinity }))
 .sort((a, b) => {
 if (a.isHistory !== b.isHistory) return a.isHistory ? -1 : 1;
-if (a.isHistory && b.isHistory) {
-const diff = (b.lastUsed || 0) - (a.lastUsed || 0);
-if (diff !== 0) return diff;
-}
-return a.val.localeCompare(b.val, undefined, { sensitivity: 'base', numeric: true });
+if (a.pinIndex !== b.pinIndex) return a.pinIndex - b.pinIndex;
+const recency = (Number(b.lastUsed) || 0) - (Number(a.lastUsed) || 0);
+return recency || a.val.localeCompare(b.val, undefined, { sensitivity: 'base', numeric: true });
 });
-if (!pinnedItems.length && !restItems.length) {
-listBox.style.display = 'none';
-activeIdx = -1;
-return;
-}
-listBox.style.display = 'flex';
+listBox.style.display = matches.length ? 'flex' : 'none';
 const appendItemRow = (item) => {
 const r = document.createElement('div');
 r.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:4px; padding:3px 5px; border-radius:4px; cursor:pointer; background:rgba(255,255,255,0.03);';
+r.onmousedown = (e) => { if (e.button === 0) e.preventDefault(); };
+const isPinned = Number.isFinite(item.pinIndex);
 const rowIdx = visibleRows.length;
 visibleRows.push({ val: item.val, el: r });
-r.onmouseenter = () => { activeIdx = rowIdx; highlightActive(); };
+if (!isFolder) r.onmouseenter = () => { activeIdx = rowIdx; highlightActive(); };
 const lbl = document.createElement('span');
-const lblColor = item.isPinned ? '#fde68a' : (item.isDisk && !item.isHistory ? '#7dd3fc' : (item.isKnown ? '#cbd5e1' : '#e5e7eb'));
+const lblColor = item.isHistory ? (isPinned ? '#fde68a' : '#e5e7eb') : '#c4b5fd';
 lbl.style.cssText = `flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:${lblColor};`;
-lbl.textContent = (isFolder && item.isDisk && !item.isHistory ? '📂 ' : '') + item.val;
+lbl.textContent = item.val;
 lbl.title = item.isHistory
 ? `${item.val} (использований: ${item.count || 1})`
-: (item.isDisk ? `${item.val} (папка на диске)` : `${item.val} (известное имя)`);
+: `${item.val} (ещё не использован)`;
 const actions = document.createElement('div');
 actions.style.cssText = 'display:inline-flex; align-items:center; gap:2px; flex:none;';
-if (isFolder) {
-const diveBtn = document.createElement('button');
-diveBtn.type = 'button';
-diveBtn.textContent = '↳';
-diveBtn.title = 'Открыть подпапки внутри этой папки (Tab)';
-diveBtn.style.cssText = 'background:transparent; border:none; color:#60a5fa; cursor:pointer; font-size:11px; padding:0 3px; line-height:1; opacity:0.75;';
-diveBtn.onclick = (ev) => {
-ev.stopPropagation();
-inp.value = item.val + '\\';
-inp.focus();
-activeIdx = -1;
-fetchDiskFoldersFromBridge(inp.value, (folders) => {
-currentDiskFolders = folders;
-renderHistoryList();
-});
-renderHistoryList();
-};
-actions.appendChild(diveBtn);
-}
 if (!isFolder) {
 const addNextBtn = document.createElement('button');
 addNextBtn.type = 'button';
@@ -22392,8 +22502,8 @@ actions.appendChild(addNextBtn);
 const pinBtn = document.createElement('button');
 pinBtn.type = 'button';
 pinBtn.textContent = '📌';
-pinBtn.title = item.isPinned ? 'Открепить' : 'Закрепить вверху';
-pinBtn.style.cssText = `background:transparent; border:none; cursor:pointer; font-size:10px; padding:0 2px; line-height:1; opacity:${item.isPinned ? '1' : '0.35'}; filter:${item.isPinned ? 'none' : 'grayscale(1)'};`;
+pinBtn.title = isPinned ? 'Открепить' : 'Закрепить вверху';
+pinBtn.style.cssText = `background:transparent; border:none; cursor:pointer; font-size:10px; padding:0 2px; line-height:1; opacity:${isPinned ? '1' : '0.35'}; filter:${isPinned ? 'none' : 'grayscale(1)'};`;
 pinBtn.onclick = (ev) => {
 ev.stopPropagation();
 togglePinItem(mode, item.val);
@@ -22401,7 +22511,7 @@ renderHistoryList();
 inp.focus();
 };
 actions.appendChild(pinBtn);
-if (item.isHistory || item.isPinned) {
+if (item.isHistory || isPinned) {
 const del = document.createElement('button');
 del.type = 'button';
 del.textContent = '×';
@@ -22417,7 +22527,8 @@ actions.appendChild(del);
 }
 r.onclick = () => {
 if (isFolder) {
-inp.value = item.val;
+completeFolder(item.val);
+return;
 } else {
 const { prefix } = _wpSplitActiveTag(inp.value);
 inp.value = prefix + item.val;
@@ -22428,14 +22539,8 @@ r.appendChild(lbl);
 r.appendChild(actions);
 listBox.appendChild(r);
 };
-pinnedItems.forEach(it => appendItemRow(it));
-if (pinnedItems.length > 0 && restItems.length > 0) {
-const sep = document.createElement('div');
-sep.style.cssText = 'border-top:1px solid #38bdf8; margin:3px 0; opacity:0.55;';
-listBox.appendChild(sep);
-}
-restItems.forEach(it => appendItemRow(it));
-if (activeIdx >= visibleRows.length) activeIdx = visibleRows.length - 1;
+matches.forEach(appendItemRow);
+activeIdx = visibleRows.findIndex(entry => entry.val === selected);
 highlightActive();
 };
 matchToggle.onclick = (e) => {
@@ -22449,35 +22554,15 @@ activeIdx = -1;
 renderHistoryList();
 inp.focus();
 };
-let _folderFetchTimer = null;
-inp.oninput = () => {
-if (isFolder && inp.value.includes('/')) {
-const pos = inp.selectionStart;
-inp.value = _wpNormWinFolder(inp.value);
-try { if (pos != null) inp.setSelectionRange(pos, pos); } catch (_) {}
-} else if (!isFolder) {
-const norm = _wpNormTagInput(inp.value, true);
-if (norm !== inp.value) {
-const pos = inp.selectionStart;
-const diff = inp.value.length - norm.length;
-inp.value = norm;
-try { if (pos != null) inp.setSelectionRange(Math.max(0, pos - diff), Math.max(0, pos - diff)); } catch (_) {}
-}
-}
+inp.oninput = (e) => {
+if (e.isComposing) return;
 activeIdx = -1;
 renderHistoryList();
-if (isFolder) {
-if (_folderFetchTimer) clearTimeout(_folderFetchTimer);
-_folderFetchTimer = setTimeout(() => {
-fetchDiskFoldersFromBridge(inp.value, (folders) => {
-currentDiskFolders = folders;
-renderHistoryList();
-});
-}, 120);
-}
 };
-inp.onkeydown = (ke) => {
+inp.addEventListener('compositionend', renderHistoryList);
+_editPopoverEl._mossadInputKey = (ke) => {
 ke.stopPropagation();
+if (ke.isComposing) return;
 if (ke.key === 'ArrowDown') {
 if (!visibleRows.length) return;
 ke.preventDefault();
@@ -22490,40 +22575,33 @@ ke.preventDefault();
 ke.stopImmediatePropagation();
 activeIdx = activeIdx <= 0 ? (visibleRows.length - 1) : (activeIdx - 1);
 highlightActive();
-} else if (ke.key === 'Tab' && activeIdx >= 0 && visibleRows[activeIdx]) {
+} else if (!ke.shiftKey && ke.key === 'Tab' && activeIdx >= 0 && visibleRows[activeIdx]) {
 ke.preventDefault();
 ke.stopImmediatePropagation();
+const val = visibleRows[activeIdx].val;
 if (isFolder) {
-inp.value = visibleRows[activeIdx].val + '\\';
-activeIdx = -1;
-fetchDiskFoldersFromBridge(inp.value, (folders) => {
-currentDiskFolders = folders;
-renderHistoryList();
-});
-renderHistoryList();
+completeFolder(val);
+return;
 } else {
 const { prefix, sep } = _wpSplitActiveTag(inp.value);
-inp.value = prefix + visibleRows[activeIdx].val + sep;
+inp.value = prefix + val + sep;
+}
 activeIdx = -1;
 renderHistoryList();
-}
 } else if (ke.key === 'Enter') {
 ke.preventDefault();
 ke.stopImmediatePropagation();
+if (ke.repeat) return;
 if (activeIdx >= 0 && visibleRows[activeIdx]) {
 if (isFolder) {
-inp.value = visibleRows[activeIdx].val;
+completeFolder(visibleRows[activeIdx].val);
+return;
 } else {
 const { prefix } = _wpSplitActiveTag(inp.value);
 inp.value = prefix + visibleRows[activeIdx].val;
 }
 }
-saveVal();
-} else if (ke.key === 'Escape') {
-ke.preventDefault();
-ke.stopImmediatePropagation();
-_editPopoverEl.style.display = 'none';
-_editMode = null;
+saveVal(true);
 }
 };
 renderHistoryList();
@@ -22531,64 +22609,50 @@ _editPopoverEl.appendChild(listBox);
 if (typeof mossadWinAttach === 'function') {
 mossadWinAttach(_editPopoverEl, isFolder ? 'watchpop_folder' : 'watchpop_tag', { resize: true, move: false });
 }
-if (isFolder) {
-fetchDiskFoldersFromBridge(inp.value, (folders) => {
-if (_editMode === 'folder' && _editPopoverEl.style.display === 'flex') {
-currentDiskFolders = folders;
-renderHistoryList();
-}
-});
-} else {
-fetchKnownTagsFromBridge((tags) => {
-knownTags = tags;
-if (_editMode === 'tag' && _editPopoverEl.style.display === 'flex') {
-renderHistoryList();
-}
-});
-}
 _editPopoverEl.style.display = 'flex';
-setTimeout(() => { inp.focus(); inp.select(); }, 10);
-if (isFolder && navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
-try {
-const clip = (await navigator.clipboard.readText() || '').trim();
-if (clip && !clip.includes('\n') && clip.length <= 160 && _wpNormWinFolder(clip) !== inp.value.trim()) {
-const clipHint = document.createElement('div');
-clipHint.style.cssText = 'margin-top:6px; padding-top:5px; border-top:1px solid #374151; display:flex; align-items:center; justify-content:space-between; gap:6px;';
-const clipTxt = document.createElement('span');
-clipTxt.style.cssText = 'color:#9ca3af; font-size:10px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;';
-clipTxt.textContent = clip;
-clipTxt.title = clip;
-const btnUse = document.createElement('button');
-btnUse.type = 'button';
-btnUse.textContent = '📋 Вставить';
-btnUse.style.cssText = 'background:#1f2937; border:1px solid #38bdf8; color:#7dd3fc; border-radius:4px; padding:2px 6px; cursor:pointer; font-size:10px; flex:none;';
-btnUse.onclick = () => {
-inp.value = _wpNormWinFolder(clip);
-inp.focus();
+inp.focus({ preventScroll: true });
+inp.select();
+if (!isFolder) {
+fetchKnownTagsFromBridge((tags) => {
+if (_editMode !== 'tag' || !_editPopoverEl.contains(inp)) return;
+knownTags = tags;
 renderHistoryList();
-};
-clipHint.appendChild(clipTxt);
-clipHint.appendChild(btnUse);
-_editPopoverEl.appendChild(clipHint);
-}
-} catch (_) {}
+});
 }
 };
-_folderBtn.onclick = (e) => { e.stopPropagation(); openEditPopover('folder'); };
-_tagBtn.onclick = (e) => { e.stopPropagation(); openEditPopover('tag'); };
-window.mossadCycleWatchTagPopover = () => {
-if (!_editPopoverEl) return;
-const isOpen = _editPopoverEl.style.display === 'flex';
-if (!isOpen || !_editMode) {
+_folderBtn.onclick = (e) => {
+e.stopPropagation();
+if (_editMode === 'folder') closeEditPopover();
+else openEditPopover('folder');
+};
+_tagBtn.onclick = (e) => {
+e.stopPropagation();
+if (_editMode === 'tag') closeEditPopover();
+else openEditPopover('tag');
+};
+window.mossadHandleWatchEditorKey = (e, cycle) => {
+if (e.isComposing) return false;
+if (_editMode && e.key === 'Escape') {
+closeEditPopover();
+return true;
+}
+const start = e.key === 'F2' && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey;
+if ((!start && !cycle) || !isCheckHistoryEnabled() || isPillsHidden()) return false;
+if (!e.repeat) {
+if (start || !_editMode) {
+if (_editMode === 'folder' && _editPopoverEl.isConnected) {
+_editPopoverEl.querySelector('input').focus({ preventScroll: true });
+} else {
 openEditPopover('folder');
-} else if (_editMode === 'folder') {
-if (typeof _activePopoverSaveFn === 'function') _activePopoverSaveFn();
-setTimeout(() => openEditPopover('tag'), 20);
-} else if (_editMode === 'tag') {
-if (typeof _activePopoverSaveFn === 'function') _activePopoverSaveFn();
 }
+} else {
+_activePopoverSaveFn(true);
+}
+}
+return true;
 };
 _pillEl.appendChild(_folderBtn);
+_pillEl.appendChild(_photoRouteBtn);
 _pillEl.appendChild(_tagBtn);
 _pillEl.appendChild(_infoCardEl);
 _pillEl.appendChild(_deepCardEl);
@@ -22596,6 +22660,7 @@ _pillEl.appendChild(_editPopoverEl);
 wrap.appendChild(_pillEl);
 const applyCheckHistoryVisibility = () => {
 const enabled = isCheckHistoryEnabled();
+if (!enabled) closeEditPopover();
 _pillEl.style.display = enabled ? 'inline-flex' : 'none';
 if (typeof window.checkMossadPillsWrapVisibility === 'function') {
 window.checkMossadPillsWrapVisibility();
@@ -22611,12 +22676,14 @@ window.addEventListener('mossad:history-updated', () => evaluateWatchState(true)
 window.addEventListener('mossad:hf-iframe-media', () => evaluateWatchState(false));
 window.addEventListener('mossad:pills-visibility-changed', (ev) => {
 syncPollTimer();
-if (!ev || !ev.detail || !ev.detail.hidden) evaluateWatchState(true);
+if (ev?.detail?.hidden) closeEditPopover();
+else evaluateWatchState(true);
 });
 window.addEventListener('mossad:check-history-changed', applyCheckHistoryVisibility);
 window.addEventListener('mossad:script-paused-changed', (ev) => {
 syncPollTimer();
-if (!ev || !ev.detail || !ev.detail.paused) evaluateWatchState(true);
+if (ev?.detail?.paused) closeEditPopover();
+else evaluateWatchState(true);
 });
 }
 if (window.top === window.self) {
@@ -22665,7 +22732,10 @@ sent: (t.sent && Number(t.sent.n)) ? { n: Number(t.sent.n), url: String(t.sent.u
 } catch (e) { return []; }
 }
 function todoWriteList(list) {
-try { if (typeof GM_setValue === 'function') GM_setValue(TODOS_GM_KEY, JSON.stringify(list)); } catch (e) { return false; }
+try {
+if (typeof GM_setValue !== 'function') return false;
+GM_setValue(TODOS_GM_KEY, JSON.stringify(list));
+} catch (e) { return false; }
 return true;
 }
 function todoReadImg(imgId) {
@@ -22873,6 +22943,7 @@ if (typeof modal._mossadRenderTodos === 'function') modal._mossadRenderTodos();
 return;
 }
 pane.dataset.built = '1';
+pane.setAttribute('data-mossad-todo-editor', '');
 const btnCss = 'background:#374151;border:1px solid #4b5563;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;';
 const inputCss = 'background:#111827;border:1px solid #374151;border-radius:6px;color:#e5e7eb;padding:5px 8px;font-size:12px;font-family:inherit;';
 pane.innerHTML = `
@@ -22880,9 +22951,11 @@ pane.innerHTML = `
               <textarea id="mossad-todo-new-text" rows="2" placeholder="Новая задача… (Ctrl+V — вставить фото, можно перетащить файл)" style="${inputCss}resize:vertical;"></textarea>
               <div style="display:flex;gap:6px;align-items:center;">
                 <div class="mossad-todo-thumbs" style="display:flex;gap:4px;flex-wrap:wrap;flex:1;"></div>
+                <button id="mossad-todo-mic" type="button" aria-label="Диктовка TODO" aria-pressed="false" title="Локальная диктовка на русском" style="${btnCss}">🎙</button>
                 <button class="mossad-todo-attach" title="Прикрепить фото" style="${btnCss}" data-mossad-label="todoAttach">${LH('todoAttach')}</button>
                 <button id="mossad-todo-add" style="${btnCss}background:#065f46;border-color:#10b981;" data-mossad-label="todoAdd">${LH('todoAdd')}</button>
               </div>
+              <span id="mossad-todo-mic-status" role="status" hidden></span>
             </div>
             <div id="mossad-todo-list" style="display:flex;flex-direction:column;gap:6px;overflow-y:auto;max-height:calc(85vh - 330px);padding-right:4px;position:relative;"></div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
@@ -22896,6 +22969,76 @@ pane.innerHTML = `
 const listEl = pane.querySelector('#mossad-todo-list');
 const newBox = pane.querySelector('#mossad-todo-new');
 const newText = pane.querySelector('#mossad-todo-new-text');
+const mic = pane.querySelector('#mossad-todo-mic');
+const micStatus = pane.querySelector('#mossad-todo-mic-status');
+let recognition = null;
+const micObserver = new MutationObserver(() => {
+if (!pane.isConnected) modal._mossadStopTodoDictation();
+});
+const reportMic = (message) => {
+micStatus.textContent = message;
+micStatus.hidden = !message;
+};
+const finishMic = () => {
+recognition = null;
+micObserver.disconnect();
+mic.setAttribute('aria-pressed', 'false');
+mic.textContent = '🎙';
+};
+modal._mossadStopTodoDictation = () => {
+if (!recognition) return;
+const active = recognition;
+finishMic();
+active.abort();
+reportMic('');
+};
+mic.onclick = () => {
+if (recognition) {
+recognition.stop();
+return;
+}
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!Speech || !('processLocally' in Speech.prototype)) {
+reportMic('Браузер не поддерживает локальную диктовку.');
+return;
+}
+const session = new Speech();
+session.processLocally = true;
+session.lang = 'ru-RU';
+session.continuous = true;
+recognition = session;
+micObserver.observe(document.body, { childList: true, subtree: true });
+mic.setAttribute('aria-pressed', 'true');
+mic.textContent = '⏹';
+reportMic('Запуск микрофона…');
+session.onstart = () => { if (recognition === session) reportMic('Идёт диктовка…'); };
+session.onresult = (e) => {
+if (recognition !== session || !pane.isConnected) return;
+const text = Array.from(e.results).slice(e.resultIndex)
+.filter(result => result.isFinal).map(result => result[0].transcript.trim()).filter(Boolean).join(' ');
+if (!text) return;
+const { selectionStart: start, selectionEnd: end, value } = newText;
+const left = start > 0 && !/\s/.test(value[start - 1]) ? ' ' : '';
+const right = end < value.length && !/\s/.test(value[end]) ? ' ' : '';
+newText.setRangeText(left + text + right, start, end, 'end');
+saveDraftNow();
+};
+session.onerror = (e) => {
+if (recognition !== session) return;
+finishMic();
+reportMic(e.error === 'not-allowed' ? 'Браузер не разрешил доступ к микрофону.'
+: 'Локальная диктовка недоступна. Проверь микрофон и русский языковой пакет браузера.');
+};
+session.onend = () => {
+if (recognition !== session) return;
+finishMic();
+reportMic('');
+};
+try { session.start(); } catch (_) {
+finishMic();
+reportMic('Не удалось запустить локальную диктовку.');
+}
+};
 const fileIn = pane.querySelector('#mossad-todo-file');
 const sizeEl = pane.querySelector('#mossad-todo-size');
 let pendingImgs = [];
@@ -23083,11 +23226,17 @@ renderTodos();
 return;
 }
 if (t.id === 'mossad-todo-add') {
+modal._mossadStopTodoDictation();
 const text = newText.value.trim();
 if (!text && !pendingImgs.length) { newText.focus(); return; }
 const imgs = [];
 for (const p of pendingImgs) { if (todoWriteImg(p.id, p.dataUrl)) imgs.push({ id: p.id, bytes: p.bytes, w: p.w, h: p.h }); }
-mutate(list => { list.push({ id: todoNewId(), text, done: false, ts: Date.now(), imgs }); });
+const list = todoReadList();
+list.push({ id: todoNewId(), text, done: false, ts: Date.now(), imgs });
+if (!todoWriteList(list)) {
+showToast('Не удалось сохранить задачу. Черновик оставлен в форме.', true);
+return;
+}
 pendingImgs = []; newText.value = ''; renderPending();
 saveDraftNow();
 renderTodos();
@@ -23194,7 +23343,12 @@ onDrop: (ids) => mutate(list => { const by = {}; list.forEach(x => { by[x.id] = 
 });
 renderTodos();
 renderPending();
-window.addEventListener('pagehide', () => { if (!pane.isConnected) return; try { modal._mossadTodosFlush(); } catch (e) {} });
+modal._mossadTodosPageHide = () => {
+modal._mossadStopTodoDictation();
+if (!pane.isConnected) return;
+try { modal._mossadTodosFlush(); } catch (e) {}
+};
+window.addEventListener('pagehide', modal._mossadTodosPageHide);
 }
 function mossadMakeSortable(list, { rowSel, handleSel, onDrop }) {
 let d = null;
@@ -23956,7 +24110,8 @@ function toggleSettingsWindow(tab) {
 const targetTab = SETTINGS_TABS.includes(tab) ? tab : getLastSettingsTab();
 const modal = document.getElementById('mossad-hk-modal');
 if (modal && modal.dataset.tab === targetTab) { closeSettingsWindow(true); return; }
-openSettingsWindow(targetTab);
+const opened = openSettingsWindow(targetTab);
+if (targetTab === 'todos') opened?.querySelector('#mossad-todo-new-text')?.focus({ preventScroll: true });
 }
 function closeSettingsWindow(save = true) {
 const modal = document.getElementById('mossad-hk-modal');
@@ -23969,12 +24124,16 @@ else Settings.save();
 if (typeof modal._mossadCleanup === 'function') modal._mossadCleanup();
 modal.remove();
 }
-const GLOBAL_DEFAULTS_FIELDS = [
+const GLOBAL_DEFAULTS_GROUPS = [
+['defaultsSlideshow', [
 { k: 'slideshowDelay', t: 'num', label: 'Фото: показ, сек', step: 0.5, min: 0 },
 { k: 'videoLoops', t: 'num', label: 'Видео: кругов (↺)', step: 1, min: 1 },
 { k: 'delayAfterVideo', t: 'num', label: 'Пауза после видео, сек', step: 0.5, min: 0 },
 { k: 'slideshowDirections', t: 'dirs', label: 'Направления D-pad' },
 { k: 'loopFeed', t: 'bool', label: 'R: повторять ленту' },
+{ k: 'collectWatchSec', t: 'num', label: 'Досбор после «Собрать», сек', step: 5, min: 5 },
+]],
+['defaultsDownloads', [
 { k: 'downloadType', t: 'sel', label: 'Скачивание', opts: [['none', 'Не скачивать'], ['all', 'Качать всё'], ['photo', 'Качать фото'], ['video', 'Качать видео']] },
 { k: 'pdAction', t: 'sel', label: 'После скачивания', opts: [['none', '—'], ['wait_end', '🎬👁🏁 +1 (после конца видео)'], ['always', '❌⏱ +1 (сразу)'], ['del', '🗑 (Grok)']] },
 { k: 'filenameTemplateEnabled', t: 'bool', label: 'Использовать шаблон' },
@@ -23982,6 +24141,8 @@ const GLOBAL_DEFAULTS_FIELDS = [
 { k: 'dblMarkEnabled', t: 'bool', label: 'Дубли: добавлять метку DBL' },
 { k: 'dblPosition', t: 'sel', label: 'Позиция пометки DBL', opts: [['end', 'В конце имени'], ['middle', 'В середине имени']] },
 { k: 'deleteHoldpost', t: 'hold', label: 'hold post (удаление)' },
+]],
+['defaultsInterface', [
 { k: 'stopOnTabSwitch', t: 'bool', label: 'Tab: стоп при смене вкладки' },
 { k: 'stopOnBrsrSwitch', t: 'bool', label: 'Brsr: стоп при уходе из браузера' },
 { k: 'autoFS', t: 'bool', label: 'FS: авто полный экран' },
@@ -23990,23 +24151,28 @@ const GLOBAL_DEFAULTS_FIELDS = [
 { k: 'showSoundToast', t: 'bool', label: 'Тост переключения звука' },
 { k: 'playlistRows', t: 'num', label: 'Список: видимых строк', step: 1, min: 5 },
 { k: 'playlistWidth', t: 'num', label: 'Список: ширина, px (0 = авто)', step: 10, min: 0 },
-{ k: 'collectWatchSec', t: 'num', label: 'Досбор после «Собрать», сек', step: 5, min: 5 },
+]],
+['defaultsPinterest', [
 { k: 'pinterestMode', t: 'text', label: 'Pinterest: режим (rand / +1 / 1–30)' },
 { k: 'pinterestFilterType', t: 'sel', label: 'Pinterest: фильтр', opts: [['ratio', 'Пропорция %'], ['all', 'Все'], ['image', 'Только фото'], ['video', 'Только видео']] },
 { k: 'pinterestPhotoPercent', t: 'num', label: 'Pinterest: % фото (балансировка серий)', step: 5, min: 0 },
 { k: 'pinterestMaxVideoDuration', t: 'num', label: 'Pinterest: макс. видео, сек (0 = ∞)', step: 1, min: 0 },
 { k: 'pinterestAutoFS', t: 'bool', label: 'Pinterest: авто «полный масштаб»' },
 { k: 'pinterestJumpKeys', t: 'sel', label: 'Pinterest: похожий пин по клавише', opts: [['off', 'Выкл'], ['focus', 'Фокус'], ['keys', 'Переход'], ['badges', 'Переход + номера'], ['shift', 'Переход, номера по Shift / CapsLock']] },
+]],
+['defaultsOther', [
 { k: 'relatedNavPreset', t: 'sel', label: 'Похожие: клавиши выбора', opts: [['cycle', 'Листание 1-4 (1-первый, 4-посл, 2-назад, 3-вперед)'], ['digits', 'Десятки 1..10 (Shift +10, Alt +20)']] },
 { k: 'relatedNavArrows', t: 'bool', label: 'Похожие: стрелки ← → ↑ ↓ + предпросмотр' },
+]],
 ];
+const GLOBAL_DEFAULTS_FIELDS = GLOBAL_DEFAULTS_GROUPS.flatMap(([, fields]) => fields);
 function initGlobalDefaultsTab(modal) {
 const form = modal.querySelector('#mossad-def-form');
 const status = modal.querySelector('#mossad-def-status');
 if (!form) return;
 const inputCss = 'background:#111827;border:1px solid #374151;border-radius:4px;color:#e5e7eb;padding:2px 4px;font-size:12px;';
 const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-form.innerHTML = GLOBAL_DEFAULTS_FIELDS.map(f => {
+const fieldRow = (f) => {
 const id = `mossad-def-${f.k}`;
 let ctl = '';
 if (f.t === 'num') ctl = `<input id="${id}" type="number" step="${f.step || 1}" min="${f.min != null ? f.min : ''}" style="width:70px;${inputCss}">`;
@@ -24017,9 +24183,16 @@ else if (f.t === 'dirs') ctl = `<span id="${id}" style="display:flex;gap:6px;">$
 else ctl = `<input id="${id}" type="checkbox" style="cursor:pointer;">`;
 return `<input type="checkbox" class="mossad-def-force" data-k="${f.k}" checked title="Включать в «Применить во всех контейнерах»" style="cursor:pointer;margin:0;">` +
 `<label for="${id}" style="cursor:default;">${esc(f.label)}</label>${ctl}`;
-}).join('');
+};
+form.innerHTML = GLOBAL_DEFAULTS_GROUPS.map(([key, fields]) => `
+            <fieldset style="min-width:0;margin:0;padding:6px;border:1px solid #374151;border-radius:6px;">
+                <legend data-mossad-label="${key}" style="color:#e5e7eb;font-weight:600;">${LH(key)}</legend>
+                <div style="display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,auto);gap:5px 8px;align-items:center;">
+                    ${fields.map(fieldRow).join('')}
+                </div>
+            </fieldset>`).join('');
 mossadWireTplHelp(form);
-form.insertAdjacentHTML('afterbegin', `<span title="Какие настройки перезаписать во всех контейнерах" style="font-size:10px;color:#9ca3af;">⇄</span><span style="font-size:10px;color:#9ca3af;">настройка (⇄ — применять во всех контейнерах)</span><span></span>`);
+form.insertAdjacentHTML('afterbegin', `<div style="font-size:11px;color:#9ca3af;" data-mossad-label="defaultsApplyHint">${LH('defaultsApplyHint')}</div>`);
 const fill = (vals) => {
 for (const f of GLOBAL_DEFAULTS_FIELDS) {
 const el = form.querySelector(`#mossad-def-${f.k}`);
@@ -24531,6 +24704,7 @@ existing._mossadSetTab(tab);
 return existing;
 }
 const modal = document.createElement('div');
+let cancelHotkeyCapture = null;
 modal.id = 'mossad-hk-modal';
 modal.style.cssText = `
             position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
@@ -24540,8 +24714,12 @@ modal.style.cssText = `
             width: 460px; max-width: 94vw; max-height: 90vh; box-sizing: border-box; box-shadow: 0 10px 40px rgba(0,0,0,0.8);
         `;
 modal.innerHTML = `
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <div style="display:flex; align-items:center; gap:8px;">
               <h3 style="margin:0; color:#fff; font-size:16px;" data-mossad-label="settingsTitle">${LH('settingsTitle')}</h3>
+              <span style="font-size:10px;color:#9ca3af;white-space:nowrap;">v${SCRIPT_VERSION} · 2026-12-27</span>
+              <a href="https://raw.githubusercontent.com/eldmans/tm-scripts/grok/mossad.user.js"
+                 target="_blank" rel="noopener" title="Обновить скрипт в Tampermonkey" aria-label="Обновить скрипт"
+                 style="margin-left:auto;color:#60a5fa;text-decoration:none;font-size:13px;line-height:1;">🔄</a>
               <button id="mossad-settings-x" title="Закрыть (настройки сохраняются)" style="background:none;border:none;color:#9ca3af;font-size:18px;cursor:pointer;line-height:1;padding:0 2px;">×</button>
             </div>
             <!-- v1.4.25: Поисковая строка по всем настройкам и клавишам -->
@@ -24746,6 +24924,9 @@ modal.innerHTML = `
               </div>
             </div>
             <div data-pane="general" style="display:none; flex-direction:column; gap:2px; overflow-y:auto; max-height:calc(85vh - 160px); padding-right:4px;">
+            ${rootDomain === 'grok.com' ? [['grokKeepVolume', 'grokRememberVolume'], ['grokKeepMute', 'grokRememberMute']].map(([key, label]) =>
+`<label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" data-grok-sound-pref="${key}" ${grokRememberSoundField(key) ? 'checked' : ''}><span data-mossad-label="${label}">${LH(label)}</span></label>`
+).join('') : ''}
             <div style="background:#1f2937;border:1px solid #374151;border-radius:6px;padding:8px;margin-bottom:8px;">
               <div style="font-size:11px;color:#9ca3af;margin-bottom:4px;">GitHub Sync Token:</div>
               <div style="display:flex;gap:6px;">
@@ -24911,12 +25092,6 @@ return `
                     <div><b style="color:#34d399;">🎯 Сугубо для этого сайта (${rootDomain}):</b> Шаблон имени файла, направление D-pad, индивидуальные задержки фото/видео, база защиты от повторных скачиваний (дедупликация). Они изолированы и не влияют на другие сайты.</div>
                 </div>
             </details>
-            <div style="font-size:10px; color:#6b7280; margin-bottom:8px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-              <span>v${SCRIPT_VERSION} · 2026-12-13</span>
-              <a href="https://raw.githubusercontent.com/eldmans/tm-scripts/grok/mossad.user.js" 
-                 title="Обновить скрипт в Tampermonkey" 
-                 style="color:#60a5fa; text-decoration:none; font-size:13px; font-weight:bold; cursor:pointer;" data-mossad-label="updateLink">${LH('updateLink')}</a>
-            </div>
             </div>
             <div data-pane="hotkeys" style="display:none; flex-direction:column; gap:8px;">
             <div style="background:rgba(16, 185, 129, 0.12); border:1px solid rgba(16, 185, 129, 0.3); border-radius:6px; padding:6px 10px; margin-bottom:6px; display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:11px;">
@@ -24938,13 +25113,13 @@ return `
             </div>
             <div data-pane="defaults" style="display:none; flex-direction:column; gap:6px;">
               <div id="mossad-def-status" style="font-size:11px;color:#9ca3af;line-height:1.35;"></div>
-              <div id="mossad-def-form" style="display:grid; grid-template-columns:auto 1fr auto; gap:4px 10px; align-items:center; overflow-y:auto; max-height:calc(85vh - 260px); padding-right:4px; font-size:12px; color:#d1d5db;"></div>
+              <div id="mossad-def-form" style="display:flex; flex-direction:column; gap:6px; overflow-y:auto; max-height:calc(85vh - 260px); padding-right:4px; font-size:12px; color:#d1d5db;"></div>
               <div style="display:flex; flex-wrap:wrap; gap:6px;">
-                <button id="mossad-def-save" style="background:#374151;border:1px solid #4b5563;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;background:#065f46;border-color:#10b981;" title="Записать форму как умолчания для всех сайтов без своих настроек">💾 Сохранить как умолчания</button>
-                <button id="mossad-def-take" style="background:#374151;border:1px solid #4b5563;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;" title="Заполнить форму текущими настройками этого сайта (без записи)">⬇ Взять текущие настройки сайта</button>
-                <button id="mossad-def-factory" style="background:#374151;border:1px solid #4b5563;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;color:#f87171;" title="Удалить сохранённые умолчания — снова действуют заводские">↺ Сбросить к заводским</button>
-                <button id="mossad-def-apply-all" style="background:#1e3a8a;border:1px solid #3b82f6;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;" title="Сохранить умолчания и перезаписать отмеченные (⇄) настройки на всех сайтах во всех контейнерах: при следующей загрузке, а в открытых вкладках — сразу">⇄ Применить во всех контейнерах</button>
-                <button id="mossad-def-apply" style="background:#374151;border:1px solid #4b5563;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;color:#60a5fa;" title="Записать значения формы в настройки ЭТОГО сайта">➜ Применить к этому сайту</button>
+                <button id="mossad-def-save" style="background:#374151;border:1px solid #4b5563;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;background:#065f46;border-color:#10b981;" title="Записать форму как умолчания для всех сайтов без своих настроек" data-mossad-label="defaultsSave">${LH('defaultsSave')}</button>
+                <button id="mossad-def-take" style="background:#374151;border:1px solid #4b5563;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;" title="Заполнить форму текущими настройками этого сайта (без записи)" data-mossad-label="defaultsTakeSite">${LH('defaultsTakeSite')}</button>
+                <button id="mossad-def-factory" style="background:#374151;border:1px solid #4b5563;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;color:#f87171;" title="Удалить сохранённые умолчания — снова действуют заводские" data-mossad-label="defaultsFactory">${LH('defaultsFactory')}</button>
+                <button id="mossad-def-apply-all" style="background:#1e3a8a;border:1px solid #3b82f6;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;" title="Сохранить умолчания и перезаписать отмеченные (⇄) настройки на всех сайтах во всех контейнерах: при следующей загрузке, а в открытых вкладках — сразу" data-mossad-label="defaultsApplyAll">${LH('defaultsApplyAll')}</button>
+                <button id="mossad-def-apply" style="background:#374151;border:1px solid #4b5563;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;color:#60a5fa;" title="Записать значения формы в настройки ЭТОГО сайта" data-mossad-label="defaultsApplySite">${LH('defaultsApplySite')}</button>
               </div>
             </div>
             <div data-pane="video" style="display:none; flex-direction:column; gap:6px; overflow-y:auto; max-height:calc(85vh - 160px); padding-right:4px;"></div>
@@ -25027,23 +25202,26 @@ disableBtn.textContent = '—';
 disableBtn.title = 'Отключить';
 disableBtn.style.cssText = `background:transparent; border:none; color:#ef4444; cursor:pointer; padding:0 2px; font-size:12px; font-weight:bold;`;
 btn.onclick = () => {
+cancelHotkeyCapture?.();
 btn.textContent = '...';
 btn.style.color = '#ef4444';
 window.capturingFor = k;
 const handler = (e) => {
 e.preventDefault(); e.stopPropagation();
 if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph'].includes(e.key)) return;
-document.removeEventListener('keydown', handler, true);
-window.capturingFor = null;
-if (e.key === 'Escape') {
-btn.textContent = formatHotkey(cur());
-btn.style.color = '#3b82f6';
-return;
-}
+cancelHotkeyCapture();
+if (e.key === 'Escape') return;
 const usKey = mossadUsKeyForCode(e.code || '');
 const recKey = (usKey && /^[a-z]$/.test(usKey) && typeof e.key === 'string' && /[^\x00-\x7f]/.test(e.key)) ? usKey : e.key;
 const newHk = { key: recKey, code: e.code || '', ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey };
 assignWithConflictCheck(newHk);
+};
+cancelHotkeyCapture = () => {
+document.removeEventListener('keydown', handler, true);
+cancelHotkeyCapture = null;
+window.capturingFor = null;
+btn.textContent = formatHotkey(cur());
+btn.style.color = '#3b82f6';
 };
 document.addEventListener('keydown', handler, true);
 };
@@ -25169,6 +25347,7 @@ return h;
 };
 const hkSep = () => list.querySelector('.mossad-hk-sep');
 const renderHotkeyList = () => {
+cancelHotkeyCapture?.();
 list.innerHTML = '';
 const pinned = new Set(getHotkeyPinned());
 const all = Object.keys(keysMap);
@@ -25348,7 +25527,8 @@ document.addEventListener('pointerup', endDrag, true);
 document.addEventListener('pointercancel', endDrag, true);
 });
 modal._mossadEndDrag = () => endDrag(null);
-document.body.appendChild(modal);
+const viewer = tab === 'todos' && rootDomain === 'grok.com' ? _grokHasOpenViewer() : null;
+(viewer || document.body).appendChild(modal);
 const restored = mossadWinAttach(modal, 'settings', { handle: modal.firstElementChild, onGeom: (m) => {
 if (!m.style.height || m.style.height === 'auto') return;
 m.querySelectorAll('[data-pane]').forEach(p => { p.style.maxHeight = 'none'; p.style.flex = '1 1 auto'; p.style.minHeight = '0'; p.style.overflowY = 'auto'; });
@@ -25614,6 +25794,7 @@ watchListEl.appendChild(row);
 if (watchListEl) {
 renderWatchPrefixes();
 window.addEventListener('mossad:watch-prefixes-changed', renderWatchPrefixes);
+m._mossadWatchPrefixesListener = renderWatchPrefixes;
 }
 if (watchAddBtn) {
 watchAddBtn.onclick = () => {
@@ -25657,6 +25838,12 @@ setTimeout(() => location.reload(), 500);
 }
 const setTab = (t) => {
 const want = SETTINGS_TABS.includes(t) ? t : 'cursite';
+if (want !== 'hotkeys') cancelHotkeyCapture?.();
+if (want !== 'todos') modal._mossadStopTodoDictation?.();
+if (want === 'todos' && rootDomain === 'grok.com') {
+const viewer = _grokHasOpenViewer();
+if (viewer && !viewer.contains(modal)) viewer.appendChild(modal);
+}
 modal.dataset.tab = want;
 rememberSettingsTab(want);
 if (want === 'cursite') initCursiteTab(modal);
@@ -25905,6 +26092,9 @@ const inDwell = modal.querySelector('#mossad-grok-hist-dwell');
 if (inDwell) inDwell.onchange = (e) => Settings.setQuiet('grokHistoryDwellSec', Math.max(1, Math.min(60, parseInt(e.target.value, 10) || 5)));
 }
 const genPHk = modal.querySelector('#mossad-gen-prompthk');
+modal.querySelectorAll('[data-grok-sound-pref]').forEach(input => {
+input.onchange = () => Settings.setQuiet(input.dataset.grokSoundPref, input.checked);
+});
 modal.querySelector('#mossad-gen-prompthk-on').onchange = (e) => Settings.setQuiet('promptHotkeysOn', e.target.checked);
 genPHk.oninput = genPHk.onchange = (e) => Settings.setQuiet('promptHotkeys', e.target.value.split(/[\s,;]+/).filter(Boolean).join(', '));
 const openPHkHelp = (e) => {
@@ -26165,10 +26355,14 @@ closeAndSaveModal();
 };
 document.addEventListener('keydown', onEscClose);
 modal._mossadCleanup = () => {
+modal._mossadStopTodoDictation?.();
+cancelHotkeyCapture?.();
 document.removeEventListener('keydown', onEscClose);
 document.removeEventListener('pointerdown', onDocPointerDown, true);
 document.removeEventListener('click', onDocClick, true);
 if (modal._mossadHomeListener) window.removeEventListener('mossad:site-home-changed', modal._mossadHomeListener);
+if (modal._mossadWatchPrefixesListener) window.removeEventListener('mossad:watch-prefixes-changed', modal._mossadWatchPrefixesListener);
+if (modal._mossadTodosPageHide) window.removeEventListener('pagehide', modal._mossadTodosPageHide);
 if (typeof modal._mossadEndDrag === 'function') modal._mossadEndDrag();
 };
 modal._mossadRenderHotkeys = renderHotkeyList;
@@ -26700,7 +26894,7 @@ grokHandleGalleryPlayPause('hotkey');
 }
 window.addEventListener('keydown', grokGalleryPlayPauseKey, true);
 window.addEventListener('pointerdown', function (e) {
-if (!e.target) return;
+if (!e.target || e.target.closest?.('#mossad-watch-editor, [data-mossad-todo-editor]')) return;
 const isInput = !!e.target.closest('input, textarea, [contenteditable="true"], [role="textbox"]');
 if (!isInput && document.activeElement) {
 const el = document.activeElement;
@@ -26727,41 +26921,60 @@ function mossadPromptHotkeyPass(e) {
 if (!config.promptHotkeysOn || !config.hk) return false;
 return String(config.promptHotkeys || '').split(/[\s,;]+/).some(k => k && config.hk[k] && config.hk[k].key && hotkeyMatches(e, config.hk[k]));
 }
+mossadHandleEarlyKey = (e, editor) => {
+if (e.isComposing || e.keyCode === 229 || window.capturingFor != null) return false;
+const todoPreview = e.key === 'Escape' && document.getElementById('mossad-todo-overlay');
+if (todoPreview) {
+e.preventDefault();
+todoPreview.click();
+return true;
+}
+if (editor?.hasAttribute('data-mossad-todo-editor')) {
+if (e.key === 'Escape') {
+e.preventDefault();
+closeSettingsWindow(true);
+}
+return true;
+}
+if (!editor && e.key === 'Insert' && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey) {
+e.preventDefault();
+if (!e.repeat) {
+if (typeof mossadIsHfHostedIframe === 'function' && mossadIsHfHostedIframe()) {
+window.top.postMessage({ type: 'MOSSAD_HF_UI_CMD', cmd: 'openSettings' }, '*');
+} else openSettingsWindow();
+}
+return true;
+}
+if (!window._mossadPaused) {
+const cycle = config.hk?.watchTagCycle;
+if (window.mossadHandleWatchEditorKey?.(e, cycle && hotkeyMatches(e, cycle))) {
+e.preventDefault();
+return true;
+}
+}
+if (editor && e.target.matches('input')) editor._mossadInputKey?.(e);
+return false;
+};
 window.addEventListener('keydown', function handlePlayerSlideKeys(e) {
-if (window._mossadPaused) return;
+if (window._mossadPaused || e.__mossadLibraryArrow) return;
 if (window.capturingFor !== null) return;
 if (_mossadGrokCtlArrow(e)) return;
 const activeEl = document.activeElement;
-if (config.hk && config.hk.watchTagCycle && hotkeyMatches(e, config.hk.watchTagCycle)) {
-if (typeof window.mossadCycleWatchTagPopover === 'function') {
-e.preventDefault();
-e.stopImmediatePropagation();
-window.mossadCycleWatchTagPopover();
-return;
-}
-}
-if (activeEl && activeEl.closest && activeEl.closest('#mossad-watch-pill')) return;
+if (activeEl?.closest('#mossad-watch-editor')) return;
 const isEditing = isEditableElement(activeEl);
 if (isEditing && !e.ctrlKey && !e.altKey && !e.metaKey &&
 (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End')) {
 return;
 }
 if (isEditing && !mossadPromptHotkeyPass(e)) return;
-if (!mossadSlideshowHotkeysEnabled() && rootDomain === 'grok.com'
+if (rootDomain === 'grok.com'
 && (e.key === 'ArrowUp' || e.key === 'ArrowDown')
 && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey
-&& typeof isGrokLibraryMediaView === 'function' && isGrokLibraryMediaView()
-&& typeof grokGetLibraryFilter === 'function' && grokGetLibraryFilter() !== 'all'
-&& typeof grokLibraryStepFiltered === 'function') {
-const dir = e.key === 'ArrowDown' ? 'down' : 'up';
-const hasViewer = !!document.querySelector('div[role="dialog"], [aria-modal="true"]')
-|| (typeof findGrokNavButton === 'function' && !!findGrokNavButton(dir));
-if (hasViewer) {
+&& typeof grokLibraryHandleViewerArrow === 'function'
+&& grokLibraryHandleViewerArrow(e)) {
 e.preventDefault();
 e.stopImmediatePropagation();
-grokLibraryStepFiltered(dir, false);
 return;
-}
 }
 if (e.isTrusted && rootDomain === 'grok.com'
 && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')
@@ -26778,6 +26991,7 @@ return;
 const startUrl = location.href;
 const startFsIdx = (typeof grokGetActiveFilmstripIndex === 'function') ? grokGetActiveFilmstripIndex() : -1;
 setTimeout(() => {
+if (isEditableElement(document.activeElement) || document.activeElement?.closest('#mossad-watch-editor')) return;
 const fsItems = (typeof grokGetFilmstripItems === 'function') ? grokGetFilmstripItems() : [];
 const curFsIdx = (typeof grokGetActiveFilmstripIndex === 'function') ? grokGetActiveFilmstripIndex() : -1;
 const moved = location.href !== startUrl || (curFsIdx !== -1 && curFsIdx !== startFsIdx);
@@ -26821,7 +27035,7 @@ playerStepSlide(isNext ? 'next' : 'prev');
 }
 }, true);
 window.addEventListener('keydown', function (e) {
-if (window.capturingFor !== null) return;
+if (window.capturingFor !== null || e.__mossadLibraryArrow) return;
 if (window._mossadPaused) {
 const sp = config.hk && config.hk.slideshowPanel;
 if (sp && sp.key) {
@@ -26900,14 +27114,6 @@ try { window.top.postMessage({ type: 'MOSSAD_HF_UI_CMD', cmd: 'openTodos' }, '*'
 return;
 }
 toggleSettingsWindow('todos');
-return;
-}
-if (config.hk && config.hk.watchTagCycle && hotkeyMatches(e, config.hk.watchTagCycle)) {
-e.preventDefault();
-e.stopImmediatePropagation();
-if (typeof window.mossadCycleWatchTagPopover === 'function') {
-window.mossadCycleWatchTagPopover();
-}
 return;
 }
 if (hotkeyMatches(e, config.hk.slideshowPanel)) {
@@ -27118,4 +27324,5 @@ mossadOpenSiteWizard(hostname);
 }, 900);
 
 } // /mossadMain
+}
 })();

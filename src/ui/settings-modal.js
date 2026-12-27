@@ -336,7 +336,8 @@
         const targetTab = SETTINGS_TABS.includes(tab) ? tab : getLastSettingsTab();
         const modal = document.getElementById('mossad-hk-modal');
         if (modal && modal.dataset.tab === targetTab) { closeSettingsWindow(true); return; }
-        openSettingsWindow(targetTab);
+        const opened = openSettingsWindow(targetTab);
+        if (targetTab === 'todos') opened?.querySelector('#mossad-todo-new-text')?.focus({ preventScroll: true });
     }
 
     function closeSettingsWindow(save = true) {
@@ -354,37 +355,48 @@
     }
 
     // ── v1.3.41: вкладка «🌐 По умолчанию» — общие умолчания (GM), см. GlobalDefaults в core/config.js ──
-    const GLOBAL_DEFAULTS_FIELDS = [
-        { k: 'slideshowDelay',    t: 'num', label: 'Фото: показ, сек', step: 0.5, min: 0 },
-        { k: 'videoLoops',        t: 'num', label: 'Видео: кругов (↺)', step: 1, min: 1 },
-        { k: 'delayAfterVideo',   t: 'num', label: 'Пауза после видео, сек', step: 0.5, min: 0 },
-        { k: 'slideshowDirections', t: 'dirs', label: 'Направления D-pad' },
-        { k: 'loopFeed',          t: 'bool', label: 'R: повторять ленту' },
-        { k: 'downloadType',      t: 'sel', label: 'Скачивание', opts: [['none', 'Не скачивать'], ['all', 'Качать всё'], ['photo', 'Качать фото'], ['video', 'Качать видео']] },
-        { k: 'pdAction',          t: 'sel', label: 'После скачивания', opts: [['none', '—'], ['wait_end', '🎬👁🏁 +1 (после конца видео)'], ['always', '❌⏱ +1 (сразу)'], ['del', '🗑 (Grok)']] },
-        { k: 'filenameTemplateEnabled', t: 'bool', label: 'Использовать шаблон' },
-        { k: 'allowDuplicates',   t: 'bool', label: 'Дубли: качать без вопроса' },
-        { k: 'dblMarkEnabled',    t: 'bool', label: 'Дубли: добавлять метку DBL' },
-        { k: 'dblPosition',       t: 'sel', label: 'Позиция пометки DBL', opts: [['end', 'В конце имени'], ['middle', 'В середине имени']] },
-        { k: 'deleteHoldpost',    t: 'hold', label: 'hold post (удаление)' },
-        { k: 'stopOnTabSwitch',   t: 'bool', label: 'Tab: стоп при смене вкладки' },
-        { k: 'stopOnBrsrSwitch',  t: 'bool', label: 'Brsr: стоп при уходе из браузера' },
-        { k: 'autoFS',            t: 'bool', label: 'FS: авто полный экран' },
-        { k: 'widgetZoom',        t: 'num', label: 'Масштаб виджета и списка (0.5–1.8)', step: 0.05, min: 0.5 },
-        { k: 'closePanelOnOutsideClick', t: 'bool', label: 'Сворачивать меню кликом вне' },
-        { k: 'showSoundToast',    t: 'bool', label: 'Тост переключения звука' },
-        { k: 'playlistRows',      t: 'num', label: 'Список: видимых строк', step: 1, min: 5 },
-        { k: 'playlistWidth',     t: 'num', label: 'Список: ширина, px (0 = авто)', step: 10, min: 0 },
-        { k: 'collectWatchSec',   t: 'num', label: 'Досбор после «Собрать», сек', step: 5, min: 5 },
-        { k: 'pinterestMode',     t: 'text', label: 'Pinterest: режим (rand / +1 / 1–30)' },
-        { k: 'pinterestFilterType', t: 'sel', label: 'Pinterest: фильтр', opts: [['ratio', 'Пропорция %'], ['all', 'Все'], ['image', 'Только фото'], ['video', 'Только видео']] },
-        { k: 'pinterestPhotoPercent', t: 'num', label: 'Pinterest: % фото (балансировка серий)', step: 5, min: 0 },
-        { k: 'pinterestMaxVideoDuration', t: 'num', label: 'Pinterest: макс. видео, сек (0 = ∞)', step: 1, min: 0 },
-        { k: 'pinterestAutoFS',   t: 'bool', label: 'Pinterest: авто «полный масштаб»' },
-        { k: 'pinterestJumpKeys', t: 'sel', label: 'Pinterest: похожий пин по клавише', opts: [['off', 'Выкл'], ['focus', 'Фокус'], ['keys', 'Переход'], ['badges', 'Переход + номера'], ['shift', 'Переход, номера по Shift / CapsLock']] },
-        { k: 'relatedNavPreset',  t: 'sel', label: 'Похожие: клавиши выбора', opts: [['cycle', 'Листание 1-4 (1-первый, 4-посл, 2-назад, 3-вперед)'], ['digits', 'Десятки 1..10 (Shift +10, Alt +20)']] },
-        { k: 'relatedNavArrows',  t: 'bool', label: 'Похожие: стрелки ← → ↑ ↓ + предпросмотр' },
+    const GLOBAL_DEFAULTS_GROUPS = [
+        ['defaultsSlideshow', [
+            { k: 'slideshowDelay',    t: 'num', label: 'Фото: показ, сек', step: 0.5, min: 0 },
+            { k: 'videoLoops',        t: 'num', label: 'Видео: кругов (↺)', step: 1, min: 1 },
+            { k: 'delayAfterVideo',   t: 'num', label: 'Пауза после видео, сек', step: 0.5, min: 0 },
+            { k: 'slideshowDirections', t: 'dirs', label: 'Направления D-pad' },
+            { k: 'loopFeed',          t: 'bool', label: 'R: повторять ленту' },
+            { k: 'collectWatchSec',   t: 'num', label: 'Досбор после «Собрать», сек', step: 5, min: 5 },
+        ]],
+        ['defaultsDownloads', [
+            { k: 'downloadType',      t: 'sel', label: 'Скачивание', opts: [['none', 'Не скачивать'], ['all', 'Качать всё'], ['photo', 'Качать фото'], ['video', 'Качать видео']] },
+            { k: 'pdAction',          t: 'sel', label: 'После скачивания', opts: [['none', '—'], ['wait_end', '🎬👁🏁 +1 (после конца видео)'], ['always', '❌⏱ +1 (сразу)'], ['del', '🗑 (Grok)']] },
+            { k: 'filenameTemplateEnabled', t: 'bool', label: 'Использовать шаблон' },
+            { k: 'allowDuplicates',   t: 'bool', label: 'Дубли: качать без вопроса' },
+            { k: 'dblMarkEnabled',    t: 'bool', label: 'Дубли: добавлять метку DBL' },
+            { k: 'dblPosition',       t: 'sel', label: 'Позиция пометки DBL', opts: [['end', 'В конце имени'], ['middle', 'В середине имени']] },
+            { k: 'deleteHoldpost',    t: 'hold', label: 'hold post (удаление)' },
+        ]],
+        ['defaultsInterface', [
+            { k: 'stopOnTabSwitch',   t: 'bool', label: 'Tab: стоп при смене вкладки' },
+            { k: 'stopOnBrsrSwitch',  t: 'bool', label: 'Brsr: стоп при уходе из браузера' },
+            { k: 'autoFS',            t: 'bool', label: 'FS: авто полный экран' },
+            { k: 'widgetZoom',        t: 'num', label: 'Масштаб виджета и списка (0.5–1.8)', step: 0.05, min: 0.5 },
+            { k: 'closePanelOnOutsideClick', t: 'bool', label: 'Сворачивать меню кликом вне' },
+            { k: 'showSoundToast',    t: 'bool', label: 'Тост переключения звука' },
+            { k: 'playlistRows',      t: 'num', label: 'Список: видимых строк', step: 1, min: 5 },
+            { k: 'playlistWidth',     t: 'num', label: 'Список: ширина, px (0 = авто)', step: 10, min: 0 },
+        ]],
+        ['defaultsPinterest', [
+            { k: 'pinterestMode',     t: 'text', label: 'Pinterest: режим (rand / +1 / 1–30)' },
+            { k: 'pinterestFilterType', t: 'sel', label: 'Pinterest: фильтр', opts: [['ratio', 'Пропорция %'], ['all', 'Все'], ['image', 'Только фото'], ['video', 'Только видео']] },
+            { k: 'pinterestPhotoPercent', t: 'num', label: 'Pinterest: % фото (балансировка серий)', step: 5, min: 0 },
+            { k: 'pinterestMaxVideoDuration', t: 'num', label: 'Pinterest: макс. видео, сек (0 = ∞)', step: 1, min: 0 },
+            { k: 'pinterestAutoFS',   t: 'bool', label: 'Pinterest: авто «полный масштаб»' },
+            { k: 'pinterestJumpKeys', t: 'sel', label: 'Pinterest: похожий пин по клавише', opts: [['off', 'Выкл'], ['focus', 'Фокус'], ['keys', 'Переход'], ['badges', 'Переход + номера'], ['shift', 'Переход, номера по Shift / CapsLock']] },
+        ]],
+        ['defaultsOther', [
+            { k: 'relatedNavPreset',  t: 'sel', label: 'Похожие: клавиши выбора', opts: [['cycle', 'Листание 1-4 (1-первый, 4-посл, 2-назад, 3-вперед)'], ['digits', 'Десятки 1..10 (Shift +10, Alt +20)']] },
+            { k: 'relatedNavArrows',  t: 'bool', label: 'Похожие: стрелки ← → ↑ ↓ + предпросмотр' },
+        ]],
     ];
+    const GLOBAL_DEFAULTS_FIELDS = GLOBAL_DEFAULTS_GROUPS.flatMap(([, fields]) => fields);
 
     function initGlobalDefaultsTab(modal) {
         const form = modal.querySelector('#mossad-def-form');
@@ -392,7 +404,7 @@
         if (!form) return;
         const inputCss = 'background:#111827;border:1px solid #374151;border-radius:4px;color:#e5e7eb;padding:2px 4px;font-size:12px;';
         const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-        form.innerHTML = GLOBAL_DEFAULTS_FIELDS.map(f => {
+        const fieldRow = (f) => {
             const id = `mossad-def-${f.k}`;
             let ctl = '';
             if (f.t === 'num') ctl = `<input id="${id}" type="number" step="${f.step || 1}" min="${f.min != null ? f.min : ''}" style="width:70px;${inputCss}">`;
@@ -403,10 +415,17 @@
             else ctl = `<input id="${id}" type="checkbox" style="cursor:pointer;">`;
             return `<input type="checkbox" class="mossad-def-force" data-k="${f.k}" checked title="Включать в «Применить во всех контейнерах»" style="cursor:pointer;margin:0;">` +
                    `<label for="${id}" style="cursor:default;">${esc(f.label)}</label>${ctl}`;
-        }).join('');
+        };
+        form.innerHTML = GLOBAL_DEFAULTS_GROUPS.map(([key, fields]) => `
+            <fieldset style="min-width:0;margin:0;padding:6px;border:1px solid #374151;border-radius:6px;">
+                <legend data-mossad-label="${key}" style="color:#e5e7eb;font-weight:600;">${LH(key)}</legend>
+                <div style="display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,auto);gap:5px 8px;align-items:center;">
+                    ${fields.map(fieldRow).join('')}
+                </div>
+            </fieldset>`).join('');
         mossadWireTplHelp(form);
         // Заголовок колонки галочек
-        form.insertAdjacentHTML('afterbegin', `<span title="Какие настройки перезаписать во всех контейнерах" style="font-size:10px;color:#9ca3af;">⇄</span><span style="font-size:10px;color:#9ca3af;">настройка (⇄ — применять во всех контейнерах)</span><span></span>`);
+        form.insertAdjacentHTML('afterbegin', `<div style="font-size:11px;color:#9ca3af;" data-mossad-label="defaultsApplyHint">${LH('defaultsApplyHint')}</div>`);
 
         const fill = (vals) => {
             for (const f of GLOBAL_DEFAULTS_FIELDS) {
@@ -957,6 +976,7 @@
             return existing;
         }
         const modal = document.createElement('div');
+        let cancelHotkeyCapture = null;
         modal.id = 'mossad-hk-modal';
         modal.style.cssText = `
             position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
@@ -967,8 +987,12 @@
         `;
         
         modal.innerHTML = `
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <div style="display:flex; align-items:center; gap:8px;">
               <h3 style="margin:0; color:#fff; font-size:16px;" data-mossad-label="settingsTitle">${LH('settingsTitle')}</h3>
+              <span style="font-size:10px;color:#9ca3af;white-space:nowrap;">v${SCRIPT_VERSION} · 2026-12-27</span>
+              <a href="https://raw.githubusercontent.com/eldmans/tm-scripts/grok/mossad.user.js"
+                 target="_blank" rel="noopener" title="Обновить скрипт в Tampermonkey" aria-label="Обновить скрипт"
+                 style="margin-left:auto;color:#60a5fa;text-decoration:none;font-size:13px;line-height:1;">🔄</a>
               <button id="mossad-settings-x" title="Закрыть (настройки сохраняются)" style="background:none;border:none;color:#9ca3af;font-size:18px;cursor:pointer;line-height:1;padding:0 2px;">×</button>
             </div>
             <!-- v1.4.25: Поисковая строка по всем настройкам и клавишам -->
@@ -1173,6 +1197,9 @@
               </div>
             </div>
             <div data-pane="general" style="display:none; flex-direction:column; gap:2px; overflow-y:auto; max-height:calc(85vh - 160px); padding-right:4px;">
+            ${rootDomain === 'grok.com' ? [['grokKeepVolume', 'grokRememberVolume'], ['grokKeepMute', 'grokRememberMute']].map(([key, label]) =>
+                `<label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" data-grok-sound-pref="${key}" ${grokRememberSoundField(key) ? 'checked' : ''}><span data-mossad-label="${label}">${LH(label)}</span></label>`
+            ).join('') : ''}
             <div style="background:#1f2937;border:1px solid #374151;border-radius:6px;padding:8px;margin-bottom:8px;">
               <div style="font-size:11px;color:#9ca3af;margin-bottom:4px;">GitHub Sync Token:</div>
               <div style="display:flex;gap:6px;">
@@ -1338,12 +1365,6 @@
                     <div><b style="color:#34d399;">🎯 Сугубо для этого сайта (${rootDomain}):</b> Шаблон имени файла, направление D-pad, индивидуальные задержки фото/видео, база защиты от повторных скачиваний (дедупликация). Они изолированы и не влияют на другие сайты.</div>
                 </div>
             </details>
-            <div style="font-size:10px; color:#6b7280; margin-bottom:8px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-              <span>v${SCRIPT_VERSION} · 2026-12-13</span>
-              <a href="https://raw.githubusercontent.com/eldmans/tm-scripts/grok/mossad.user.js" 
-                 title="Обновить скрипт в Tampermonkey" 
-                 style="color:#60a5fa; text-decoration:none; font-size:13px; font-weight:bold; cursor:pointer;" data-mossad-label="updateLink">${LH('updateLink')}</a>
-            </div>
             </div>
             <div data-pane="hotkeys" style="display:none; flex-direction:column; gap:8px;">
             <div style="background:rgba(16, 185, 129, 0.12); border:1px solid rgba(16, 185, 129, 0.3); border-radius:6px; padding:6px 10px; margin-bottom:6px; display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:11px;">
@@ -1365,13 +1386,13 @@
             </div>
             <div data-pane="defaults" style="display:none; flex-direction:column; gap:6px;">
               <div id="mossad-def-status" style="font-size:11px;color:#9ca3af;line-height:1.35;"></div>
-              <div id="mossad-def-form" style="display:grid; grid-template-columns:auto 1fr auto; gap:4px 10px; align-items:center; overflow-y:auto; max-height:calc(85vh - 260px); padding-right:4px; font-size:12px; color:#d1d5db;"></div>
+              <div id="mossad-def-form" style="display:flex; flex-direction:column; gap:6px; overflow-y:auto; max-height:calc(85vh - 260px); padding-right:4px; font-size:12px; color:#d1d5db;"></div>
               <div style="display:flex; flex-wrap:wrap; gap:6px;">
-                <button id="mossad-def-save" style="background:#374151;border:1px solid #4b5563;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;background:#065f46;border-color:#10b981;" title="Записать форму как умолчания для всех сайтов без своих настроек">💾 Сохранить как умолчания</button>
-                <button id="mossad-def-take" style="background:#374151;border:1px solid #4b5563;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;" title="Заполнить форму текущими настройками этого сайта (без записи)">⬇ Взять текущие настройки сайта</button>
-                <button id="mossad-def-factory" style="background:#374151;border:1px solid #4b5563;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;color:#f87171;" title="Удалить сохранённые умолчания — снова действуют заводские">↺ Сбросить к заводским</button>
-                <button id="mossad-def-apply-all" style="background:#1e3a8a;border:1px solid #3b82f6;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;" title="Сохранить умолчания и перезаписать отмеченные (⇄) настройки на всех сайтах во всех контейнерах: при следующей загрузке, а в открытых вкладках — сразу">⇄ Применить во всех контейнерах</button>
-                <button id="mossad-def-apply" style="background:#374151;border:1px solid #4b5563;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;color:#60a5fa;" title="Записать значения формы в настройки ЭТОГО сайта">➜ Применить к этому сайту</button>
+                <button id="mossad-def-save" style="background:#374151;border:1px solid #4b5563;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;background:#065f46;border-color:#10b981;" title="Записать форму как умолчания для всех сайтов без своих настроек" data-mossad-label="defaultsSave">${LH('defaultsSave')}</button>
+                <button id="mossad-def-take" style="background:#374151;border:1px solid #4b5563;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;" title="Заполнить форму текущими настройками этого сайта (без записи)" data-mossad-label="defaultsTakeSite">${LH('defaultsTakeSite')}</button>
+                <button id="mossad-def-factory" style="background:#374151;border:1px solid #4b5563;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;color:#f87171;" title="Удалить сохранённые умолчания — снова действуют заводские" data-mossad-label="defaultsFactory">${LH('defaultsFactory')}</button>
+                <button id="mossad-def-apply-all" style="background:#1e3a8a;border:1px solid #3b82f6;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;" title="Сохранить умолчания и перезаписать отмеченные (⇄) настройки на всех сайтах во всех контейнерах: при следующей загрузке, а в открытых вкладках — сразу" data-mossad-label="defaultsApplyAll">${LH('defaultsApplyAll')}</button>
+                <button id="mossad-def-apply" style="background:#374151;border:1px solid #4b5563;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;color:#60a5fa;" title="Записать значения формы в настройки ЭТОГО сайта" data-mossad-label="defaultsApplySite">${LH('defaultsApplySite')}</button>
               </div>
             </div>
             <div data-pane="video" style="display:none; flex-direction:column; gap:6px; overflow-y:auto; max-height:calc(85vh - 160px); padding-right:4px;"></div>
@@ -1473,6 +1494,7 @@
             disableBtn.style.cssText = `background:transparent; border:none; color:#ef4444; cursor:pointer; padding:0 2px; font-size:12px; font-weight:bold;`;
 
             btn.onclick = () => {
+                cancelHotkeyCapture?.();
                 btn.textContent = '...';
                 btn.style.color = '#ef4444';
 
@@ -1481,14 +1503,8 @@
                     e.preventDefault(); e.stopPropagation();
                     if (['Control', 'Shift', 'Alt', 'Meta', 'AltGraph'].includes(e.key)) return;
 
-                    document.removeEventListener('keydown', handler, true);
-                    window.capturingFor = null;
-
-                    if (e.key === 'Escape') {
-                        btn.textContent = formatHotkey(cur());
-                        btn.style.color = '#3b82f6';
-                        return;
-                    }
+                    cancelHotkeyCapture();
+                    if (e.key === 'Escape') return;
 
                     // v1.3.43: буква, нажатая в русской раскладке, сохраняется латиницей (Ctrl+и → Ctrl+b);
                     // сверка всё равно идёт и по физической клавише (code), в любой раскладке.
@@ -1496,6 +1512,13 @@
                     const recKey = (usKey && /^[a-z]$/.test(usKey) && typeof e.key === 'string' && /[^\x00-\x7f]/.test(e.key)) ? usKey : e.key;
                     const newHk = { key: recKey, code: e.code || '', ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey }; // v1.3.39: + физическая клавиша
                     assignWithConflictCheck(newHk);
+                };
+                cancelHotkeyCapture = () => {
+                    document.removeEventListener('keydown', handler, true);
+                    cancelHotkeyCapture = null;
+                    window.capturingFor = null;
+                    btn.textContent = formatHotkey(cur());
+                    btn.style.color = '#3b82f6';
                 };
                 document.addEventListener('keydown', handler, true);
             };
@@ -1632,6 +1655,7 @@
         };
         const hkSep = () => list.querySelector('.mossad-hk-sep');
         const renderHotkeyList = () => {
+            cancelHotkeyCapture?.();
             list.innerHTML = '';
             const pinned = new Set(getHotkeyPinned());
             const all = Object.keys(keysMap);
@@ -1834,7 +1858,8 @@
         });
         modal._mossadEndDrag = () => endDrag(null);
 
-        document.body.appendChild(modal);
+        const viewer = tab === 'todos' && rootDomain === 'grok.com' ? _grokHasOpenViewer() : null;
+        (viewer || document.body).appendChild(modal);
         // v1.3.78: ресайз за края, перетаскивание за шапку, S/A — запомнить геометрию окна.
         // Заданная высота окна → вкладки тянутся на всю высоту и прокручиваются сами
         const restored = mossadWinAttach(modal, 'settings', { handle: modal.firstElementChild, onGeom: (m) => {
@@ -2113,6 +2138,7 @@
             if (watchListEl) {
                 renderWatchPrefixes();
                 window.addEventListener('mossad:watch-prefixes-changed', renderWatchPrefixes);
+                m._mossadWatchPrefixesListener = renderWatchPrefixes;
             }
             if (watchAddBtn) {
                 watchAddBtn.onclick = () => {
@@ -2159,6 +2185,12 @@
         // ── Вкладки ──
         const setTab = (t) => {
             const want = SETTINGS_TABS.includes(t) ? t : 'cursite';
+            if (want !== 'hotkeys') cancelHotkeyCapture?.();
+            if (want !== 'todos') modal._mossadStopTodoDictation?.();
+            if (want === 'todos' && rootDomain === 'grok.com') {
+                const viewer = _grokHasOpenViewer();
+                if (viewer && !viewer.contains(modal)) viewer.appendChild(modal);
+            }
             modal.dataset.tab = want;
             rememberSettingsTab(want); // v1.3.45
             if (want === 'cursite') initCursiteTab(modal);
@@ -2432,6 +2464,9 @@
         }
         // v1.3.72: хоткеи, работающие даже в поле промпта — галочка + список через запятую, «?» — выбор кликами
         const genPHk = modal.querySelector('#mossad-gen-prompthk');
+        modal.querySelectorAll('[data-grok-sound-pref]').forEach(input => {
+            input.onchange = () => Settings.setQuiet(input.dataset.grokSoundPref, input.checked);
+        });
         modal.querySelector('#mossad-gen-prompthk-on').onchange = (e) => Settings.setQuiet('promptHotkeysOn', e.target.checked);
         genPHk.oninput = genPHk.onchange = (e) => Settings.setQuiet('promptHotkeys', e.target.value.split(/[\s,;]+/).filter(Boolean).join(', '));
         // v1.3.83 (issue #1.2 «вручную не вводить»): поле только для чтения, выбор — в «?» (клик — добавить, повторный — убрать)
@@ -2709,10 +2744,14 @@
         document.addEventListener('keydown', onEscClose);
         // v1.3.40: слушатель Esc снимается при ЛЮБОМ закрытии окна (раньше при закрытии кнопкой/хоткеем он оставался висеть)
         modal._mossadCleanup = () => {
+            modal._mossadStopTodoDictation?.();
+            cancelHotkeyCapture?.();
             document.removeEventListener('keydown', onEscClose);
             document.removeEventListener('pointerdown', onDocPointerDown, true);
             document.removeEventListener('click', onDocClick, true);
             if (modal._mossadHomeListener) window.removeEventListener('mossad:site-home-changed', modal._mossadHomeListener);
+            if (modal._mossadWatchPrefixesListener) window.removeEventListener('mossad:watch-prefixes-changed', modal._mossadWatchPrefixesListener);
+            if (modal._mossadTodosPageHide) window.removeEventListener('pagehide', modal._mossadTodosPageHide);
             if (typeof modal._mossadEndDrag === 'function') modal._mossadEndDrag();
         };
 

@@ -46,7 +46,10 @@
         } catch (e) { return []; }
     }
     function todoWriteList(list) {
-        try { if (typeof GM_setValue === 'function') GM_setValue(TODOS_GM_KEY, JSON.stringify(list)); } catch (e) { return false; }
+        try {
+            if (typeof GM_setValue !== 'function') return false;
+            GM_setValue(TODOS_GM_KEY, JSON.stringify(list));
+        } catch (e) { return false; }
         return true;
     }
     function todoReadImg(imgId) {
@@ -291,6 +294,7 @@
             return;
         }
         pane.dataset.built = '1';
+        pane.setAttribute('data-mossad-todo-editor', '');
         const btnCss = 'background:#374151;border:1px solid #4b5563;padding:5px 9px;border-radius:6px;color:#e5e7eb;cursor:pointer;font-weight:bold;font-size:11px;';
         const inputCss = 'background:#111827;border:1px solid #374151;border-radius:6px;color:#e5e7eb;padding:5px 8px;font-size:12px;font-family:inherit;';
         pane.innerHTML = `
@@ -298,9 +302,11 @@
               <textarea id="mossad-todo-new-text" rows="2" placeholder="Новая задача… (Ctrl+V — вставить фото, можно перетащить файл)" style="${inputCss}resize:vertical;"></textarea>
               <div style="display:flex;gap:6px;align-items:center;">
                 <div class="mossad-todo-thumbs" style="display:flex;gap:4px;flex-wrap:wrap;flex:1;"></div>
+                <button id="mossad-todo-mic" type="button" aria-label="Диктовка TODO" aria-pressed="false" title="Локальная диктовка на русском" style="${btnCss}">🎙</button>
                 <button class="mossad-todo-attach" title="Прикрепить фото" style="${btnCss}" data-mossad-label="todoAttach">${LH('todoAttach')}</button>
                 <button id="mossad-todo-add" style="${btnCss}background:#065f46;border-color:#10b981;" data-mossad-label="todoAdd">${LH('todoAdd')}</button>
               </div>
+              <span id="mossad-todo-mic-status" role="status" hidden></span>
             </div>
             <div id="mossad-todo-list" style="display:flex;flex-direction:column;gap:6px;overflow-y:auto;max-height:calc(85vh - 330px);padding-right:4px;position:relative;"></div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
@@ -314,6 +320,76 @@
         const listEl = pane.querySelector('#mossad-todo-list');
         const newBox = pane.querySelector('#mossad-todo-new');
         const newText = pane.querySelector('#mossad-todo-new-text');
+        const mic = pane.querySelector('#mossad-todo-mic');
+        const micStatus = pane.querySelector('#mossad-todo-mic-status');
+        let recognition = null;
+        const micObserver = new MutationObserver(() => {
+            if (!pane.isConnected) modal._mossadStopTodoDictation();
+        });
+        const reportMic = (message) => {
+            micStatus.textContent = message;
+            micStatus.hidden = !message;
+        };
+        const finishMic = () => {
+            recognition = null;
+            micObserver.disconnect();
+            mic.setAttribute('aria-pressed', 'false');
+            mic.textContent = '🎙';
+        };
+        modal._mossadStopTodoDictation = () => {
+            if (!recognition) return;
+            const active = recognition;
+            finishMic();
+            active.abort();
+            reportMic('');
+        };
+        mic.onclick = () => {
+            if (recognition) {
+                recognition.stop();
+                return;
+            }
+            const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!Speech || !('processLocally' in Speech.prototype)) {
+                reportMic('Браузер не поддерживает локальную диктовку.');
+                return;
+            }
+            const session = new Speech();
+            session.processLocally = true;
+            session.lang = 'ru-RU';
+            session.continuous = true;
+            recognition = session;
+            micObserver.observe(document.body, { childList: true, subtree: true });
+            mic.setAttribute('aria-pressed', 'true');
+            mic.textContent = '⏹';
+            reportMic('Запуск микрофона…');
+            session.onstart = () => { if (recognition === session) reportMic('Идёт диктовка…'); };
+            session.onresult = (e) => {
+                if (recognition !== session || !pane.isConnected) return;
+                const text = Array.from(e.results).slice(e.resultIndex)
+                    .filter(result => result.isFinal).map(result => result[0].transcript.trim()).filter(Boolean).join(' ');
+                if (!text) return;
+                const { selectionStart: start, selectionEnd: end, value } = newText;
+                const left = start > 0 && !/\s/.test(value[start - 1]) ? ' ' : '';
+                const right = end < value.length && !/\s/.test(value[end]) ? ' ' : '';
+                newText.setRangeText(left + text + right, start, end, 'end');
+                saveDraftNow();
+            };
+            session.onerror = (e) => {
+                if (recognition !== session) return;
+                finishMic();
+                reportMic(e.error === 'not-allowed' ? 'Браузер не разрешил доступ к микрофону.'
+                    : 'Локальная диктовка недоступна. Проверь микрофон и русский языковой пакет браузера.');
+            };
+            session.onend = () => {
+                if (recognition !== session) return;
+                finishMic();
+                reportMic('');
+            };
+            try { session.start(); } catch (_) {
+                finishMic();
+                reportMic('Не удалось запустить локальную диктовку.');
+            }
+        };
         const fileIn = pane.querySelector('#mossad-todo-file');
         const sizeEl = pane.querySelector('#mossad-todo-size');
         let pendingImgs = []; // фото новой задачи (ещё не добавленной): [{id, bytes, w, h, dataUrl}]
@@ -511,11 +587,17 @@
                 return;
             }
             if (t.id === 'mossad-todo-add') {
+                modal._mossadStopTodoDictation();
                 const text = newText.value.trim();
                 if (!text && !pendingImgs.length) { newText.focus(); return; }
                 const imgs = [];
                 for (const p of pendingImgs) { if (todoWriteImg(p.id, p.dataUrl)) imgs.push({ id: p.id, bytes: p.bytes, w: p.w, h: p.h }); }
-                mutate(list => { list.push({ id: todoNewId(), text, done: false, ts: Date.now(), imgs }); });
+                const list = todoReadList();
+                list.push({ id: todoNewId(), text, done: false, ts: Date.now(), imgs });
+                if (!todoWriteList(list)) {
+                    showToast('Не удалось сохранить задачу. Черновик оставлен в форме.', true);
+                    return;
+                }
                 pendingImgs = []; newText.value = ''; renderPending();
                 saveDraftNow(); // черновик очищен
                 renderTodos();
@@ -628,7 +710,12 @@
         renderTodos();
         renderPending();
         // v1.3.81: уход со страницы — дописать черновик и тексты
-        window.addEventListener('pagehide', () => { if (!pane.isConnected) return; try { modal._mossadTodosFlush(); } catch (e) {} });
+        modal._mossadTodosPageHide = () => {
+            modal._mossadStopTodoDictation();
+            if (!pane.isConnected) return;
+            try { modal._mossadTodosFlush(); } catch (e) {}
+        };
+        window.addEventListener('pagehide', modal._mossadTodosPageHide);
     }
 
     /**

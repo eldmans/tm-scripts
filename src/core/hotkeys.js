@@ -545,7 +545,7 @@
 
     // Снятие залипшего фокуса с текстовых полей при клике в медиа/фон/элементы вне полей ввода
     window.addEventListener('pointerdown', function (e) {
-        if (!e.target) return;
+        if (!e.target || e.target.closest?.('#mossad-watch-editor, [data-mossad-todo-editor]')) return;
         const isInput = !!e.target.closest('input, textarea, [contenteditable="true"], [role="textbox"]');
         if (!isInput && document.activeElement) {
             const el = document.activeElement;
@@ -575,22 +575,49 @@
         if (!config.promptHotkeysOn || !config.hk) return false;
         return String(config.promptHotkeys || '').split(/[\s,;]+/).some(k => k && config.hk[k] && config.hk[k].key && hotkeyMatches(e, config.hk[k]));
     }
-    // Ранний перехват клавиш слайдера (PageUp / PageDown, ArrowDown / ArrowUp) ДО сайта на window в фазе capture
+    mossadHandleEarlyKey = (e, editor) => {
+        if (e.isComposing || e.keyCode === 229 || window.capturingFor != null) return false;
+        const todoPreview = e.key === 'Escape' && document.getElementById('mossad-todo-overlay');
+        if (todoPreview) {
+            e.preventDefault();
+            todoPreview.click();
+            return true;
+        }
+        if (editor?.hasAttribute('data-mossad-todo-editor')) {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                closeSettingsWindow(true);
+            }
+            return true;
+        }
+        if (!editor && e.key === 'Insert' && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey) {
+            e.preventDefault();
+            if (!e.repeat) {
+                if (typeof mossadIsHfHostedIframe === 'function' && mossadIsHfHostedIframe()) {
+                    window.top.postMessage({ type: 'MOSSAD_HF_UI_CMD', cmd: 'openSettings' }, '*');
+                } else openSettingsWindow();
+            }
+            return true;
+        }
+        if (!window._mossadPaused) {
+            const cycle = config.hk?.watchTagCycle;
+            if (window.mossadHandleWatchEditorKey?.(e, cycle && hotkeyMatches(e, cycle))) {
+                e.preventDefault();
+                return true;
+            }
+        }
+        if (editor && e.target.matches('input')) editor._mossadInputKey?.(e);
+        return false;
+    };
+
+    // Ранний перехват клавиш слайдера до сайта.
     window.addEventListener('keydown', function handlePlayerSlideKeys(e) {
-        if (window._mossadPaused) return;
+        if (window._mossadPaused || e.__mossadLibraryArrow) return;
         if (window.capturingFor !== null) return;
         if (_mossadGrokCtlArrow(e)) return; // v1.3.69 / v1.4.2: ↑/↓ в длительности/соотношении композера Grok
 
         const activeEl = document.activeElement;
-        if (config.hk && config.hk.watchTagCycle && hotkeyMatches(e, config.hk.watchTagCycle)) {
-            if (typeof window.mossadCycleWatchTagPopover === 'function') {
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                window.mossadCycleWatchTagPopover();
-                return;
-            }
-        }
-        if (activeEl && activeEl.closest && activeEl.closest('#mossad-watch-pill')) return;
+        if (activeEl?.closest('#mossad-watch-editor')) return;
         const isEditing = isEditableElement(activeEl);
 
         // v1.4.81: Внутри любых полей ввода/промпта стрелки (↑↓←→) и Home/End всегда работают строго как нативная навигация курсора
@@ -601,22 +628,14 @@
 
         if (isEditing && !mossadPromptHotkeyPass(e)) return;
 
-        // v1.4.68: Навигация ↑/↓ в Grok Library строго по отфильтрованным элементам (когда открыт просмотр/лента и включён фильтр)
-        if (!mossadSlideshowHotkeysEnabled() && rootDomain === 'grok.com'
+        if (rootDomain === 'grok.com'
             && (e.key === 'ArrowUp' || e.key === 'ArrowDown')
             && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey
-            && typeof isGrokLibraryMediaView === 'function' && isGrokLibraryMediaView()
-            && typeof grokGetLibraryFilter === 'function' && grokGetLibraryFilter() !== 'all'
-            && typeof grokLibraryStepFiltered === 'function') {
-            const dir = e.key === 'ArrowDown' ? 'down' : 'up';
-            const hasViewer = !!document.querySelector('div[role="dialog"], [aria-modal="true"]')
-                || (typeof findGrokNavButton === 'function' && !!findGrokNavButton(dir));
-            if (hasViewer) {
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                grokLibraryStepFiltered(dir, false);
-                return;
-            }
+            && typeof grokLibraryHandleViewerArrow === 'function'
+            && grokLibraryHandleViewerArrow(e)) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            return;
         }
 
         // v1.4.73: Восстановление навигации на Grok, если пользователь нажал на громкость/видео и стрелки перестали листать ленту
@@ -635,6 +654,7 @@
             const startUrl = location.href;
             const startFsIdx = (typeof grokGetActiveFilmstripIndex === 'function') ? grokGetActiveFilmstripIndex() : -1;
             setTimeout(() => {
+                if (isEditableElement(document.activeElement) || document.activeElement?.closest('#mossad-watch-editor')) return;
                 const fsItems = (typeof grokGetFilmstripItems === 'function') ? grokGetFilmstripItems() : [];
                 const curFsIdx = (typeof grokGetActiveFilmstripIndex === 'function') ? grokGetActiveFilmstripIndex() : -1;
                 const moved = location.href !== startUrl || (curFsIdx !== -1 && curFsIdx !== startFsIdx);
@@ -689,7 +709,7 @@
     }, true);
 
     window.addEventListener('keydown', function (e) {
-        if (window.capturingFor !== null) return;
+        if (window.capturingFor !== null || e.__mossadLibraryArrow) return;
         if (window._mossadPaused) {
             const sp = config.hk && config.hk.slideshowPanel;
             if (sp && sp.key) {
@@ -788,15 +808,6 @@
                 return;
             }
             toggleSettingsWindow('todos');
-            return;
-        }
-
-        if (config.hk && config.hk.watchTagCycle && hotkeyMatches(e, config.hk.watchTagCycle)) {
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            if (typeof window.mossadCycleWatchTagPopover === 'function') {
-                window.mossadCycleWatchTagPopover();
-            }
             return;
         }
 

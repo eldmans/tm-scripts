@@ -23,25 +23,42 @@
     }
     window.mossadRenderSessionTag = mossadRenderSessionTag;
 
-    function _buildDownloadTargetParts(filename) {
+    function mossadSessionTagWithCurrentSeparator() {
+        const tag = window._mossadSessionTag || '';
+        const oldSep = window._mossadSessionTagSep;
+        const sep = mossadTplSep();
+        return oldSep && oldSep !== sep ? tag.split(oldSep).join(sep) : tag;
+    }
+
+    function _buildDownloadTargetParts(filename, mediaType, mimeType = '') {
         let name = String(filename || 'file');
-        const sessTag = mossadRenderSessionTag(typeof window._mossadSessionTag === 'string' ? window._mossadSessionTag : '');
+        const sessTag = mossadRenderSessionTag(mossadSessionTagWithCurrentSeparator());
+        let hasTag = false;
         if (sessTag) {
-            const tagSep = ((typeof mossadTplSep === 'function') ? mossadTplSep() : '~') || '~';
+            const tagSep = mossadTplSep();
             const escSep = tagSep.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             const safeTag = sessTag
                 .replace(/[\\/:*?"<>|]/g, tagSep)
                 .replace(/[\s_~]+/g, tagSep)
-                .replace(new RegExp(`(?:${escSep}){2,}`, 'g'), tagSep)
-                .replace(new RegExp(`^(?:${escSep})+|(?:${escSep})+$`, 'g'), '')
                 .trim();
-            if (safeTag) {
-                const cleanName = name.replace(new RegExp(`^(?:${escSep})+`), '');
-                name = `${safeTag}${tagSep}${tagSep}${cleanName}`;
+            const cleanTag = tagSep ? safeTag
+                .replace(new RegExp(`(?:${escSep}){2,}`, 'g'), () => tagSep)
+                .replace(new RegExp(`^(?:${escSep})+|(?:${escSep})+$`, 'g'), '') : safeTag;
+            if (cleanTag) {
+                hasTag = true;
+                const cleanName = tagSep ? name.replace(new RegExp(`^(?:${escSep})+`), '') : name;
+                name = `${cleanTag}${tagSep}${cleanName}`;
             }
         }
         const sessSub = (typeof window._mossadSessionSubfolder === 'string') ? window._mossadSessionSubfolder.trim() : '';
-        const subfolder = sessSub || (typeof mossadGetSiteSubfolder === 'function' ? mossadGetSiteSubfolder() : '') || (config && config.subfolder) || '';
+        const isPhoto = mediaType && mediaType !== 'photo' && mediaType !== 'image' ? false
+            : mimeType && mimeType !== 'application/octet-stream' ? mimeType.startsWith('image/')
+            : !!mediaType || /\.(?:jpe?g|png|gif|webp|avif|bmp|heic|tiff?)$/i.test(name);
+        const usualSubfolder = sessSub || (typeof mossadGetSiteSubfolder === 'function' ? mossadGetSiteSubfolder() : '') || (config && config.subfolder) || '';
+        const subfolder = window._mossadSessionW
+            ? (sessSub || hasTag ? ['W', sessSub].filter(Boolean).join('/') : '')
+            : config.watchPhotoRoute === true && isPhoto
+            ? ['14Pics_HERE', sessSub].filter(Boolean).join('/') : usualSubfolder;
         const cleanSub = subfolder ? subfolder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : '';
         return {
             file: name,
@@ -50,7 +67,7 @@
         };
     }
 
-    function mossadCollectDownloadMetadata(postUrl = null) {
+    function mossadCollectDownloadMetadata(postUrl = null, details = {}) {
         const url = String(postUrl || location.href || '').trim();
         let prompt = '';
         let model = (typeof rootDomain !== 'undefined' && rootDomain) ? rootDomain : (location.hostname || '');
@@ -73,19 +90,19 @@
                 }
             }
         } catch (_) {}
-        return { prompt, url, model, promptHash };
+        return { prompt, url, model, promptHash, author: details.author || '', title: details.title || '' };
     }
     window.mossadCollectDownloadMetadata = mossadCollectDownloadMetadata;
 
-    async function _maybeInjectDownloadMetadata(rawBlob, postUrl = null) {
+    async function _maybeInjectDownloadMetadata(rawBlob, postUrl = null, details = {}) {
         if (!rawBlob) return rawBlob;
         if (typeof config !== 'undefined' && config && config.embedMetadataEnabled === false) return rawBlob;
         if (typeof injectGrokMetadataToBlob !== 'function') return rawBlob;
         // Ограничение 120 МБ, чтобы не перегружать RAM браузера на длинных фильмах
         if (rawBlob.size > 120 * 1024 * 1024) return rawBlob;
         try {
-            const meta = mossadCollectDownloadMetadata(postUrl);
-            return await injectGrokMetadataToBlob(rawBlob, meta.prompt, meta.url, meta.model, meta.promptHash);
+            const meta = mossadCollectDownloadMetadata(postUrl, details);
+            return await injectGrokMetadataToBlob(rawBlob, meta.prompt, meta.url, meta.model, meta.promptHash, meta);
         } catch (err) {
             console.warn('[MOSSAD] _maybeInjectDownloadMetadata error:', err);
             return rawBlob;
@@ -105,10 +122,10 @@
         return true;
     }
 
-    function triggerDirectBlobDownload(url, filename, onErrorCallback, postUrl = null, onSuccess = null) {
+    function triggerDirectBlobDownload(url, filename, onErrorCallback, postUrl = null, onSuccess = null, details = {}) {
         // v1.4.19: blob: URL (Telegram Web, Gradio, Hls) читаются напрямую через fetchBlobFallback без падений GM_download
         if (url && typeof url === 'string' && url.startsWith('blob:')) {
-            fetchBlobFallback(url, filename, postUrl, onSuccess);
+            fetchBlobFallback(url, filename, postUrl, onSuccess, details);
             return;
         }
 
@@ -117,20 +134,20 @@
         if (_shouldEmbedViaXhr(url, filename)) {
             _downloadViaXhrOrFetch(url, filename, () => {
                 // Фоллбек на прямой GM_download без метаданных
-                _triggerRawGmDownload(url, filename, onErrorCallback, postUrl, onSuccess);
-            }, postUrl, onSuccess);
+                _triggerRawGmDownload(url, filename, onErrorCallback, postUrl, onSuccess, details);
+            }, postUrl, onSuccess, details);
             return;
         }
 
-        _triggerRawGmDownload(url, filename, onErrorCallback, postUrl, onSuccess);
+        _triggerRawGmDownload(url, filename, onErrorCallback, postUrl, onSuccess, details);
     }
 
-    function _triggerRawGmDownload(url, filename, onErrorCallback, postUrl = null, onSuccess = null) {
+    function _triggerRawGmDownload(url, filename, onErrorCallback, postUrl = null, onSuccess = null, details = {}) {
         // v1.3.52: onSuccess — файл сохранён (для слайдшоу «скачать и листать»: не ждать страховочные 8 с)
         // 1. Предпочитаем GM_download (без CORS-проблем, скачивает напрямую в Загрузки)
         if (typeof GM_download === 'function') {
             try {
-                const parts = _buildDownloadTargetParts(filename);
+                const parts = _buildDownloadTargetParts(filename, details.type);
                 showToast(`⏳ Скачивание: ${parts.full}...`);
                 GM_download({
                     url: url,
@@ -163,7 +180,7 @@
                     },
                     onerror: (err) => {
                         console.warn('[MOSSAD] GM_download failed, trying fallback:', err);
-                        _downloadViaXhrOrFetch(url, filename, onErrorCallback, postUrl, onSuccess);
+                        _downloadViaXhrOrFetch(url, filename, onErrorCallback, postUrl, onSuccess, details);
                     }
                 });
                 return;
@@ -171,10 +188,10 @@
                 console.warn('[MOSSAD] GM_download call exception:', e);
             }
         }
-        _downloadViaXhrOrFetch(url, filename, onErrorCallback, postUrl, onSuccess);
+        _downloadViaXhrOrFetch(url, filename, onErrorCallback, postUrl, onSuccess, details);
     }
 
-    function _downloadViaXhrOrFetch(url, filename, onErrorCallback, postUrl = null, onSuccess = null) {
+    function _downloadViaXhrOrFetch(url, filename, onErrorCallback, postUrl = null, onSuccess = null, details = {}) {
         if (typeof GM_xmlhttpRequest === 'function') {
             GM_xmlhttpRequest({
                 method: 'GET',
@@ -189,56 +206,58 @@
                 onload: async (res) => {
                     if (res.status === 200 && res.response) {
                         const rawBlob = res.response;
-                        const finalBlob = await _maybeInjectDownloadMetadata(rawBlob, postUrl);
-                        saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob);
+                        const finalBlob = await _maybeInjectDownloadMetadata(rawBlob, postUrl, details);
+                        saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob, details.type);
                         if (onSuccess) { try { onSuccess(); } catch (e) {} }
                     } else {
                         if (onErrorCallback) onErrorCallback();
-                        else fetchBlobFallback(url, filename, postUrl);
+                        else fetchBlobFallback(url, filename, postUrl, null, details);
                     }
                 },
                 onerror: () => {
                     if (onErrorCallback) onErrorCallback();
-                    else fetchBlobFallback(url, filename, postUrl);
+                    else fetchBlobFallback(url, filename, postUrl, null, details);
                 }
             });
         } else {
             if (onErrorCallback) onErrorCallback();
-            else fetchBlobFallback(url, filename, postUrl);
+            else fetchBlobFallback(url, filename, postUrl, null, details);
         }
     }
 
-    function downloadBlobMedia(url, filename, postUrl = null) {
-        triggerDirectBlobDownload(url, filename, null, postUrl);
+    function downloadBlobMedia(url, filename, postUrl = null, details = {}) {
+        triggerDirectBlobDownload(url, filename, null, postUrl, null, details);
     }
 
-    function fetchBlobFallback(url, filename, postUrl = null, onSuccess = null) {
+    function fetchBlobFallback(url, filename, postUrl = null, onSuccess = null, details = {}) {
         fetch(url).then(res => {
             if (!res.ok) throw new Error('HTTP ' + res.status);
             return res.blob();
         }).then(async (rawBlob) => {
-            const finalBlob = await _maybeInjectDownloadMetadata(rawBlob, postUrl);
-            saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob);
+            const finalBlob = await _maybeInjectDownloadMetadata(rawBlob, postUrl, details);
+            saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob, details.type);
             if (onSuccess) { try { onSuccess(); } catch (e) {} }
         })
         .catch(err => {
             console.warn('[MOSSAD] fetch blob failed, using <a> download:', err);
             const a = document.createElement('a');
             a.href = url;
-            a.download = filename;
+            const parts = _buildDownloadTargetParts(filename, details.type);
+            a.download = parts.file;
             a.target = '_self';
             document.body.appendChild(a);
             a.click();
             setTimeout(() => a.remove(), 1000);
-            showToast('📥 Скачивание запущено через браузер');
+            showToast(parts.subfolder ? `⚠️ Браузер скачивает без подпапки: ${parts.file}` : '📥 Скачивание запущено через браузер', !!parts.subfolder);
             if (onSuccess) { try { onSuccess(); } catch (e) {} }
         });
     }
 
-    function saveBlobToDisk(blob, filename, directUrl = null, postUrl = null, rawBlobForHash = null) {
+    function saveBlobToDisk(blob, filename, directUrl = null, postUrl = null, rawBlobForHash = null, mediaType = null) {
         const activeDom = (typeof canonicalDomain !== 'undefined' ? canonicalDomain : rootDomain);
-        const parts = _buildDownloadTargetParts(filename);
-        if (typeof computeSHA256 === 'function' && typeof saveFileToHistory === 'function') {
+        const parts = _buildDownloadTargetParts(filename, mediaType, blob.type);
+        const recordDownload = (savedPath) => {
+            if (typeof computeSHA256 !== 'function' || typeof saveFileToHistory !== 'function') return;
             // Унификация Fast-Hash среза до 64 КБ (65536 байт).
             // Сохраняем и сырой hash (для сверки с сетью), и diskHash/diskSize (после инъекции метаданных — для поиска на диске).
             const hashSrc = rawBlobForHash || blob;
@@ -253,7 +272,7 @@
                     diskHash: diskHash || '',
                     diskSize: blob.size,
                     filename: parts.file,
-                    path: parts.full,
+                    path: savedPath,
                     rootFilename: extractRootFilename(parts.file),
                     url: directUrl || location.href,
                     postUrl: postUrl || location.href,
@@ -262,7 +281,7 @@
                 });
                 if (typeof mossadRecordSiteDownload === 'function') mossadRecordSiteDownload(activeDom);
             });
-        }
+        };
         const blobUrl = URL.createObjectURL(blob);
         const fallbackAnchorSave = (warnSub = false) => {
             const a = document.createElement('a');
@@ -270,6 +289,7 @@
             a.download = parts.file;
             document.body.appendChild(a);
             a.click();
+            recordDownload(parts.file);
             setTimeout(() => { a.remove(); URL.revokeObjectURL(blobUrl); }, 2000);
             const siteCount = (typeof mossadGetSiteDlCount === 'function') ? mossadGetSiteDlCount() : 0;
             if (warnSub) {
@@ -285,6 +305,7 @@
                     name: parts.full,
                     saveAs: false,
                     onload: () => {
+                        recordDownload(parts.full);
                         setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
                         const siteCount = (typeof mossadGetSiteDlCount === 'function') ? mossadGetSiteDlCount() : 0;
                         showToast(siteCount ? `✅ Сохранено в ${parts.subfolder}! [№${siteCount}]` : `✅ Сохранено в ${parts.subfolder}!`);
@@ -294,6 +315,6 @@
                 return;
             } catch (_) {}
         }
-        fallbackAnchorSave(false);
+        fallbackAnchorSave(!!parts.subfolder);
     }
 

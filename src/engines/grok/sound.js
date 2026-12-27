@@ -191,22 +191,32 @@
     }
 
     function grokReadSoundPref() {
-        try { const p = JSON.parse(sessionStorage.getItem(GROK_SOUND_PREF_KEY) || 'null'); return (p && typeof p.muted === 'boolean') ? p : null; } catch (e) { return null; }
+        try {
+            const p = JSON.parse(sessionStorage.getItem(GROK_SOUND_PREF_KEY) || 'null');
+            return p && (typeof p.muted === 'boolean' || typeof p.volume === 'number') ? p : null;
+        } catch (e) { return null; }
+    }
+    function grokRememberSoundField(field) {
+        return rootDomain === 'grok.com' && (config[field] ?? config.grokKeepSound) !== false;
     }
     function grokSaveSoundPref(v) {
-        if (!v) return;
-        try { sessionStorage.setItem(GROK_SOUND_PREF_KEY, JSON.stringify({ muted: !!v.muted, volume: (typeof v.volume === 'number' && isFinite(v.volume)) ? v.volume : 1, t: Date.now() })); } catch (e) {}
+        if (!v || !_grokSoundPersistOn()) return;
+        const pref = grokReadSoundPref() || {};
+        if (grokRememberSoundField('grokKeepMute')) pref.muted = !!v.muted;
+        if (grokRememberSoundField('grokKeepVolume') && Number.isFinite(v.volume)) pref.volume = v.volume;
+        pref.t = Date.now();
+        try { sessionStorage.setItem(GROK_SOUND_PREF_KEY, JSON.stringify(pref)); } catch (e) {}
     }
     function _grokSoundPersistOn() {
-        return rootDomain === 'grok.com' && config.grokKeepSound !== false;
+        return grokRememberSoundField('grokKeepVolume') || grokRememberSoundField('grokKeepMute');
     }
     /** Привести видео к запомненному звуку. Возвращает true, если что-то меняли. */
     function grokApplySoundPref(v) {
         const p = grokReadSoundPref();
         if (!p || !v || !v.isConnected || _isGrokFilmstripVideo(v)) return false;
         let changed = false;
-        if (typeof p.volume === 'number' && p.volume >= 0 && p.volume <= 1 && Math.abs((v.volume || 0) - p.volume) > 0.01) { _soundApplyingUntil = Date.now() + 600; try { v.volume = p.volume; changed = true; } catch (e) {} }
-        if (!!v.muted !== p.muted) {
+        if (grokRememberSoundField('grokKeepVolume') && typeof p.volume === 'number' && p.volume >= 0 && p.volume <= 1 && Math.abs((v.volume || 0) - p.volume) > 0.01) { _soundApplyingUntil = Date.now() + 600; try { v.volume = p.volume; changed = true; } catch (e) {} }
+        if (grokRememberSoundField('grokKeepMute') && typeof p.muted === 'boolean' && !!v.muted !== p.muted) {
             changed = true;
             _soundApplyingUntil = Date.now() + 600;
             // ANTI_PATTERNS §2: сначала кнопка плеера (иконка Grok остаётся в синхроне), затем — проверка.
@@ -217,9 +227,13 @@
                 const btnShowsMuted = lbl.includes('unmute') || lbl.includes('включить');
                 if (btnShowsMuted !== p.muted) triggerClick(btn);
             }
+            const gestureAt = _soundGestureAt;
             [150, 450].forEach(delay => {
                 setTimeout(() => {
-                    if (v.isConnected && !!v.muted !== p.muted) { _soundApplyingUntil = Date.now() + 300; v.muted = p.muted; }
+                    if (grokRememberSoundField('grokKeepMute') && _soundGestureAt === gestureAt && v.isConnected && !!v.muted !== p.muted) {
+                        _soundApplyingUntil = Date.now() + 300;
+                        v.muted = p.muted;
+                    }
                 }, delay);
             });
         }
@@ -265,7 +279,7 @@
         document.addEventListener('loadeddata', _grokSoundOnVideoStart, true);
         document.addEventListener('volumechange', (e) => {
             const v = e.target;
-            if (!v || v.tagName !== 'VIDEO' || _isGrokFilmstripVideo(v)) return;
+            if (!v || v.tagName !== 'VIDEO' || _isGrokFilmstripVideo(v) || !_grokSoundPersistOn()) return;
             const now = Date.now();
             if (now < _soundApplyingUntil) return;
             if (now - _soundGestureAt > 800) return;

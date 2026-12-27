@@ -14,8 +14,8 @@
     /**
      * Возвращает массив кнопок кадров на полосе киноплёнки (filmstrip).
      */
-    function grokGetFilmstripItems() {
-        return Array.from(document.querySelectorAll('[data-filmstrip-item="true"], button[aria-label*="Thumbnail"], button[aria-label*="thumbnail"]'));
+    function grokGetFilmstripItems(scope = document) {
+        return Array.from(scope.querySelectorAll('[data-filmstrip-item="true"], button[aria-label*="Thumbnail"], button[aria-label*="thumbnail"]'));
     }
 
     /**
@@ -41,8 +41,7 @@
     /**
      * Находит индекс активного (выбранного) кадра на киноплёнке.
      */
-    function grokGetActiveFilmstripIndex() {
-        const items = grokGetFilmstripItems();
+    function grokGetActiveFilmstripIndex(items = grokGetFilmstripItems()) {
         if (items.length === 0) return -1;
 
         // 1. По классу выделения (ring-white, border-white, aria-selected="true") БЕЗ ложных Tailwind focus:*
@@ -79,10 +78,10 @@
      * - 'end': достигнут край киноплёнки при выключенном R (config.loopFeed)
      * - false: нет киноплёнки или одиночный кадр
      */
-    function grokStepFilmstrip(isNext = true) {
-        const items = grokGetFilmstripItems();
+    function grokStepFilmstrip(isNext = true, scope = document) {
+        const items = grokGetFilmstripItems(scope);
         if (items.length <= 1) return false;
-        const curIdx = grokGetActiveFilmstripIndex();
+        const curIdx = grokGetActiveFilmstripIndex(items);
         const safeCurIdx = curIdx !== -1 ? curIdx : 0;
         const loop = !!config.loopFeed;
 

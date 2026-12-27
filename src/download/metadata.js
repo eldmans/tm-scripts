@@ -30,7 +30,17 @@
     /**
      * Внедряет метаданные (промпт, ссылку, модель и хэш) в PNG файл через tEXt чанки.
      */
-    function injectPngMetadata(buffer, prompt, url, model = '', promptHash = '') {
+    function mossadMetadataComment(prompt, url, model, promptHash, author = '', title = '') {
+        return [
+            `Prompt: ${prompt}`, `URL: ${url}`,
+            ...(author ? [`Author: ${author}`] : []),
+            ...(title ? [`Title: ${title}`] : []),
+            ...(model ? [`Model: ${model}`] : []),
+            ...(promptHash ? [`Hash: ${promptHash}`] : [])
+        ].join('\n');
+    }
+
+    function injectPngMetadata(buffer, prompt, url, model = '', promptHash = '', { author = '', title = '' } = {}) {
         try {
             const u8 = new Uint8Array(buffer);
             // Проверка PNG сигнатуры: 89 50 4E 47 0D 0A 1A 0A
@@ -64,7 +74,7 @@
                 return chunk;
             }
 
-            const commentText = `Prompt: ${prompt}\nURL: ${url}${model ? `\nModel: ${model}` : ''}${promptHash ? `\nHash: ${promptHash}` : ''}`;
+            const commentText = mossadMetadataComment(prompt, url, model, promptHash, author, title);
             const chunks = [
                 makeTextChunk('Description', prompt),
                 makeTextChunk('Comment', commentText),
@@ -72,6 +82,8 @@
                 makeTextChunk('prompt', prompt),
                 makeTextChunk('parameters', prompt)
             ];
+            if (author) chunks.push(makeTextChunk('Author', author));
+            if (title) chunks.push(makeTextChunk('Title', title));
             if (model) {
                 chunks.push(makeTextChunk('source', model));
                 chunks.push(makeTextChunk('model', model));
@@ -100,7 +112,7 @@
     /**
      * Внедряет метаданные (промпт, ссылку, модель и хэш) в JPEG файл через COM и XMP маркеры.
      */
-    function injectJpegMetadata(buffer, prompt, url, model = '', promptHash = '') {
+    function injectJpegMetadata(buffer, prompt, url, model = '', promptHash = '', { author = '', title = '' } = {}) {
         try {
             const u8 = new Uint8Array(buffer);
             if (u8.length < 4 || u8[0] !== 0xFF || u8[1] !== 0xD8) {
@@ -108,7 +120,7 @@
             }
 
             const textEncoder = new TextEncoder();
-            const comText = `Prompt: ${prompt}\nURL: ${url}${model ? `\nModel: ${model}` : ''}${promptHash ? `\nHash: ${promptHash}` : ''}`;
+            const comText = mossadMetadataComment(prompt, url, model, promptHash, author, title);
             const comBytes = textEncoder.encode(comText);
             const comLen = Math.min(comBytes.length, 65530);
 
@@ -123,8 +135,8 @@
             const escapeXml = (s) => (s || '').replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '\'': '&apos;', '"': '&quot;' }[c]));
             const cleanXmlPrompt = escapeXml(prompt);
             const cleanXmlUrl = escapeXml(url);
-            const cleanXmlModel = escapeXml(model || 'Grok');
-            const cleanXmlTitle = escapeXml((prompt || '').slice(0, 60));
+            const cleanXmlModel = escapeXml(author || model || 'Grok');
+            const cleanXmlTitle = escapeXml(title || (prompt || '').slice(0, 60));
             const cleanXmlHash = escapeXml(promptHash);
 
             const xmpXml = `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:description><rdf:Alt><rdf:li xml:lang="x-default">${cleanXmlPrompt}</rdf:li></rdf:Alt></dc:description><dc:source>${cleanXmlUrl}</dc:source><dc:creator><rdf:Seq><rdf:li>${cleanXmlModel}</rdf:li></rdf:Seq></dc:creator><dc:title><rdf:Alt><rdf:li xml:lang="x-default">${cleanXmlTitle}</rdf:li></rdf:Alt></dc:title><dc:identifier>${cleanXmlHash}</dc:identifier></rdf:Description></rdf:RDF></x:xmpmeta>`;
@@ -171,7 +183,7 @@
      * Внедряет метаданные (промпт, ссылку, модель и хэш) в MP4 (ISO BMFF / QuickTime) в атом moov.udta.meta.ilst.
      * Корректирует таблицы смещений чанков stco/co64 при сдвиге mdat.
      */
-    function injectMp4Metadata(buffer, prompt, url, model = '', promptHash = '') {
+    function injectMp4Metadata(buffer, prompt, url, model = '', promptHash = '', { author = '', title = '' } = {}) {
         try {
             const u8 = new Uint8Array(buffer);
             const view = new DataView(buffer);
@@ -250,18 +262,18 @@
             const tagArt  = new Uint8Array([0xA9, 0x41, 0x52, 0x54]); // '©ART' (Artist / Model)
             const tagNam  = new Uint8Array([0xA9, 0x6E, 0x61, 0x6D]); // '©nam' (Title)
 
-            const commentText = `Prompt: ${prompt}\nURL: ${url}${model ? `\nModel: ${model}` : ''}${promptHash ? `\nHash: ${promptHash}` : ''}`;
+            const commentText = mossadMetadataComment(prompt, url, model, promptHash, author, title);
             const items = [
                 makeIlstItem(tagDes, prompt),
                 makeIlstItem(tagCmt, commentText),
                 makeIlstItem(tagUrl1, url),
                 makeIlstItem(tagUrl2, url)
             ];
-            if (model) {
-                items.push(makeIlstItem(tagArt, model));
+            if (author || model) {
+                items.push(makeIlstItem(tagArt, author || model));
             }
-            if (prompt) {
-                items.push(makeIlstItem(tagNam, prompt.slice(0, 60)));
+            if (title || prompt) {
+                items.push(makeIlstItem(tagNam, title || prompt.slice(0, 60)));
             }
 
             const totalItemsLen = items.reduce((acc, it) => acc + it.length, 0);
@@ -388,7 +400,7 @@
     /**
      * Внедряет метаданные (промпт, ссылку, модель и хэш) в WebP файл (RIFF контейнер) через XMP чанк.
      */
-    function injectWebpMetadata(buffer, prompt, url, model = '', promptHash = '') {
+    function injectWebpMetadata(buffer, prompt, url, model = '', promptHash = '', { author = '', title = '' } = {}) {
         try {
             const u8 = new Uint8Array(buffer);
             const view = new DataView(buffer);
@@ -402,8 +414,8 @@
             const escapeXml = (s) => (s || '').replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '\'': '&apos;', '"': '&quot;' }[c]));
             const cleanXmlPrompt = escapeXml(prompt);
             const cleanXmlUrl = escapeXml(url);
-            const cleanXmlModel = escapeXml(model || 'Grok');
-            const cleanXmlTitle = escapeXml((prompt || '').slice(0, 60));
+            const cleanXmlModel = escapeXml(author || model || 'Grok');
+            const cleanXmlTitle = escapeXml(title || (prompt || '').slice(0, 60));
             const cleanXmlHash = escapeXml(promptHash);
 
             const xmpXml = `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:description><rdf:Alt><rdf:li xml:lang="x-default">${cleanXmlPrompt}</rdf:li></rdf:Alt></dc:description><dc:source>${cleanXmlUrl}</dc:source><dc:creator><rdf:Seq><rdf:li>${cleanXmlModel}</rdf:li></rdf:Seq></dc:creator><dc:title><rdf:Alt><rdf:li xml:lang="x-default">${cleanXmlTitle}</rdf:li></rdf:Alt></dc:title><dc:identifier>${cleanXmlHash}</dc:identifier></rdf:Description></rdf:RDF></x:xmpmeta>`;
@@ -441,7 +453,7 @@
      * @param {string} promptHash
      * @returns {Promise<Blob>}
      */
-    async function injectGrokMetadataToBlob(rawBlob, prompt, url, model = '', promptHash = '') {
+    async function injectGrokMetadataToBlob(rawBlob, prompt, url, model = '', promptHash = '', { author = '', title = '' } = {}) {
         if (!rawBlob) return rawBlob;
         const cleanPrompt = (prompt || '').trim();
         const cleanUrl = (url || location.href || '').trim();
@@ -456,20 +468,20 @@
 
             // 1. Проверка MP4 (байты 4..7 === 'ftyp')
             if (u8[4] === 0x66 && u8[5] === 0x74 && u8[6] === 0x79 && u8[7] === 0x70) {
-                enrichedBuffer = injectMp4Metadata(arrayBuffer, cleanPrompt, cleanUrl, model, promptHash);
+                enrichedBuffer = injectMp4Metadata(arrayBuffer, cleanPrompt, cleanUrl, model, promptHash, { author, title });
             }
             // 2. Проверка PNG (сигнатура 89 50 4E 47)
             else if (u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4E && u8[3] === 0x47) {
-                enrichedBuffer = injectPngMetadata(arrayBuffer, cleanPrompt, cleanUrl, model, promptHash);
+                enrichedBuffer = injectPngMetadata(arrayBuffer, cleanPrompt, cleanUrl, model, promptHash, { author, title });
             }
             // 3. Проверка JPEG (FF D8)
             else if (u8[0] === 0xFF && u8[1] === 0xD8) {
-                enrichedBuffer = injectJpegMetadata(arrayBuffer, cleanPrompt, cleanUrl, model, promptHash);
+                enrichedBuffer = injectJpegMetadata(arrayBuffer, cleanPrompt, cleanUrl, model, promptHash, { author, title });
             }
             // 4. Проверка WebP (RIFF....WEBP)
             else if (u8[0] === 0x52 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x46 &&
                      u8[8] === 0x57 && u8[9] === 0x45 && u8[10] === 0x42 && u8[11] === 0x50) {
-                enrichedBuffer = injectWebpMetadata(arrayBuffer, cleanPrompt, cleanUrl, model, promptHash);
+                enrichedBuffer = injectWebpMetadata(arrayBuffer, cleanPrompt, cleanUrl, model, promptHash, { author, title });
             }
 
             return new Blob([enrichedBuffer], { type: rawBlob.type || 'application/octet-stream' });
@@ -486,11 +498,15 @@
         const cleanPrompt = String(info.prompt || '').trim();
         const cleanUrl = String(info.url || (typeof location !== 'undefined' ? location.href : '') || '').trim();
         const cleanModel = String(info.model || '').trim();
+        const author = String(info.author || '').trim();
+        const title = String(info.title || '').trim();
+        const artist = author || cleanModel;
+        const displayTitle = title || cleanPrompt.slice(0, 60);
         const cleanHash = String(info.promptHash || '').trim();
         const cleanTs = String(info.timestamp || new Date().toISOString().replace('T', ' ').slice(0, 19));
         const ext = String(info.ext || 'mp4').toLowerCase().replace(/^\./, '');
         const willInject = Boolean(cleanPrompt || cleanUrl || cleanModel);
-        const commentText = `Prompt: ${cleanPrompt}\nURL: ${cleanUrl}${cleanModel ? `\nModel: ${cleanModel}` : ''}${cleanHash ? `\nHash: ${cleanHash}` : ''}`;
+        const commentText = mossadMetadataComment(cleanPrompt, cleanUrl, cleanModel, cleanHash, author, title);
 
         const fields = [
             { name: 'Description', value: cleanPrompt, empty: !cleanPrompt, where: 'PNG tEXt:Description', emptyBehavior: 'empty_written' },
@@ -498,6 +514,8 @@
             { name: 'Source', value: cleanUrl, empty: !cleanUrl, where: 'PNG tEXt:Source / XMP dc:source / MP4 purl,©url', emptyBehavior: 'empty_written' },
             { name: 'prompt', value: cleanPrompt, empty: !cleanPrompt, where: 'PNG tEXt:prompt / XMP dc:description / MP4 ©des', emptyBehavior: 'empty_written' },
             { name: 'parameters', value: cleanPrompt, empty: !cleanPrompt, where: 'PNG tEXt:parameters', emptyBehavior: 'empty_written' },
+            ...(author ? [{ name: 'Author', value: author, empty: false, where: 'PNG Author / XMP dc:creator / MP4 ©ART', emptyBehavior: 'skipped' }] : []),
+            ...(title ? [{ name: 'Title', value: title, empty: false, where: 'PNG Title / XMP dc:title / MP4 ©nam', emptyBehavior: 'skipped' }] : []),
             { name: 'model', value: cleanModel, empty: !cleanModel, where: 'PNG model,source / XMP dc:creator / MP4 ©ART', emptyBehavior: 'conditional_fallback' },
             { name: 'prompt_hash', value: cleanHash, empty: !cleanHash, where: 'PNG prompt_hash / XMP dc:identifier / Comment', emptyBehavior: 'skipped' },
             { name: 'timestamp', value: cleanTs, empty: false, where: 'PNG tEXt:timestamp', emptyBehavior: 'always' },
@@ -513,21 +531,23 @@
                 { atom: 'tEXt: source', val: cleanModel, written: willInject && Boolean(cleanModel), empty: !cleanModel, skippedIfEmpty: true },
                 { atom: 'tEXt: model', val: cleanModel, written: willInject && Boolean(cleanModel), empty: !cleanModel, skippedIfEmpty: true },
                 { atom: 'tEXt: prompt_hash', val: cleanHash, written: willInject && Boolean(cleanHash), empty: !cleanHash, skippedIfEmpty: true },
+                ...(author ? [{ atom: 'tEXt: Author', val: author, written: willInject, empty: false }] : []),
+                ...(title ? [{ atom: 'tEXt: Title', val: title, written: willInject, empty: false }] : []),
                 { atom: 'tEXt: timestamp', val: cleanTs, written: willInject, empty: false },
             ],
             jpeg: [
                 { atom: 'COM (FF FE)', val: commentText, written: willInject, empty: false },
                 { atom: 'XMP dc:description', val: cleanPrompt, written: willInject, empty: !cleanPrompt },
                 { atom: 'XMP dc:source', val: cleanUrl, written: willInject, empty: !cleanUrl },
-                { atom: 'XMP dc:creator', val: cleanModel || 'Grok', written: willInject, empty: !cleanModel, fallback: !cleanModel ? 'Grok' : '' },
-                { atom: 'XMP dc:title', val: cleanPrompt.slice(0, 60), written: willInject, empty: !cleanPrompt },
+                { atom: 'XMP dc:creator', val: artist || 'Grok', written: willInject, empty: !artist, fallback: !artist ? 'Grok' : '' },
+                { atom: 'XMP dc:title', val: displayTitle, written: willInject, empty: !displayTitle },
                 { atom: 'XMP dc:identifier', val: cleanHash, written: willInject, empty: !cleanHash },
             ],
             webp: [
                 { atom: 'RIFF XMP dc:description', val: cleanPrompt, written: willInject, empty: !cleanPrompt },
                 { atom: 'RIFF XMP dc:source', val: cleanUrl, written: willInject, empty: !cleanUrl },
-                { atom: 'RIFF XMP dc:creator', val: cleanModel || 'Grok', written: willInject, empty: !cleanModel, fallback: !cleanModel ? 'Grok' : '' },
-                { atom: 'RIFF XMP dc:title', val: cleanPrompt.slice(0, 60), written: willInject, empty: !cleanPrompt },
+                { atom: 'RIFF XMP dc:creator', val: artist || 'Grok', written: willInject, empty: !artist, fallback: !artist ? 'Grok' : '' },
+                { atom: 'RIFF XMP dc:title', val: displayTitle, written: willInject, empty: !displayTitle },
                 { atom: 'RIFF XMP dc:identifier', val: cleanHash, written: willInject, empty: !cleanHash },
             ],
             mp4: [
@@ -535,8 +555,8 @@
                 { atom: 'ilst.©cmt (Comment)', val: commentText, written: willInject, empty: false },
                 { atom: 'ilst.purl (Posting URL)', val: cleanUrl, written: willInject, empty: !cleanUrl },
                 { atom: 'ilst.©url (URL)', val: cleanUrl, written: willInject, empty: !cleanUrl },
-                { atom: 'ilst.©ART (Artist/Model)', val: cleanModel, written: willInject && Boolean(cleanModel), empty: !cleanModel, skippedIfEmpty: true },
-                { atom: 'ilst.©nam (Title)', val: cleanPrompt.slice(0, 60), written: willInject && Boolean(cleanPrompt), empty: !cleanPrompt, skippedIfEmpty: true },
+                { atom: 'ilst.©ART (Artist/Model)', val: artist, written: willInject && Boolean(artist), empty: !artist, skippedIfEmpty: true },
+                { atom: 'ilst.©nam (Title)', val: displayTitle, written: willInject && Boolean(displayTitle), empty: !displayTitle, skippedIfEmpty: true },
             ],
         };
 

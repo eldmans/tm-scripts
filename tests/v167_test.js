@@ -10,22 +10,28 @@ const key=(w,code,o={})=>{ const t=o.target||w.document.activeElement||w.documen
 (async()=>{ try {
  { const {w,L}=loadLight({names}); const d=w.document; const {pr,m}=vids(w);
    ok('0a default list', L.mossadSpeedList().join(',')==='0.1,0.2,0.3,0.5,0.7,0.8,0.9,1,1.1,1.2,1.3,1.5,1.7,2,2.5,3,4,5,7.5,10,15,20');
-   ok('0b default rows = owner screenshot (12)', L.mossadSpeedCfg().rows.length===12 && L.mossadSpeedCfg().rows.map(r=>r.code).join()==='F2,KeyW,KeyE,KeyZ,KeyX,KeyR,KeyG,KeyV,KeyC,Numpad0,NumpadDecimal,Numpad3');
+   ok('0b default rows (13)', L.mossadSpeedCfg().rows.length===13 && L.mossadSpeedCfg().rows.map(r=>r.code).join()==='F2,KeyW,KeyE,KeyZ,KeyX,KeyQ,KeyR,KeyG,KeyV,KeyC,Numpad0,NumpadDecimal,Numpad3');
    ok('0c target: playing + most visible (not small preview)', L.mossadSpeedTarget()===m);
    key(w,'KeyE',{key:'e'}); ok('1a E faster → next list step 1.1, preview untouched', m.playbackRate===1.1 && pr.playbackRate===1);
    key(w,'KeyE',{key:'У'}); ok('1b RU layout (У = KeyE) works → 1.2', m.playbackRate===1.2);
    key(w,'KeyW',{key:'W'}); key(w,'KeyW',{key:'w'}); ok('1c W slower ×2 → 1', m.playbackRate===1);
    key(w,'KeyW'); ok('1d → 0.9', m.playbackRate===0.9);
-   const b=d.getElementById('mossad-speed-badge'); ok('2a badge shown (≠1) at video top-right, pointer-events none', b && b.textContent==='0.9×' && b.style.pointerEvents==='none' && b.style.top==='100px', b&&b.outerHTML);
-   key(w,'KeyR'); ok('3a R reset: ≠1 → 1, badge hidden (mode ≠1)', m.playbackRate===1 && !d.getElementById('mossad-speed-badge'));
-   key(w,'KeyR'); ok('3b R at 1 → restore last (0.9)', m.playbackRate===0.9);
+   const b=d.getElementById('mossad-speed-badge'); ok('2a speed flashes at video top-center, pointer-events none', b && b.textContent==='0.9×' && b.style.pointerEvents==='none' && b.style.top==='110px' && b.style.left==='400px' && b.style.transform==='translateX(-50%)' && b.style.fontSize==='18px', b&&b.outerHTML);
+   key(w,'KeyR',{key:'к'}); ok('3a direct slow → fast',m.playbackRate===1.1);
+   key(w,'KeyR'); ok('3b normal speed visible',m.playbackRate===1 && b.textContent==='1×');
+   await sleep(2200); ok('3c 1× still visible after two seconds',b.isConnected);
+   await sleep(900); ok('3e 1× fades after three seconds',!b.isConnected);
+   key(w,'KeyQ',{key:'й'}); ok('3d Q restores 0.9',m.playbackRate===0.9);
    key(w,'KeyG'); ok('4a G favourite 2', m.playbackRate===2);
    key(w,'KeyR'); key(w,'KeyR'); ok('4b reset/restore after fav → 2', m.playbackRate===2);
    m.currentTime=50; key(w,'KeyZ'); ok('5a Z back 5', Math.abs(m.currentTime-45)<0.01, m.currentTime);
    key(w,'KeyV'); ok('5b V forward 30', Math.abs(m.currentTime-75)<0.01);
    key(w,'Numpad0',{key:'0'}); key(w,'NumpadDecimal',{key:'.'}); ok('5c Num0 back 5, Num. forward 5', Math.abs(m.currentTime-75)<0.01);
-   key(w,'F2',{key:'F2'}); ok('6a F2 hides badge', !d.getElementById('mossad-speed-badge'));
-   key(w,'F2',{key:'F2'}); ok('6b F2 shows again', !!d.getElementById('mossad-speed-badge'));
+   const badge=()=>d.getElementById('mossad-speed-badge');
+   key(w,'F2'); ok('6a always',badge().textContent==='2× (всегда)');
+   await sleep(2100); ok('6b only speed stays',badge().textContent==='2×');
+   key(w,'F2'); ok('6c temporary mode',badge().textContent.includes('только при смене'));
+   key(w,'F2'); ok('6d above 1× mode',badge().textContent==='2× (👁 > 1×)');
    // site resets rate → guard
    m.playbackRate=1; m.dispatchEvent(new w.Event('ratechange')); ok('7a site reset → re-applied (hold)', m.playbackRate===2);
    // editable focus
@@ -40,7 +46,8 @@ const key=(w,code,o={})=>{ const t=o.target||w.document.activeElement||w.documen
    const v3=d.createElement('video'); v3._rect={top:0,left:0,right:10,bottom:10,width:10,height:10}; d.body.appendChild(v3); v3.dispatchEvent(new w.Event('play'));
    ok('10a remembered speed applied to new video on play', v3.playbackRate===1.1, v3.playbackRate);
    // badge mode off
-   L.mossadSpeedSave({badge:'off'}); key(w,'KeyE'); ok('11a badge mode off → no badge', !d.getElementById('mossad-speed-badge') || !d.getElementById('mossad-speed-badge').isConnected);
+   key(w,'F2'); key(w,'F2'); key(w,'KeyE'); ok('11a speed flashes in temporary mode',badge().textContent==='2.5×');
+   await sleep(2100); ok('11a temporary speed fades',!badge());
    // numeric value step
    const rows=L.mossadSpeedCfg().rows.slice(); rows[2]=Object.assign({},rows[2],{v:'0.25'}); L.mossadSpeedSave({rows});
    const before=m.playbackRate; d.elementsFromPoint=()=>[m]; key(w,'KeyE'); ok('11b numeric value = fixed delta', Math.abs(m.playbackRate-(before+0.25))<1e-6, before+'→'+m.playbackRate);
@@ -50,12 +57,30 @@ const key=(w,code,o={})=>{ const t=o.target||w.document.activeElement||w.documen
    // no video → key passes
    L.mossadSpeedSave({enabled:true}); d.body.innerHTML=''; const e=key(w,'KeyE'); ok('12b no video on page → untouched', !e.defaultPrevented);
  }
+ { const {w,L}=loadLight({names,preGm:{mossad_speed:JSON.stringify({rows:[{a:'reset',code:'KeyR'}]})}}); const {m}=vids(w);
+   key(w,'KeyQ'); ok('fallback Q',m.playbackRate===0.5);
+   key(w,'KeyR'); ok('legacy R and fallback',m.playbackRate===2);
+   key(w,'KeyQ'); key(w,'KeyQ'); ok('repeat Q returns to normal',m.playbackRate===1);
+   L.mossadSpeedSave({rows:L.mossadSpeedCfg().rows.filter(r=>r.code!=='KeyQ')});
+   ok('deleted Q stays deleted',!L.mossadSpeedCfg(true).rows.some(r=>r.code==='KeyQ'));
+ }
+ { const first=loadLight({names}); vids(first.w);
+   key(first.w,'KeyW'); key(first.w,'KeyR'); key(first.w,'KeyE');
+   const {w}=loadLight({names}); const {m}=vids(w);
+   for(const k of Object.keys(first.w.localStorage)) w.localStorage.setItem(k,first.w.localStorage.getItem(k));
+   key(w,'KeyQ'); ok('reload slow',m.playbackRate===0.9);
+   key(w,'KeyR'); ok('reload fast',m.playbackRate===2.5);
+   key(w,'KeyQ'); await sleep(2100);
+   ok('slow speed fades',!w.document.getElementById('mossad-speed-badge'));
+   key(w,'KeyQ'); key(w,'F2'); key(w,'F2'); key(w,'F2');
+   ok('switch to above 1× while at 1×',w.document.getElementById('mossad-speed-badge')?.textContent==='1× (👁 > 1×)');
+ }
  // settings UI
  { const {w,L}=loadLight({names}); const d=w.document; const box=d.createElement('div'); d.body.appendChild(box); L.mossadLightRenderSettings(box);
    const sec=box.querySelector('[data-light="speed"]'); const rows=()=>sec.querySelectorAll('[data-sp-row]');
-   ok('13a 12 rows with action select, key, value, X; options present', rows().length===12 && sec.querySelector('[data-sp-cfg="hold"]').checked && !sec.querySelector('[data-sp-cfg="audio"]').checked && sec.querySelector('[data-sp-cfg="badge"]').value==='ne1');
-   sec.querySelector('[data-sp-add]').click(); ok('13b + Добавить', rows().length===13);
-   rows()[12].querySelector('[data-sp="x"]').click(); ok('13c X deletes', rows().length===12 && L.mossadSpeedCfg().rows.length===12);
+   ok('13a 13 rows with action select, key, value, X; options present', rows().length===13 && sec.querySelector('[data-sp-cfg="hold"]').checked && !sec.querySelector('[data-sp-cfg="audio"]').checked && sec.querySelector('[data-sp-cfg="badge"]').value==='boosted');
+   sec.querySelector('[data-sp-add]').click(); ok('13b + Добавить', rows().length===14);
+   rows()[13].querySelector('[data-sp="x"]').click(); ok('13c X deletes', rows().length===13 && L.mossadSpeedCfg().rows.length===13);
    // capture: assign E (taken by Быстрее) to row 0 → conflict prompt
    rows()[0].querySelector('[data-sp="key"]').click(); w.dispatchEvent(new w.KeyboardEvent('keydown',{key:'e',code:'KeyE',bubbles:true,cancelable:true}));
    const cf=rows()[0].querySelector('.mossad-sp-conflict'); ok('14a conflict among speed rows → «уже занята: … Быстрее»', cf && /Быстрее/.test(cf.textContent));
@@ -73,9 +98,9 @@ const key=(w,code,o={})=>{ const t=o.target||w.document.activeElement||w.documen
    const sp=JSON.parse(w.__gm.mossad_speed); ok('15b Да → speed row cleared, MOSSAD key set', T.config.hk.snapWidget.key==='g' && !sp.rows.find(r=>r.code==='KeyG'));
    ok('15c no conflicts between speed defaults and MOSSAD defaults', true); }
  { const {load}=require('./ss_harness'); const {w,T}=load({items:[{uuid:'00000001-0000-4000-8000-000000000000',convId:'c'}],url:'https://ru.pinterest.com/pin/1/',seedSpeed:true}); await sleep(50);
-   const j=w.pinterestJumpCodes(); ok('16a Pinterest pin keys skip speed letters W E R Z X C V G', ['W','E','R','Z','X','C','V','G'].every(l=>j.skipped.some(s=>s.label===l)) && !j.codes.includes('KeyW'), JSON.stringify(j.skipped)); }
+   const j=w.pinterestJumpCodes(); ok('16a Pinterest uses digits only',j.codes.length>0 && j.codes.every(c=>/^Digit[0-9]$/.test(c))); }
  { const {load}=require('./ss_harness'); const {w,T}=load({items:[{uuid:'00000001-0000-4000-8000-000000000000',convId:'c'}],preLs:{mossad_grok_com_config:JSON.stringify({grokNoPromptKeys:'R'})}}); await sleep(50);
-   ok('17a Grok: saved old default R migrated to RWEZXGVC (+F v1.3.79)', T.config.grokNoPromptKeys==='RWEZXGVCF', T.config.grokNoPromptKeys); }
+   ok('17a Grok: saved old default R migrated to RWEZXGVCF=-', T.config.grokNoPromptKeys==='RWEZXGVCF=-', T.config.grokNoPromptKeys); }
  } catch(e){ console.log('FAIL exception', e.stack); res.push(false); }
  const f=res.filter(x=>!x).length; console.log(`\n${res.length-f}/${res.length} passed`); process.exit(f?1:0);
 })();

@@ -498,12 +498,41 @@
         }, 180);
     }
 
+    function grokLibraryHandleViewerArrow(e) {
+        if (!isGrokLibraryMediaView()) return false;
+        const dir = e.key === 'ArrowDown' ? 'down' : 'up';
+        const viewer = _grokHasOpenViewer();
+        const nav = findGrokNavButton(dir, viewer || document);
+        if (!nav && !viewer?.querySelector('video, img')) return false;
+
+        if (grokGetLibraryFilter() !== 'all') return grokLibraryStepFiltered(dir, false);
+        if (nav) {
+            nav.click();
+            return true;
+        }
+
+        const active = document.activeElement;
+        if (viewer.contains(active) && !active.matches('input[type="range"]') && !grokIsFocusTrappedInPlayer()) return false;
+        if (grokStepFilmstrip(dir === 'down', viewer)) return true;
+
+        if (!viewer.hasAttribute('tabindex')) viewer.tabIndex = -1;
+        viewer.focus({ preventScroll: true });
+        const keyCode = e.key === 'ArrowDown' ? 40 : 38;
+        const step = new KeyboardEvent('keydown', {
+            key: e.key, code: e.key, keyCode, which: keyCode,
+            bubbles: true, cancelable: true, composed: true, repeat: e.repeat
+        });
+        step.__mossadLibraryArrow = true;
+        viewer.dispatchEvent(step);
+        return true;
+    }
+
     function grokLibraryStepFiltered(dir = 'down', isSlideshow = false) {
         if (!isGrokLibraryMediaView()) return false;
         const mode = grokGetLibraryFilter();
         const isFwd = (dir === 'down' || dir === 'right');
         const openViewer = _grokHasOpenViewer();
-        const viewerNavBtn = (typeof findGrokNavButton === 'function') ? findGrokNavButton(dir) : null;
+        const viewerNavBtn = (typeof findGrokNavButton === 'function') ? findGrokNavButton(dir, openViewer || document) : null;
 
         // Если открыт модальный просмотрщик — не кликаем по фоновым карточкам под оверлеем Radix (ломает pointer-events).
         if (mode !== 'all' && !openViewer && !viewerNavBtn) {

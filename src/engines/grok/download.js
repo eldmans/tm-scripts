@@ -245,17 +245,17 @@
             const handleBlobResponse = async (rawBlob) => {
                 try {
                     if (typeof config !== 'undefined' && config && config.embedMetadataEnabled === false) {
-                        saveBlobToDisk(rawBlob, grokFilename, media.url, currentPostUrl, rawBlob);
+                        saveBlobToDisk(rawBlob, grokFilename, media.url, currentPostUrl, rawBlob, media.type);
                         onDownloadFinalized();
                         return;
                     }
                     showToast('⏳ Запись метаданных...');
                     const enrichedBlob = await injectGrokMetadataToBlob(rawBlob, prompt, currentPostUrl, model, promptHash);
-                    saveBlobToDisk(enrichedBlob, grokFilename, media.url, currentPostUrl, rawBlob);
+                    saveBlobToDisk(enrichedBlob, grokFilename, media.url, currentPostUrl, rawBlob, media.type);
                     onDownloadFinalized();
                 } catch (err) {
                     console.error('[MOSSAD] Metadata injection failed, saving raw blob:', err);
-                    saveBlobToDisk(rawBlob, grokFilename, media.url, currentPostUrl, rawBlob);
+                    saveBlobToDisk(rawBlob, grokFilename, media.url, currentPostUrl, rawBlob, media.type);
                     onDownloadFinalized();
                 }
             };

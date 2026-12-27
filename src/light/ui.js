@@ -71,13 +71,13 @@
             <button data-sp-add style="background:#374151;border:1px solid #4b5563;border-radius:4px;color:#e5e7eb;padding:2px 10px;cursor:pointer;font-size:12px;margin-bottom:8px;">+ Добавить</button>
             ${cb('enabled', 'Включено')}${cb('remember', 'Запоминать скорость')}${cb('hold', 'Удерживать скорость (если сайт её сбрасывает)')}${cb('audio', 'Работать на аудио')}
             <label style="display:flex;align-items:center;gap:6px;margin:4px 0;">Значок скорости:
-              <select data-sp-cfg="badge" style="${inCss}"><option value="boosted">показывать, когда > 1×</option><option value="always">всегда</option><option value="off">не показывать</option></select></label>
+              <select data-sp-cfg="badge" style="${inCss}"><option value="boosted">выше 1×</option><option value="always">всегда</option><option value="off">только при смене</option></select></label>
             <label style="display:flex;align-items:center;gap:6px;">Скорости:
               <input data-sp-cfg="list" type="text" value="${esc(c.list)}" style="flex:1;min-width:0;${inCss}"></label>
-            <div style="color:#9ca3af;line-height:1.35;margin-top:4px;">Медленнее/Быстрее: значение пусто — соседняя скорость из списка, число — шаг. Назад/Вперёд — секунды. Сброс: ≠1 → 1, при 1 — прошлая. Клавиши работают на всех сайтах, кроме полей ввода.</div>`;
+            <div style="color:#9ca3af;line-height:1.35;margin-top:4px;">Медленнее/Быстрее: значение пусто — соседняя скорость из списка, число — шаг. Назад/Вперёд — секунды. Замедление и ускорение запоминаются отдельно (по умолчанию 0.5× и 2×). Повторное нажатие возвращает 1×. Сброс: ≠1 → 1, при 1 — прошлая. Клавиши работают на всех сайтах, кроме полей ввода.</div>`;
         sec.querySelector('[data-sp-cfg="badge"]').value = (typeof _spGetBadgeMode === "function" ? _spGetBadgeMode() : c.badge);
         ['enabled', 'remember', 'hold', 'audio'].forEach(k => { sec.querySelector(`[data-sp-cfg="${k}"]`).onchange = (e) => mossadSpeedSave({ [k]: e.target.checked }); });
-        sec.querySelector('[data-sp-cfg="badge"]').onchange = (e) => { if (typeof _spSetBadgeMode === 'function') _spSetBadgeMode(e.target.value); mossadSpeedSave({ badge: e.target.value }); const m = mossadSpeedTarget(); if (m) { if (_spBadgeWanted(m)) mossadSpeedShowBadge(m); else _spHideBadge(); } };
+        sec.querySelector('[data-sp-cfg="badge"]').onchange = (e) => { if (typeof _spSetBadgeMode === 'function') _spSetBadgeMode(e.target.value); mossadSpeedSave({ badge: e.target.value }); const m = mossadSpeedTarget(); if (m) _spFlash(m, e.target.value); };
         const listIn = sec.querySelector('[data-sp-cfg="list"]');
         listIn.onchange = () => { const v = listIn.value.trim() || MOSSAD_SPEED_LIST_DEFAULT; mossadSpeedSave({ list: v }); listIn.value = v; };
         const rowsBox = sec.querySelector('[data-sp-rows]');
@@ -88,7 +88,7 @@
             rowsBox.innerHTML = rows.map((r, i) => `<div data-sp-row="${i}" style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
                 <select data-sp="a" style="width:190px;${inCss}">${opts}</select>
                 <button data-sp="key" style="min-width:70px;${inCss}cursor:pointer;color:#93c5fd;font-weight:bold;">${esc(keyLabel(r))}</button>
-                <input data-sp="v" type="text" value="${esc(r.v)}" placeholder="${r.a === 'slower' || r.a === 'faster' ? 'шаг списка' : (r.a === 'fav' ? '2' : (r.a === 'reset' || r.a === 'badge' ? '' : '5'))}" ${r.a === 'reset' || r.a === 'badge' ? 'disabled' : ''} style="width:60px;${inCss}">
+                <input data-sp="v" type="text" value="${esc(r.v)}" placeholder="${r.a === 'slower' || r.a === 'faster' ? 'шаг списка' : (r.a === 'fav' ? '2' : (['reset','badge','lastSlow','lastFast'].includes(r.a) ? '' : '5'))}" ${['reset','badge','lastSlow','lastFast'].includes(r.a) ? 'disabled' : ''} style="width:60px;${inCss}">
                 <button data-sp="x" title="Удалить строку" style="background:#374151;border:1px solid #4b5563;border-radius:4px;color:#f87171;cursor:pointer;padding:1px 7px;">X</button></div>`).join('');
             rowsBox.querySelectorAll('[data-sp-row]').forEach(el => { el.querySelector('[data-sp="a"]').value = rows[+el.dataset.spRow].a; });
         };
@@ -149,6 +149,15 @@
         p.style.cssText = 'position:fixed;top:40px;right:20px;z-index:2147483646;width:440px;max-width:94vw;max-height:85vh;overflow:auto;background:rgba(17,24,39,0.97);' +
             'border:1px solid #4b5563;border-radius:10px;padding:10px 12px;box-shadow:0 10px 30px rgba(0,0,0,0.6);font:12px system-ui,sans-serif;color:#e5e7eb;';
         p.innerHTML = '<div style="display:flex;align-items:center;margin-bottom:6px;"><b style="flex:1;">🎬 MOSSAD: видео и DND</b><button data-x style="background:none;border:none;color:#9ca3af;font-size:16px;cursor:pointer;">×</button></div><div data-body></div>';
+        const update = document.createElement('a');
+        update.href = 'https://raw.githubusercontent.com/eldmans/tm-scripts/grok/mossad.user.js';
+        update.target = '_blank';
+        update.rel = 'noopener';
+        update.style.cssText = 'color:#60a5fa;margin:0 10px;';
+        update.textContent = '↻ Обновить';
+        const version = document.createElement('span');
+        if (typeof GM_info !== 'undefined' && GM_info.script?.version) version.textContent = 'v' + GM_info.script.version;
+        p.querySelector('[data-x]').before(version, update);
         (document.body || document.documentElement).appendChild(p);
         p.querySelector('[data-x]').onclick = () => p.remove();
         mossadLightRenderSettings(p.querySelector('[data-body]'));

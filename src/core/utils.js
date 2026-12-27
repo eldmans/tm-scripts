@@ -422,12 +422,12 @@
     /**
      * Поиск нативной кнопки навигации на Grok (если доступна в DOM)
      */
-    function findGrokNavButton(dir) {
+    function findGrokNavButton(dir, scope = document) {
         const isNext = (dir === 'down' || dir === 'right');
         const labels = isNext
             ? ['next post', 'next', 'следующий', 'следующая', 'следующее']
             : ['previous post', 'previous', 'prev', 'предыдущий', 'предыдущая', 'предыдущее'];
-        const btns = Array.from(document.querySelectorAll('button, [role="button"]'));
+        const btns = Array.from(scope.querySelectorAll('button, [role="button"]'));
         return btns.find(b => {
             if (b.offsetWidth === 0 && b.offsetHeight === 0 && (!b.getClientRects || !b.getClientRects().length)) return false;
             const aria = (b.getAttribute('aria-label') || '').toLowerCase();

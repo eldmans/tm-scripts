@@ -179,6 +179,19 @@
         };
     }
 
+    function mossadDownloadPostUrl(media) {
+        const redGifsId = rootDomain.includes('redgifs.com') && media.itemId !== 'video' && /^[a-z0-9]+$/i.test(media.itemId || '') ? media.itemId : '';
+        return redGifsId ? `https://www.redgifs.com/watch/${redGifsId}` : (media.postUrl || location.href);
+    }
+
+    function mossadDownloadDetails(media, fctx) {
+        return {
+            type: media.type,
+            author: fctx.authorName,
+            title: media.title || document.querySelector('meta[property="og:title"]')?.content || document.title
+        };
+    }
+
     let _activeDuplicateRecord = null;
 
     function triggerDownload(bypassDuplicateCheck = false, duplicateRecord = null, onDoneCallback = null, presetMedia = null) {
@@ -235,7 +248,7 @@
         }
 
         const primaryUrl = media.urls[0];
-        const canonicalPostUrl = media.postUrl || location.href;
+        const canonicalPostUrl = mossadDownloadPostUrl(media);
         const hfEngine = window.MOSSAD_ENGINES?.huggingface;
         const isHfTab = Boolean(hfEngine && hfEngine.isSupported && hfEngine.isSupported());
 
@@ -328,6 +341,7 @@
         
         // v1.3.53: данные для имени — общий mossadFilenameContext (его же использует окно «?»)
         const fctx = mossadFilenameContext(media);
+        const downloadDetails = mossadDownloadDetails(media, fctx);
         const postId = fctx.postId;
         const convId = fctx.convId;
         const shortId = postId.replace(/^grok-video-/, '').slice(0, 8);
@@ -390,13 +404,13 @@
             if (attemptedIndex >= urls.length) {
                 console.warn('Все ссылки не сработали, fallback на Blob...');
                 if (onDoneCallback) onDoneCallback();
-                downloadBlobMedia(urls[0], filename, canonicalPostUrl);
+                downloadBlobMedia(urls[0], filename, canonicalPostUrl, downloadDetails);
                 return;
             }
             const targetUrl = urls[attemptedIndex++];
             showToast('⏳ Запуск скачивания...');
             // v1.3.52: слайдшоу листает, как только файл сохранён (раньше колбэк не вызывался — всегда ждали 8 с страховки)
-            triggerDirectBlobDownload(targetUrl, filename, tryNext, canonicalPostUrl, onDoneCallback);
+            triggerDirectBlobDownload(targetUrl, filename, tryNext, canonicalPostUrl, onDoneCallback, downloadDetails);
             if (!postActionDone) { postActionDone = true; try { mossadBeep('start'); } catch (e) {} performPostDownloadAction(); } // v1.3.82: сигнал старта — один раз
         }
         

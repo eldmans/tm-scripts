@@ -658,6 +658,7 @@
         if (rootDomain !== 'grok.com' || !e || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return null;
         if (e.ctrlKey || e.altKey || e.metaKey) return null;
         const ae = document.activeElement;
+        if (ae?.closest('#mossad-watch-editor') || e.__mossadLibraryArrow) return null;
 
         // 1. Открытый поповер параметров (Radix Popover / Menu / Portal) — наивысший приоритет!
         // Перехватываем стрелки ВСЕГДА, когда поповер открыт, даже если ae === body, чтобы Grok не листал слайд!
@@ -805,6 +806,7 @@
     window.addEventListener('keydown', function grokComposerEnterKey(e) {
         if (rootDomain !== 'grok.com' || window.capturingFor !== null) return;
         if (e.key !== 'Enter') return;
+        if (document.activeElement?.closest('#mossad-watch-editor')) return;
         if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
 
         const pop = _gcOpenPopover();

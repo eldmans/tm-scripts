@@ -53,6 +53,9 @@
         promptHotkeys: 'download',         // v1.3.72: действия через запятую (id хоткеев), выбор — окно «?»
         grokNoPromptKeys: 'RWEZXGVCF',     // v1.3.79: + F (⛶ развернуть); v1.3.64: Grok — клавиши, которые не кидают в промт (символ = физ. клавиша, {Имя} — именованная); v1.3.67: + клавиши скорости
         grokKeepSound: true, // v1.3.80: BSH — звук/громкость не сбрасываются при смене слайда
+        grokKeepVolume: null, // null наследует grokKeepSound
+        grokKeepMute: null,
+        watchPhotoRoute: false,
         grokQuotaEnabled: true,            // v1.3.87: плашка расхода лимита на Grok
         hfQuotaEnabled: true,              // v1.4.65: плашка расхода ZeroGPU и $ credits на Hugging Face
         hfQuotaDisplayMode: 'rem',         // v1.4.66: режим минут HF: 'rem' (-8м) | 'used' (+32м) | 'ratio' (32/40м)

@@ -10,6 +10,7 @@ OUTPUT_FILE = "mossad.user.js"
 # ни байткода, ни сотен функций-замыканий, ни объектов верхнего уровня.
 # ⚠️ Код в GATE_MODULES НЕ видит функций/переменных из MODULES (только наоборот) — см. src/core/boot.js.
 GATE_MODULES = [
+    "src/light/editor-keys.js",
     # v1.3.66: лёгкий слой — работает на ВСЕХ страницах (до выхода «сайт не в списке»), держать крошечным
     "src/light/dnd.js",
     "src/light/speed.js",
@@ -253,14 +254,19 @@ def assemble(banner, gate_parts, main_parts, strip):
         if strip:
             return f"// ── {path} ──\n" + strip_js(text, path)
         return text
-    gate = "\n\n".join(mod(p, t) for p, t in gate_parts)
+    early = mod(*gate_parts[0])
+    gate = "\n\n".join(mod(p, t) for p, t in gate_parts[1:])
     main = "\n\n".join(mod(p, t) for p, t in main_parts)
     code = banner + "\n\n(function () {\n    'use strict';\n\n"
+    code += early + "\n\n"
+    code += ("if (document.body || document.readyState !== 'loading') initializeMossad();\n"
+             "else document.addEventListener('DOMContentLoaded', initializeMossad, { once: true });\n"
+             "function initializeMossad() {\n")
     code += gate
     code += ("\n\n// ── v1.3.54: дальше — только на сайтах из списка (на остальных V8 тело лишь пред-разбирает) ──\n"
              "mossadMain();\nfunction mossadMain() {\n\n")
     code += main
-    code += "\n\n} // /mossadMain\n})();\n"
+    code += "\n\n} // /mossadMain\n}\n})();\n"
     return code
 
 

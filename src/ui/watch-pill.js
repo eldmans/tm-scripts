@@ -8,12 +8,21 @@
         let _deepCheckBtn = null;
         let _folderBtn = null;
         let _tagBtn = null;
+        let _photoRouteBtn = null;
         let _infoCardEl = null;
         let _deepCardEl = null;
         let _editPopoverEl = null;
         let _editMode = null; // 'folder' | 'tag' | null
         let _activePopoverSaveFn = null;
         let _deepBusy = false;
+
+        function closeEditPopover() {
+            if (!_editPopoverEl) return;
+            _editPopoverEl.style.display = 'none';
+            _editMode = null;
+            _activePopoverSaveFn = null;
+            if (_editPopoverEl.parentElement !== _pillEl) _pillEl.appendChild(_editPopoverEl);
+        }
 
         const _WP_RU_EN_FROM = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`йцукенгшщзхъфывапролджэячсмитьбюё";
         const _WP_RU_EN_TO   = "йцукенгшщзхъфывапролджэячсмитьбюёqwertyuiop[]asdfghjkl;'zxcvbnm,.`";
@@ -27,37 +36,15 @@
             return String(v || '').replace(/\//g, '\\').replace(/\\{2,}/g, '\\');
         }
         function _wpGetTagSep() {
-            const raw = (typeof mossadTplSep === 'function') ? mossadTplSep() : '~';
-            return (raw && String(raw).length) ? String(raw) : '~';
-        }
-        function _wpEscapeRe(s) {
-            return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        }
-        function _wpNormTagInput(raw, keepTrailing = true) {
-            const sep = _wpGetTagSep();
-            const escSep = _wpEscapeRe(sep);
-            // Пробел, _, ~ и сам sep — все становятся единым разделителем sep
-            let s = String(raw || '').replace(/[\s_~]+/g, sep);
-            if (sep !== '~' && sep !== '_' && sep !== ' ') {
-                s = s.replace(new RegExp(`(?:${escSep})+`, 'g'), sep);
-            } else {
-                s = s.replace(new RegExp(`(?:${escSep}){2,}`, 'g'), sep);
-            }
-            // Никогда не ставим разделитель перед первым тегом
-            s = s.replace(new RegExp(`^(?:${escSep})+`), '');
-            if (!keepTrailing) {
-                s = s.replace(new RegExp(`(?:${escSep})+$`), '');
-            }
-            return s;
+            return mossadTplSep();
         }
         function _wpSplitActiveTag(raw) {
             const sep = _wpGetTagSep();
-            const norm = _wpNormTagInput(raw, true);
-            const idx = norm.lastIndexOf(sep);
-            if (idx === -1) return { prefix: '', query: norm, sep };
+            const idx = sep ? raw.lastIndexOf(sep) : -1;
+            if (idx === -1) return { prefix: '', query: raw, sep };
             return {
-                prefix: norm.slice(0, idx + sep.length),
-                query: norm.slice(idx + sep.length),
+                prefix: raw.slice(0, idx + sep.length),
+                query: raw.slice(idx + sep.length),
                 sep
             };
         }
@@ -154,13 +141,9 @@
         function syncSessionButtons() {
             if (!_folderBtn || !_tagBtn) return;
             const show = Boolean(_matchedPrefix);
-            _folderBtn.style.display = show ? 'inline-flex' : 'none';
-            _tagBtn.style.display = show ? 'inline-flex' : 'none';
+            _folderBtn.style.display = 'inline-flex';
+            _tagBtn.style.display = 'inline-flex';
             if (_deepCheckBtn) _deepCheckBtn.style.display = show ? 'inline-flex' : 'none';
-            if (!show && _editPopoverEl) {
-                _editPopoverEl.style.display = 'none';
-                _editMode = null;
-            }
             if (!show && _deepCardEl) {
                 _deepCardEl.style.display = 'none';
             }
@@ -169,7 +152,7 @@
             _folderBtn.textContent = sub ? `📁 ${sub.length > 14 ? sub.slice(0, 13) + '…' : sub}` : defFolderLbl;
             _folderBtn.style.borderColor = sub ? '#38bdf8' : 'rgba(255,255,255,0.18)';
             _folderBtn.style.color = sub ? '#7dd3fc' : '#cbd5e1';
-            _folderBtn.title = sub ? `Подпапка вкладки (до F5): ${sub} — клик изменить` : 'Задать подпапку для этой вкладки (до перезагрузки)';
+            _folderBtn.title = sub ? `Подпапка вкладки (до F5): ${sub} — клик или Alt+F2` : 'Задать подпапку для этой вкладки (Alt+F2)';
 
             const rawTag = (typeof window._mossadSessionTag === 'string') ? window._mossadSessionTag.trim() : '';
             const renderedTag = (rawTag && typeof window.mossadRenderSessionTag === 'function')
@@ -386,10 +369,7 @@
                 }
                 _statusEl.style.cursor = 'pointer';
                 if (_infoOpen && _currentRecord) {
-                    if (_editPopoverEl) {
-                        _editPopoverEl.style.display = 'none';
-                        _editMode = null;
-                    }
+                    closeEditPopover();
                     renderDownloadedInfoCard();
                     _infoCardEl.style.display = 'block';
                 } else {
@@ -692,7 +672,7 @@
                 }
                 _infoOpen = false;
                 _infoCardEl.style.display = 'none';
-                if (_editPopoverEl) { _editPopoverEl.style.display = 'none'; _editMode = null; }
+                closeEditPopover();
 
                 _deepBusy = true;
                 _deepCheckBtn.textContent = '⏳';
@@ -938,8 +918,28 @@
             };
             _folderBtn = mkMiniBtn();
             _tagBtn = mkMiniBtn();
+            _photoRouteBtn = mkMiniBtn();
+            _photoRouteBtn.id = 'mossad-watch-photo-route';
+            _photoRouteBtn.style.display = 'inline-flex';
+            _photoRouteBtn.textContent = '📁🖼';
+            _photoRouteBtn.title = L('watchPhotoRoute');
+            _photoRouteBtn.setAttribute('aria-label', _photoRouteBtn.title);
+            const paintPhotoRoute = () => {
+                const on = config.watchPhotoRoute === true;
+                _photoRouteBtn.setAttribute('aria-pressed', String(on));
+                _photoRouteBtn.style.opacity = on ? '1' : '0.55';
+                _photoRouteBtn.style.background = on ? '#075985' : 'rgba(255,255,255,0.07)';
+                _photoRouteBtn.style.color = on ? '#e0f2fe' : '#cbd5e1';
+            };
+            _photoRouteBtn.onclick = (e) => {
+                e.stopPropagation();
+                Settings.setQuiet('watchPhotoRoute', config.watchPhotoRoute !== true);
+                paintPhotoRoute();
+            };
+            paintPhotoRoute();
 
             _editPopoverEl = document.createElement('div');
+            _editPopoverEl.id = 'mossad-watch-editor';
             _editPopoverEl.style.cssText = [
                 'display:none',
                 'flex-direction:column',
@@ -997,7 +997,7 @@
             const saveGlobalList = (modeKey, arr) => {
                 try {
                     const k = GM_HIST_KEYS[modeKey];
-                    const json = JSON.stringify(arr.slice(0, 120));
+                    const json = JSON.stringify(arr);
                     if (typeof GM_setValue === 'function') GM_setValue(k, json);
                     else localStorage.setItem(k, json);
                 } catch (_) {}
@@ -1083,35 +1083,6 @@
                     }
                 });
             };
-            const _diskFoldersCache = {};
-            const fetchDiskFoldersFromBridge = (prefix, onUpdate) => {
-                const normPref = _wpNormWinFolder(prefix).replace(/^\\+/, '');
-                const base = normPref.endsWith('\\')
-                    ? normPref.replace(/\\+$/, '')
-                    : (normPref.includes('\\') ? normPref.slice(0, normPref.lastIndexOf('\\')) : '');
-                if (Object.prototype.hasOwnProperty.call(_diskFoldersCache, base)) {
-                    onUpdate(_diskFoldersCache[base], base);
-                    return;
-                }
-                if (typeof GM_xmlhttpRequest !== 'function') return;
-                GM_xmlhttpRequest({
-                    method: 'POST',
-                    url: 'http://127.0.0.1:5998/api/list_folders',
-                    headers: { 'Content-Type': 'application/json' },
-                    data: JSON.stringify({ prefix: base ? (base + '\\') : '' }),
-                    timeout: 2000,
-                    onload: (res) => {
-                        try {
-                            const data = JSON.parse(res.responseText || '{}');
-                            if (data && data.ok && Array.isArray(data.folders)) {
-                                _diskFoldersCache[base] = data.folders;
-                                onUpdate(data.folders, base);
-                            }
-                        } catch (_) {}
-                    }
-                });
-            };
-
             const _itemMatchesQuery = (val, rawQ, matchAny, isFolder) => {
                 const q = String(rawQ || '').trim().toLowerCase();
                 if (!q) return true;
@@ -1139,12 +1110,15 @@
                 return checkOne(q) || (qFlip !== q && checkOne(qFlip));
             };
 
-            const openEditPopover = async (mode) => {
-                if (_editMode === mode && _editPopoverEl.style.display === 'flex') {
-                    _editPopoverEl.style.display = 'none';
-                    _editMode = null;
-                    return;
-                }
+            const openEditPopover = (mode) => {
+                const viewer = rootDomain === 'grok.com' && typeof _grokHasOpenViewer === 'function'
+                    ? _grokHasOpenViewer() : null;
+                // Фокус модального окна Grok остаётся внутри его DOM.
+                const host = viewer || _pillEl;
+                if (_editPopoverEl.parentElement !== host) host.appendChild(_editPopoverEl);
+                _editPopoverEl.style.left = 'auto';
+                _editPopoverEl.style.right = viewer ? '12px' : '0';
+                _editPopoverEl.style.top = viewer ? '12px' : 'calc(100% + 6px)';
                 _editMode = mode;
                 _infoOpen = false;
                 _infoCardEl.style.display = 'none';
@@ -1152,7 +1126,7 @@
                 const isFolder = mode === 'folder';
                 const curVal = isFolder
                     ? _wpNormWinFolder((typeof window._mossadSessionSubfolder === 'string') ? window._mossadSessionSubfolder : '')
-                    : ((typeof window._mossadSessionTag === 'string') ? window._mossadSessionTag : '');
+                    : mossadSessionTagWithCurrentSeparator();
 
                 _editPopoverEl.innerHTML = '';
 
@@ -1181,32 +1155,32 @@
                 row.style.cssText = 'display:flex; gap:4px; align-items:center;';
                 const inp = document.createElement('input');
                 inp.type = 'text';
+                inp.autocomplete = 'off';
                 inp.value = curVal;
                 inp.placeholder = isFolder ? 'Например: Folder\\Sub' : 'Например: Alina';
                 inp.style.cssText = 'flex:1; min-width:0; background:#1f2937; border:1px solid #374151; border-radius:4px; color:#fff; padding:4px 6px; font-size:11px;';
 
-                const saveVal = () => {
-                    _activePopoverSaveFn = null;
+                const saveVal = (advanceToTag = false) => {
                     const v = inp.value.trim();
-                    if (!isFolder) {
-                        const normTags = _wpNormTagInput(v, false);
-                        const sep = _wpGetTagSep();
-                        window._mossadSessionTag = normTags;
-                        if (normTags) {
-                            normTags.split(sep).map(t => t.trim()).filter(Boolean).forEach(t => recordGlobalItem('tag', t));
-                        }
-                        _editPopoverEl.style.display = 'none';
-                        _editMode = null;
+                    const finish = (message) => {
+                        closeEditPopover();
                         syncSessionButtons();
-                        showToast(normTags ? `🏷 Тег вкладки: ${normTags}` : '🏷 Тег вкладки сброшен');
+                        showToast(message);
+                        if (isFolder && advanceToTag) openEditPopover('tag');
+                    };
+                    if (!isFolder) {
+                        const sep = _wpGetTagSep();
+                        const tags = (sep ? v.split(sep) : [v]).map(tag => tag.trim()).filter(Boolean);
+                        window._mossadSessionTagSep = sep;
+                        const normTags = tags.join(sep);
+                        window._mossadSessionTag = normTags;
+                        tags.forEach(tag => recordGlobalItem('tag', tag));
+                        finish(normTags ? `🏷 Тег вкладки: ${normTags}` : '🏷 Тег вкладки сброшен');
                         return;
                     }
                     if (!v) {
                         window._mossadSessionSubfolder = '';
-                        _editPopoverEl.style.display = 'none';
-                        _editMode = null;
-                        syncSessionButtons();
-                        showToast('📁 Подпапка вкладки сброшена');
+                        finish('📁 Подпапка вкладки сброшена');
                         return;
                     }
                     const normWin = _wpNormWinFolder(v).replace(/^\\+|\\+$/g, '');
@@ -1215,42 +1189,9 @@
                         showToast('❌ Недопустимая подпапка (укажите путь внутри «Загрузок» без диска и <>:"|?*)', true, 4000);
                         return;
                     }
-                    const applyFolder = (msg) => {
-                        window._mossadSessionSubfolder = normWin;
-                        recordGlobalItem('folder', normWin);
-                        // Сбрасываем кэш родительской папки, чтобы новая подпапка сразу появилась
-                        const parentBase = normWin.includes('\\') ? normWin.slice(0, normWin.lastIndexOf('\\')) : '';
-                        delete _diskFoldersCache[parentBase];
-                        _editPopoverEl.style.display = 'none';
-                        _editMode = null;
-                        syncSessionButtons();
-                        showToast(msg);
-                    };
-                    if (typeof GM_xmlhttpRequest === 'function') {
-                        GM_xmlhttpRequest({
-                            method: 'POST',
-                            url: 'http://127.0.0.1:5998/api/ensure_folder',
-                            headers: { 'Content-Type': 'application/json' },
-                            data: JSON.stringify({ subfolder: normSlash }),
-                            timeout: 1200,
-                            onload: (res) => {
-                                try {
-                                    const data = JSON.parse(res.responseText || '{}');
-                                    if (data.ok) {
-                                        applyFolder(data.created ? `📁 Папка создана: ${normWin}` : `📁 Подпапка: ${normWin}`);
-                                    } else {
-                                        showToast('❌ Не удалось создать папку: ' + (data.error || 'ошибка'), true, 4000);
-                                    }
-                                    return;
-                                } catch (_) {}
-                                applyFolder(`📁 Подпапка: ${normWin}`);
-                            },
-                            onerror: () => applyFolder(`📁 Подпапка: ${normWin} (создастся при скачивании)`),
-                            ontimeout: () => applyFolder(`📁 Подпапка: ${normWin} (создастся при скачивании)`)
-                        });
-                    } else {
-                        applyFolder(`📁 Подпапка: ${normWin}`);
-                    }
+                    window._mossadSessionSubfolder = normWin;
+                    recordGlobalItem('folder', normWin);
+                    finish(`📁 Подпапка: ${normWin}`);
                 };
 
                 _activePopoverSaveFn = saveVal;
@@ -1258,7 +1199,7 @@
                 btnOk.type = 'button';
                 btnOk.textContent = 'OK';
                 btnOk.style.cssText = 'background:#2563eb; border:none; color:#fff; border-radius:4px; padding:4px 8px; cursor:pointer; font-weight:700; font-size:11px;';
-                btnOk.onclick = saveVal;
+                btnOk.onclick = () => saveVal();
 
                 const btnClr = document.createElement('button');
                 btnClr.type = 'button';
@@ -1267,7 +1208,42 @@
                 btnClr.style.cssText = 'background:#7f1d1d; border:none; color:#fecaca; border-radius:4px; padding:4px 7px; cursor:pointer; font-weight:700; font-size:11px;';
                 btnClr.onclick = () => { inp.value = ''; saveVal(); };
 
+                const wRoute = document.createElement('button');
+                wRoute.type = 'button';
+                wRoute.textContent = 'W\\';
+                wRoute.title = 'Сохранять в W\\ при заданной подпапке или теге. Без них — в загрузки браузера. До F5.';
+                wRoute.style.cssText = 'flex:none;cursor:pointer;background:#162337;color:#7dd3fc;border:1px solid currentColor;border-radius:4px;padding:3px 5px;font:bold 12px monospace;';
+                const paintW = () => {
+                    wRoute.setAttribute('aria-pressed', String(!!window._mossadSessionW));
+                    wRoute.style.opacity = window._mossadSessionW ? '1' : '0.45';
+                };
+                wRoute.onclick = () => {
+                    window._mossadSessionW = !window._mossadSessionW;
+                    paintW();
+                    inp.focus();
+                };
+                paintW();
+                row.appendChild(wRoute);
                 row.appendChild(inp);
+                if (isFolder && navigator.clipboard?.readText) {
+                    const btnPaste = document.createElement('button');
+                    btnPaste.type = 'button';
+                    btnPaste.textContent = '📋';
+                    btnPaste.title = 'Вставить путь из буфера обмена';
+                    btnPaste.style.cssText = 'background:#1f2937; border:1px solid #4b5563; border-radius:4px; padding:3px 6px; cursor:pointer; font-size:11px;';
+                    btnPaste.onclick = async () => {
+                        try {
+                            const clip = (await navigator.clipboard.readText()).trim();
+                            if (_editMode !== 'folder' || !_editPopoverEl.contains(inp)) return;
+                            if (clip && !/[\r\n]/.test(clip)) {
+                                inp.value = _wpNormWinFolder(clip);
+                                inp.focus();
+                                renderHistoryList();
+                            }
+                        } catch (_) {}
+                    };
+                    row.appendChild(btnPaste);
+                }
                 if (isFolder && typeof window.showDirectoryPicker === 'function') {
                     const btnPick = document.createElement('button');
                     btnPick.type = 'button';
@@ -1277,7 +1253,7 @@
                     btnPick.onclick = async () => {
                         try {
                             const h = await window.showDirectoryPicker();
-                            if (h && h.name) {
+                            if (h?.name && _editMode === 'folder' && _editPopoverEl.contains(inp)) {
                                 inp.value = _wpNormWinFolder(h.name);
                                 inp.focus();
                                 renderHistoryList();
@@ -1292,14 +1268,19 @@
                 _editPopoverEl.appendChild(headerRow);
                 _editPopoverEl.appendChild(row);
 
-                // Список: Закреплённые (в порядке закрепления) -> разделитель -> Недавние из истории (по lastUsed DESC) -> Остальные (алфавитно)
                 const listBox = document.createElement('div');
                 listBox.style.cssText = 'margin-top:6px; flex:1 1 auto; min-height:60px; overflow-y:auto; display:flex; flex-direction:column; gap:2px;';
 
                 let knownTags = isFolder ? [] : loadCachedKnownTags();
-                let currentDiskFolders = [];
                 let visibleRows = []; // [{ val, el }]
                 let activeIdx = -1;
+                const completeFolder = (val) => {
+                    inp.value = val.replace(/\\/g, '/').replace(/\/+$/, '') + '/';
+                    inp.focus({ preventScroll: true });
+                    inp.setSelectionRange(inp.value.length, inp.value.length);
+                    activeIdx = -1;
+                    renderHistoryList();
+                };
 
                 const highlightActive = () => {
                     visibleRows.forEach((entry, idx) => {
@@ -1313,112 +1294,54 @@
                 };
 
                 const renderHistoryList = () => {
+                    const selected = visibleRows[activeIdx]?.val;
                     listBox.innerHTML = '';
                     visibleRows = [];
-                    const rawQ = isFolder ? inp.value : _wpSplitActiveTag(inp.value).query;
-                    const matchAny = !!(typeof config !== 'undefined' && config && config.watchTagMatchAny);
-                    const pinnedArr = loadPinnedList(mode);
-                    const pinnedSetLower = new Set(pinnedArr.map(x => x.toLowerCase()));
-                    const historyArr = loadGlobalList(mode);
-                    const historyMapLower = new Map();
-                    historyArr.forEach(it => historyMapLower.set(it.val.toLowerCase(), it));
-
-                    // 1. Закреплённые (строго в порядке закрепления: новый закреплённый — последний)
-                    const pinnedItems = pinnedArr
-                        .filter(val => _itemMatchesQuery(val, rawQ, matchAny, isFolder))
-                        .map(val => {
-                            const h = historyMapLower.get(val.toLowerCase());
-                            return { val, count: h ? h.count : 0, isHistory: Boolean(h), isDisk: false, isPinned: true };
-                        });
-
-                    // 2. Остальные (история + дисковые подпапки / известные имена):
-                    // Сначала использованные из истории — строго по последнему использованию (самые свежие вверху!),
-                    // затем неиспользованные дисковые папки / известные имена — по алфавиту.
-                    const restMap = new Map();
-                    historyArr.forEach(it => {
-                        const k = it.val.toLowerCase();
-                        if (!pinnedSetLower.has(k)) {
-                            restMap.set(k, { val: it.val, count: it.count || 1, lastUsed: Number(it.lastUsed) || 0, isHistory: true, isDisk: false, isPinned: false });
-                        }
-                    });
-                    if (isFolder) {
-                        currentDiskFolders.forEach(fVal => {
-                            const normF = _wpNormWinFolder(fVal).replace(/^\\+|\\+$/g, '');
-                            const k = normF.toLowerCase();
-                            if (!normF || pinnedSetLower.has(k)) return;
-                            if (restMap.has(k)) {
-                                restMap.get(k).isDisk = true;
-                            } else {
-                                restMap.set(k, { val: normF, count: 0, lastUsed: 0, isHistory: false, isDisk: true, isPinned: false });
-                            }
-                        });
-                    } else {
-                        knownTags.forEach(tVal => {
-                            const k = tVal.toLowerCase();
-                            if (!tVal || pinnedSetLower.has(k)) return;
-                            if (!restMap.has(k)) {
-                                restMap.set(k, { val: tVal, count: 0, lastUsed: 0, isHistory: false, isDisk: false, isKnown: true, isPinned: false });
-                            }
-                        });
+                    const rawQ = isFolder ? _wpNormWinFolder(inp.value) : _wpSplitActiveTag(inp.value).query;
+                    const matchAny = !!config.watchTagMatchAny;
+                    const pinned = new Map(loadPinnedList(mode).map((val, idx) => [val.toLowerCase(), idx]));
+                    const items = new Map();
+                    for (const entry of loadGlobalList(mode)) {
+                        items.set(entry.val.toLowerCase(), { ...entry, isHistory: true });
                     }
-
-                    const restItems = Array.from(restMap.values())
+                    for (const val of knownTags) {
+                        if (typeof val !== 'string' || !val.trim()) continue;
+                        const name = val.trim();
+                        const key = name.toLowerCase();
+                        if (!items.has(key)) items.set(key, { val: name, isHistory: false });
+                    }
+                    const matches = Array.from(items.values())
                         .filter(it => _itemMatchesQuery(it.val, rawQ, matchAny, isFolder))
+                        .map(it => ({ ...it, pinIndex: pinned.get(it.val.toLowerCase()) ?? Infinity }))
                         .sort((a, b) => {
                             if (a.isHistory !== b.isHistory) return a.isHistory ? -1 : 1;
-                            if (a.isHistory && b.isHistory) {
-                                const diff = (b.lastUsed || 0) - (a.lastUsed || 0);
-                                if (diff !== 0) return diff;
-                            }
-                            return a.val.localeCompare(b.val, undefined, { sensitivity: 'base', numeric: true });
+                            if (a.pinIndex !== b.pinIndex) return a.pinIndex - b.pinIndex;
+                            const recency = (Number(b.lastUsed) || 0) - (Number(a.lastUsed) || 0);
+                            return recency || a.val.localeCompare(b.val, undefined, { sensitivity: 'base', numeric: true });
                         });
-
-                    if (!pinnedItems.length && !restItems.length) {
-                        listBox.style.display = 'none';
-                        activeIdx = -1;
-                        return;
-                    }
-                    listBox.style.display = 'flex';
+                    listBox.style.display = matches.length ? 'flex' : 'none';
 
                     const appendItemRow = (item) => {
                         const r = document.createElement('div');
                         r.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:4px; padding:3px 5px; border-radius:4px; cursor:pointer; background:rgba(255,255,255,0.03);';
+                        // Клик по подсказке или её кнопкам сохраняет фокус в поле.
+                        r.onmousedown = (e) => { if (e.button === 0) e.preventDefault(); };
+                        const isPinned = Number.isFinite(item.pinIndex);
                         const rowIdx = visibleRows.length;
                         visibleRows.push({ val: item.val, el: r });
 
-                        r.onmouseenter = () => { activeIdx = rowIdx; highlightActive(); };
+                        if (!isFolder) r.onmouseenter = () => { activeIdx = rowIdx; highlightActive(); };
 
                         const lbl = document.createElement('span');
-                        const lblColor = item.isPinned ? '#fde68a' : (item.isDisk && !item.isHistory ? '#7dd3fc' : (item.isKnown ? '#cbd5e1' : '#e5e7eb'));
+                        const lblColor = item.isHistory ? (isPinned ? '#fde68a' : '#e5e7eb') : '#c4b5fd';
                         lbl.style.cssText = `flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:${lblColor};`;
-                        lbl.textContent = (isFolder && item.isDisk && !item.isHistory ? '📂 ' : '') + item.val;
+                        lbl.textContent = item.val;
                         lbl.title = item.isHistory
                             ? `${item.val} (использований: ${item.count || 1})`
-                            : (item.isDisk ? `${item.val} (папка на диске)` : `${item.val} (известное имя)`);
+                            : `${item.val} (ещё не использован)`;
 
                         const actions = document.createElement('div');
                         actions.style.cssText = 'display:inline-flex; align-items:center; gap:2px; flex:none;';
-
-                        // Для папок: кнопка «провалиться внутрь» (дописать \)
-                        if (isFolder) {
-                            const diveBtn = document.createElement('button');
-                            diveBtn.type = 'button';
-                            diveBtn.textContent = '↳';
-                            diveBtn.title = 'Открыть подпапки внутри этой папки (Tab)';
-                            diveBtn.style.cssText = 'background:transparent; border:none; color:#60a5fa; cursor:pointer; font-size:11px; padding:0 3px; line-height:1; opacity:0.75;';
-                            diveBtn.onclick = (ev) => {
-                                ev.stopPropagation();
-                                inp.value = item.val + '\\';
-                                inp.focus();
-                                activeIdx = -1;
-                                fetchDiskFoldersFromBridge(inp.value, (folders) => {
-                                    currentDiskFolders = folders;
-                                    renderHistoryList();
-                                });
-                                renderHistoryList();
-                            };
-                            actions.appendChild(diveBtn);
-                        }
 
                         // Для тегов: кнопка «+» (добавить тег + разделитель и продолжить ввод следующего)
                         if (!isFolder) {
@@ -1442,8 +1365,8 @@
                         const pinBtn = document.createElement('button');
                         pinBtn.type = 'button';
                         pinBtn.textContent = '📌';
-                        pinBtn.title = item.isPinned ? 'Открепить' : 'Закрепить вверху';
-                        pinBtn.style.cssText = `background:transparent; border:none; cursor:pointer; font-size:10px; padding:0 2px; line-height:1; opacity:${item.isPinned ? '1' : '0.35'}; filter:${item.isPinned ? 'none' : 'grayscale(1)'};`;
+                        pinBtn.title = isPinned ? 'Открепить' : 'Закрепить вверху';
+                        pinBtn.style.cssText = `background:transparent; border:none; cursor:pointer; font-size:10px; padding:0 2px; line-height:1; opacity:${isPinned ? '1' : '0.35'}; filter:${isPinned ? 'none' : 'grayscale(1)'};`;
                         pinBtn.onclick = (ev) => {
                             ev.stopPropagation();
                             togglePinItem(mode, item.val);
@@ -1453,7 +1376,7 @@
                         actions.appendChild(pinBtn);
 
                         // Крестик удаления (для элементов истории или закреплённых)
-                        if (item.isHistory || item.isPinned) {
+                        if (item.isHistory || isPinned) {
                             const del = document.createElement('button');
                             del.type = 'button';
                             del.textContent = '×';
@@ -1470,7 +1393,8 @@
 
                         r.onclick = () => {
                             if (isFolder) {
-                                inp.value = item.val;
+                                completeFolder(item.val);
+                                return;
                             } else {
                                 const { prefix } = _wpSplitActiveTag(inp.value);
                                 inp.value = prefix + item.val;
@@ -1482,15 +1406,8 @@
                         listBox.appendChild(r);
                     };
 
-                    pinnedItems.forEach(it => appendItemRow(it));
-                    if (pinnedItems.length > 0 && restItems.length > 0) {
-                        const sep = document.createElement('div');
-                        sep.style.cssText = 'border-top:1px solid #38bdf8; margin:3px 0; opacity:0.55;';
-                        listBox.appendChild(sep);
-                    }
-                    restItems.forEach(it => appendItemRow(it));
-
-                    if (activeIdx >= visibleRows.length) activeIdx = visibleRows.length - 1;
+                    matches.forEach(appendItemRow);
+                    activeIdx = visibleRows.findIndex(entry => entry.val === selected);
                     highlightActive();
                 };
 
@@ -1506,36 +1423,16 @@
                     inp.focus();
                 };
 
-                let _folderFetchTimer = null;
-                inp.oninput = () => {
-                    if (isFolder && inp.value.includes('/')) {
-                        const pos = inp.selectionStart;
-                        inp.value = _wpNormWinFolder(inp.value);
-                        try { if (pos != null) inp.setSelectionRange(pos, pos); } catch (_) {}
-                    } else if (!isFolder) {
-                        const norm = _wpNormTagInput(inp.value, true);
-                        if (norm !== inp.value) {
-                            const pos = inp.selectionStart;
-                            const diff = inp.value.length - norm.length;
-                            inp.value = norm;
-                            try { if (pos != null) inp.setSelectionRange(Math.max(0, pos - diff), Math.max(0, pos - diff)); } catch (_) {}
-                        }
-                    }
+                inp.oninput = (e) => {
+                    if (e.isComposing) return;
                     activeIdx = -1;
                     renderHistoryList();
-                    if (isFolder) {
-                        if (_folderFetchTimer) clearTimeout(_folderFetchTimer);
-                        _folderFetchTimer = setTimeout(() => {
-                            fetchDiskFoldersFromBridge(inp.value, (folders) => {
-                                currentDiskFolders = folders;
-                                renderHistoryList();
-                            });
-                        }, 120);
-                    }
                 };
 
-                inp.onkeydown = (ke) => {
+                inp.addEventListener('compositionend', renderHistoryList);
+                _editPopoverEl._mossadInputKey = (ke) => {
                     ke.stopPropagation();
+                    if (ke.isComposing) return;
                     if (ke.key === 'ArrowDown') {
                         if (!visibleRows.length) return;
                         ke.preventDefault();
@@ -1548,40 +1445,33 @@
                         ke.stopImmediatePropagation();
                         activeIdx = activeIdx <= 0 ? (visibleRows.length - 1) : (activeIdx - 1);
                         highlightActive();
-                    } else if (ke.key === 'Tab' && activeIdx >= 0 && visibleRows[activeIdx]) {
+                    } else if (!ke.shiftKey && ke.key === 'Tab' && activeIdx >= 0 && visibleRows[activeIdx]) {
                         ke.preventDefault();
                         ke.stopImmediatePropagation();
+                        const val = visibleRows[activeIdx].val;
                         if (isFolder) {
-                            inp.value = visibleRows[activeIdx].val + '\\';
-                            activeIdx = -1;
-                            fetchDiskFoldersFromBridge(inp.value, (folders) => {
-                                currentDiskFolders = folders;
-                                renderHistoryList();
-                            });
-                            renderHistoryList();
+                            completeFolder(val);
+                            return;
                         } else {
                             const { prefix, sep } = _wpSplitActiveTag(inp.value);
-                            inp.value = prefix + visibleRows[activeIdx].val + sep;
-                            activeIdx = -1;
-                            renderHistoryList();
+                            inp.value = prefix + val + sep;
                         }
+                        activeIdx = -1;
+                        renderHistoryList();
                     } else if (ke.key === 'Enter') {
                         ke.preventDefault();
                         ke.stopImmediatePropagation();
+                        if (ke.repeat) return;
                         if (activeIdx >= 0 && visibleRows[activeIdx]) {
                             if (isFolder) {
-                                inp.value = visibleRows[activeIdx].val;
+                                completeFolder(visibleRows[activeIdx].val);
+                                return;
                             } else {
                                 const { prefix } = _wpSplitActiveTag(inp.value);
                                 inp.value = prefix + visibleRows[activeIdx].val;
                             }
                         }
-                        saveVal();
-                    } else if (ke.key === 'Escape') {
-                        ke.preventDefault();
-                        ke.stopImmediatePropagation();
-                        _editPopoverEl.style.display = 'none';
-                        _editMode = null;
+                        saveVal(true);
                     }
                 };
 
@@ -1593,72 +1483,54 @@
                     mossadWinAttach(_editPopoverEl, isFolder ? 'watchpop_folder' : 'watchpop_tag', { resize: true, move: false });
                 }
 
-                // Подтягиваем реальные подпапки с диска или известные имена из моста 5998
-                if (isFolder) {
-                    fetchDiskFoldersFromBridge(inp.value, (folders) => {
-                        if (_editMode === 'folder' && _editPopoverEl.style.display === 'flex') {
-                            currentDiskFolders = folders;
-                            renderHistoryList();
-                        }
-                    });
-                } else {
-                    fetchKnownTagsFromBridge((tags) => {
-                        knownTags = tags;
-                        if (_editMode === 'tag' && _editPopoverEl.style.display === 'flex') {
-                            renderHistoryList();
-                        }
-                    });
-                }
-
                 _editPopoverEl.style.display = 'flex';
-                setTimeout(() => { inp.focus(); inp.select(); }, 10);
+                inp.focus({ preventScroll: true });
+                inp.select();
 
-                if (isFolder && navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
-                    try {
-                        const clip = (await navigator.clipboard.readText() || '').trim();
-                        if (clip && !clip.includes('\n') && clip.length <= 160 && _wpNormWinFolder(clip) !== inp.value.trim()) {
-                            const clipHint = document.createElement('div');
-                            clipHint.style.cssText = 'margin-top:6px; padding-top:5px; border-top:1px solid #374151; display:flex; align-items:center; justify-content:space-between; gap:6px;';
-                            const clipTxt = document.createElement('span');
-                            clipTxt.style.cssText = 'color:#9ca3af; font-size:10px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;';
-                            clipTxt.textContent = clip;
-                            clipTxt.title = clip;
-                            const btnUse = document.createElement('button');
-                            btnUse.type = 'button';
-                            btnUse.textContent = '📋 Вставить';
-                            btnUse.style.cssText = 'background:#1f2937; border:1px solid #38bdf8; color:#7dd3fc; border-radius:4px; padding:2px 6px; cursor:pointer; font-size:10px; flex:none;';
-                            btnUse.onclick = () => {
-                                inp.value = _wpNormWinFolder(clip);
-                                inp.focus();
-                                renderHistoryList();
-                            };
-                            clipHint.appendChild(clipTxt);
-                            clipHint.appendChild(btnUse);
-                            _editPopoverEl.appendChild(clipHint);
-                        }
-                    } catch (_) {}
+                if (!isFolder) {
+                    fetchKnownTagsFromBridge((tags) => {
+                        if (_editMode !== 'tag' || !_editPopoverEl.contains(inp)) return;
+                        knownTags = tags;
+                        renderHistoryList();
+                    });
                 }
             };
 
-            _folderBtn.onclick = (e) => { e.stopPropagation(); openEditPopover('folder'); };
-            _tagBtn.onclick = (e) => { e.stopPropagation(); openEditPopover('tag'); };
+            _folderBtn.onclick = (e) => {
+                e.stopPropagation();
+                if (_editMode === 'folder') closeEditPopover();
+                else openEditPopover('folder');
+            };
+            _tagBtn.onclick = (e) => {
+                e.stopPropagation();
+                if (_editMode === 'tag') closeEditPopover();
+                else openEditPopover('tag');
+            };
 
-            // v1.4.82: Цикл по хоткею config.hk.watchTagCycle (F4 по умолчанию):
-            // Закрыт -> Папка (mirrors) -> сохранить папку + открыть Теги -> сохранить теги + закрыть
-            window.mossadCycleWatchTagPopover = () => {
-                if (!_editPopoverEl) return;
-                const isOpen = _editPopoverEl.style.display === 'flex';
-                if (!isOpen || !_editMode) {
-                    openEditPopover('folder');
-                } else if (_editMode === 'folder') {
-                    if (typeof _activePopoverSaveFn === 'function') _activePopoverSaveFn();
-                    setTimeout(() => openEditPopover('tag'), 20);
-                } else if (_editMode === 'tag') {
-                    if (typeof _activePopoverSaveFn === 'function') _activePopoverSaveFn();
+            window.mossadHandleWatchEditorKey = (e, cycle) => {
+                if (e.isComposing) return false;
+                if (_editMode && e.key === 'Escape') {
+                    closeEditPopover();
+                    return true;
                 }
+                const start = e.key === 'F2' && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey;
+                if ((!start && !cycle) || !isCheckHistoryEnabled() || isPillsHidden()) return false;
+                if (!e.repeat) {
+                    if (start || !_editMode) {
+                        if (_editMode === 'folder' && _editPopoverEl.isConnected) {
+                            _editPopoverEl.querySelector('input').focus({ preventScroll: true });
+                        } else {
+                            openEditPopover('folder');
+                        }
+                    } else {
+                        _activePopoverSaveFn(true);
+                    }
+                }
+                return true;
             };
 
             _pillEl.appendChild(_folderBtn);
+            _pillEl.appendChild(_photoRouteBtn);
             _pillEl.appendChild(_tagBtn);
             _pillEl.appendChild(_infoCardEl);
             _pillEl.appendChild(_deepCardEl);
@@ -1667,6 +1539,7 @@
 
             const applyCheckHistoryVisibility = () => {
                 const enabled = isCheckHistoryEnabled();
+                if (!enabled) closeEditPopover();
                 _pillEl.style.display = enabled ? 'inline-flex' : 'none';
                 if (typeof window.checkMossadPillsWrapVisibility === 'function') {
                     window.checkMossadPillsWrapVisibility();
@@ -1683,12 +1556,14 @@
             window.addEventListener('mossad:hf-iframe-media', () => evaluateWatchState(false));
             window.addEventListener('mossad:pills-visibility-changed', (ev) => {
                 syncPollTimer();
-                if (!ev || !ev.detail || !ev.detail.hidden) evaluateWatchState(true);
+                if (ev?.detail?.hidden) closeEditPopover();
+                else evaluateWatchState(true);
             });
             window.addEventListener('mossad:check-history-changed', applyCheckHistoryVisibility);
             window.addEventListener('mossad:script-paused-changed', (ev) => {
                 syncPollTimer();
-                if (!ev || !ev.detail || !ev.detail.paused) evaluateWatchState(true);
+                if (ev?.detail?.paused) closeEditPopover();
+                else evaluateWatchState(true);
             });
         }
 
