@@ -347,21 +347,11 @@
         return changed;
     }
     /** Сохранить токен (из панели настроек): в память + GM. */
-    function setGithubToken(token) {
-        config.githubToken = (token || '').trim();
-        if (_hasGmStore) {
-            try { GM_setValue(GITHUB_TOKEN_GM_KEY, config.githubToken); } catch(e) {}
-        }
-    }
-    // Одноразовая миграция: старый токен из localStorage → GM, затем удаляем его из localStorage.
-    // Правим именно «сырой» JSON localStorage (а не весь смерженный config), чтобы не изменить
-    // проверки «что сохранено пользователем» ниже (RedGifs / Grok шаблоны и направления).
+    // GitHub credentials stay on the bridge.
+    delete config.githubToken;
     if (_hasGmStore) {
         try {
-            const legacyToken = config.githubToken || '';
-            const gmToken = GM_getValue(GITHUB_TOKEN_GM_KEY, '') || '';
-            if (legacyToken && !gmToken) GM_setValue(GITHUB_TOKEN_GM_KEY, legacyToken);
-            config.githubToken = gmToken || legacyToken;
+            if (GM_getValue(GITHUB_TOKEN_GM_KEY, '')) GM_deleteValue(GITHUB_TOKEN_GM_KEY);
             const rawCfg = localStorage.getItem(STORAGE_KEY);
             if (rawCfg) {
                 const parsedCfg = JSON.parse(rawCfg);
@@ -1242,8 +1232,7 @@
                         persistLocalConfig();
                     }
                 }
-                // Подхватываем токен, сохранённый на другом сайте
-                config.githubToken = GM_getValue(GITHUB_TOKEN_GM_KEY, '') || '';
+                delete config.githubToken;
                 // v1.4.34: Подхват настроек сайта, сохранённых в другой вкладке/фрейме
                 const freshSiteCfg = GM_getValue(SITE_CONFIG_GM_KEY, null);
                 if (freshSiteCfg) {

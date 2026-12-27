@@ -1078,14 +1078,6 @@
      * объединяет их и сохраняет обратно в IndexedDB и на GitHub.
      */
     async function syncHashesWithGitHub() {
-        if (!config.githubToken) {
-            if (typeof showToast === 'function') showToast('⚠️ GitHub Token не указан в настройках', false, 3000);
-            return false;
-        }
-        const token = config.githubToken;
-        const path = 'mossad-hashes.json';
-        const apiUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${path}`;
-
         if (typeof showToast === 'function') showToast('☁️ Синхронизация базы хешей...', false, 2500);
 
         try {
@@ -1100,30 +1092,8 @@
             });
 
             // 2. Запрашиваем файл с GitHub
-            let remoteRecords = [];
-            let sha = null;
-            try {
-                const res = await new Promise((resolve, reject) => {
-                    GM_xmlhttpRequest({
-                        method: 'GET',
-                        url: `${apiUrl}?t=${Date.now()}`,
-                        headers: {
-                            'Authorization': `token ${token}`,
-                            'Accept': 'application/vnd.github.v3+json'
-                        },
-                        onload: resolve,
-                        onerror: reject
-                    });
-                });
-                if (res.status === 200) {
-                    const data = JSON.parse(res.responseText);
-                    sha = data.sha;
-                    const decoded = JSON.parse(decodeURIComponent(escape(atob(data.content.replace(/\n/g, '')))));
-                    if (Array.isArray(decoded)) remoteRecords = decoded;
-                }
-            } catch (e1) {
-                console.warn('[MOSSAD DB Sync] Remote file not found or empty:', e1);
-            }
+            const {value, sha} = await privateMossadStorage('hashes');
+            const remoteRecords = value || [];
 
             // 3. Объединяем локальные и удалённые (по hash или url)
             const map = new Map();
@@ -1152,31 +1122,7 @@
                 url: r.url || '',
                 domain: r.domain || ''
             }));
-            const content = btoa(unescape(encodeURIComponent(JSON.stringify(exportData, null, 2))));
-            const body = JSON.stringify({
-                message: `mossad: sync hash database (${merged.length} items)`,
-                content,
-                branch: GITHUB_BRANCH,
-                ...(sha ? { sha } : {})
-            });
-
-            await new Promise((resolve, reject) => {
-                GM_xmlhttpRequest({
-                    method: 'PUT',
-                    url: apiUrl,
-                    headers: {
-                        'Authorization': `token ${token}`,
-                        'Content-Type': 'application/json',
-                        'Accept': 'application/vnd.github.v3+json'
-                    },
-                    data: body,
-                    onload: (res) => {
-                        if (res.status >= 200 && res.status < 300) resolve();
-                        else reject(new Error(`HTTP ${res.status}: ${res.responseText}`));
-                    },
-                    onerror: reject
-                });
-            });
+            await privateMossadStorage('hashes', exportData, sha);
 
             if (typeof showToast === 'function') showToast(`✅ База хешей синхронизирована: ${merged.length} записей!`, true, 3500);
             return true;

@@ -168,113 +168,44 @@
         return ov;
     }
 
-    // ── «📤 На GitHub»: одно issue в eldmans/tm-scripts + фото в ветке todo-assets ──
-    const TODO_GH_OWNER = 'eldmans';
-    const TODO_GH_REPO = 'tm-scripts';
-    const TODO_GH_BRANCH = 'todo-assets';
-    const TODO_GH_LABEL = 'mossad-todo';
-    function todoGh(token, method, path, body) {
-        return new Promise((resolve) => {
-            if (typeof GM_xmlhttpRequest !== 'function') { resolve({ status: 0, json: null, headers: '' }); return; }
-            GM_xmlhttpRequest({
-                method,
-                url: `https://api.github.com${path}`,
-                headers: Object.assign({ 'Authorization': `token ${token}`, 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }, body ? { 'Content-Type': 'application/json' } : {}),
-                data: body ? JSON.stringify(body) : undefined,
-                onload: (res) => { let json = null; try { json = JSON.parse(res.responseText || 'null'); } catch (e) {} resolve({ status: res.status, json, headers: res.responseHeaders || '' }); },
-                onerror: () => resolve({ status: 0, json: null, headers: '' }),
-                ontimeout: () => resolve({ status: 0, json: null, headers: '' }),
-            });
-        });
-    }
-    /** Понятное объяснение ошибки GitHub (403/404/401) для тоста. */
-    function todoGhError(step, r) {
-        const need = (/x-accepted-github-permissions:\s*([^\r\n]+)/i.exec(r.headers || '') || [])[1];
-        const msg = (r.json && r.json.message) ? r.json.message : '';
-        if (r.status === 0) return `${step}: нет связи с api.github.com`;
-        if (r.status === 401) return `${step}: токен недействителен (401) — обновите его в «⚙ Общие»`;
-        if (r.status === 403) return `${step}: нет прав (403)${need ? ' — нужно: ' + need : ''}. Fine-grained токен: Contents и Issues — Read and write для ${TODO_GH_OWNER}/${TODO_GH_REPO}${/rate limit/i.test(msg) ? ' (или превышен лимит запросов)' : ''}`;
-        if (r.status === 404) return `${step}: не найдено (404) — токену не открыт репозиторий ${TODO_GH_OWNER}/${TODO_GH_REPO} (fine-grained: добавьте его в Repository access)`;
-        if (r.status === 422) return `${step}: отклонено (422) ${msg}`;
-        return `${step}: HTTP ${r.status} ${msg}`;
-    }
-    function _todoB64ofDataUrl(u) { const i = String(u).indexOf(','); return i >= 0 ? String(u).slice(i + 1) : ''; }
-    function _todoExtOfDataUrl(u) { const m = /^data:image\/(png|jpeg|jpg|gif|webp)/i.exec(String(u)); return m ? (m[1].toLowerCase() === 'jpeg' ? 'jpg' : m[1].toLowerCase()) : 'jpg'; }
-    /**
-     * Отправить открытые задачи. Шаги:
-     *  1) фото (если есть): ветка todo-assets (GET ref → при 404 создать от ветки по умолчанию),
-     *     PUT contents todo/<дата>/<id>-<n>.<ext> в эту ветку;
-     *  2) метка mossad-todo (POST labels; 422 «уже есть» — нормально; нет прав — без метки);
-     *  3) POST issues «2DO <дата>», тело — нумерованный список со ссылками raw.githubusercontent на фото;
-     *  4) задачи помечаются sent {n, url} (остаются в списке).
-     * Возвращает {ok, issue?, error?}.
-     */
     async function mossadSendTodosToGitHub(onProgress) {
-        const token = (config && config.githubToken) || (typeof GM_getValue === 'function' ? GM_getValue('mossad_github_token', '') : '');
-        if (!token) return { ok: false, error: 'Нет GitHub-токена — укажите его во вкладке «⚙ Общие»' };
+        const key = GM_getValue('ag_key_v1', '');
+        if (!key) return {ok:false, error:'Подключи MOSSAD через http://127.0.0.1:5997/connect'};
         const list = todoReadList();
         const open = list.filter(t => !t.done && !t.sent && (t.text.trim() || t.imgs.length));
         if (!open.length) return { ok: false, error: 'Нет открытых неотправленных задач' };
-        const repo = `/repos/${TODO_GH_OWNER}/${TODO_GH_REPO}`;
-        const date = new Date().toISOString().slice(0, 10);
-        const say = (m) => { try { onProgress && onProgress(m); } catch (e) {} };
-
-        // 1) Фото
-        const imgLinks = {}; // todoId → [url]
-        const withImgs = open.filter(t => t.imgs.length);
-        if (withImgs.length) {
-            say('ветка для фото…');
-            let ref = await todoGh(token, 'GET', `${repo}/git/ref/heads/${TODO_GH_BRANCH}`);
-            if (ref.status === 404) {
-                const info = await todoGh(token, 'GET', repo);
-                if (info.status !== 200) return { ok: false, error: todoGhError('Репозиторий', info) };
-                const def = (info.json && info.json.default_branch) || 'main';
-                const base = await todoGh(token, 'GET', `${repo}/git/ref/heads/${def}`);
-                if (base.status !== 200) return { ok: false, error: todoGhError('Ветка по умолчанию', base) };
-                ref = await todoGh(token, 'POST', `${repo}/git/refs`, { ref: `refs/heads/${TODO_GH_BRANCH}`, sha: base.json.object.sha });
-                if (ref.status !== 201) return { ok: false, error: todoGhError(`Создание ветки ${TODO_GH_BRANCH}`, ref) };
-            } else if (ref.status !== 200) {
-                return { ok: false, error: todoGhError(`Ветка ${TODO_GH_BRANCH}`, ref) };
+        const images = [];
+        const lines = [];
+        for (const t of open) {
+            const start = images.length;
+            for (const im of t.imgs) {
+                const data = todoReadImg(im.id);
+                if (!data) return {ok:false, error:'Не найдено вложение. Проверь тудушки.'};
+                images.push({data_url:data});
             }
-            let done = 0;
-            const total = withImgs.reduce((a, t) => a + t.imgs.length, 0);
-            for (const t of withImgs) {
-                imgLinks[t.id] = [];
-                for (let n = 0; n < t.imgs.length; n++) {
-                    const u = todoReadImg(t.imgs[n].id);
-                    if (!u) continue;
-                    const path = `todo/${date}/${t.id}-${n + 1}.${_todoExtOfDataUrl(u)}`;
-                    say(`фото ${++done}/${total}…`);
-                    const put = await todoGh(token, 'PUT', `${repo}/contents/${path}`, { message: `todo: ${path}`, content: _todoB64ofDataUrl(u), branch: TODO_GH_BRANCH });
-                    if (put.status !== 201 && put.status !== 200) {
-                        // 422 «sha wasn't supplied» — файл уже есть (повторная отправка): ссылка та же
-                        if (put.status !== 422) return { ok: false, error: todoGhError('Загрузка фото', put) };
-                    }
-                    imgLinks[t.id].push(`https://raw.githubusercontent.com/${TODO_GH_OWNER}/${TODO_GH_REPO}/${TODO_GH_BRANCH}/${path}`);
-                }
-            }
+            const suffix = images.length > start ? ' (вложения ' + (start + 1) + '–' + images.length + ')' : '';
+            lines.push((lines.length + 1) + '. ' + t.text + suffix);
         }
-
-        // 2) Метка (необязательно)
-        say('метка…');
-        const lab = await todoGh(token, 'POST', `${repo}/labels`, { name: TODO_GH_LABEL, color: 'f59e0b', description: 'Задачи из MOSSAD (вкладка «Тудушки»)' });
-        const labelOk = lab.status === 201 || lab.status === 422;
-
-        // 3) Issue
-        const body = open.map((t, i) => {
-            const text = (t.text.trim() || '(без текста)').replace(/\n/g, '\n   ');
-            const pics = (imgLinks[t.id] || []).map((u, k) => `   ![${i + 1}.${k + 1}](${u})`).join('\n');
-            return `${i + 1}. ${text}${pics ? '\n' + pics : ''}`;
-        }).join('\n') + `\n\n— отправлено из MOSSAD v${SCRIPT_VERSION}`;
-        say('issue…');
-        let iss = await todoGh(token, 'POST', `${repo}/issues`, Object.assign({ title: `2DO ${date}`, body }, labelOk ? { labels: [TODO_GH_LABEL] } : {}));
-        if ((iss.status === 403 || iss.status === 422) && labelOk) {
-            iss = await todoGh(token, 'POST', `${repo}/issues`, { title: `2DO ${date}`, body }); // без метки
-        }
-        if (iss.status !== 201 || !iss.json || !iss.json.number) return { ok: false, error: todoGhError('Создание issue', iss) };
-
-        // 4) Отметить отправленные
-        const sent = { n: iss.json.number, url: iss.json.html_url || '', ts: Date.now() };
+        if (images.length > 20) return {ok:false, error:'Мост принимает до 20 вложений за раз'};
+        onProgress('Личная очередь…');
+        const result = await new Promise(resolve => {
+            const fail = () => resolve(null);
+            GM_xmlhttpRequest({
+                method:'POST', url:'http://127.0.0.1:5997/api/mossad',
+                headers:{'X-AG-Key':key, 'Content-Type':'application/json'},
+                anonymous:true, redirect:'error', timeout:360000,
+                data:JSON.stringify({title:'2DO ' + new Date().toISOString().slice(0,10), body:lines.join('\n'), images}),
+                onload:r => {
+                    try { resolve(r.status === 201 ? JSON.parse(r.responseText) : null); }
+                    catch (_) { fail(); }
+                },
+                onerror:fail, ontimeout:fail
+            });
+        });
+        if (!result?.github?.synced) return {ok:false, error: result?.todo
+            ? 'Сохранено в AG Inbox #' + result.todo.id + '. Ошибка синхронизации GitHub.'
+            : 'Проверь мост 5997 и ключ MOSSAD'};
+        const sent = {n:result.github.issue_number, url:result.github.issue_url, ts:Date.now()};
         const ids = new Set(open.map(t => t.id));
         const fresh = todoReadList();
         fresh.forEach(t => { if (ids.has(t.id)) t.sent = sent; });
@@ -311,7 +242,7 @@
             <div id="mossad-todo-list" style="display:flex;flex-direction:column;gap:6px;overflow-y:auto;max-height:calc(85vh - 330px);padding-right:4px;position:relative;"></div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
               <button id="mossad-todo-copy" style="${btnCss}" title="Открытые задачи — нумерованным текстом в буфер обмена" data-mossad-label="todoCopy">${LH('todoCopy')}</button>
-              <button id="mossad-todo-gh" style="${btnCss}background:#1e3a8a;border-color:#3b82f6;" title="Открытые неотправленные задачи → одно issue в ${TODO_GH_OWNER}/${TODO_GH_REPO} (фото — в ветку ${TODO_GH_BRANCH}). Нужен GitHub-токен (вкладка «⚙ Общие»)" data-mossad-label="todoGitHub">${LH('todoGitHub')}</button>
+              <button id="mossad-todo-gh" style="${btnCss}background:#1e3a8a;border-color:#3b82f6;" title="Задачи и фото через локальный мост в закрытый eldmans/ag-inbox" data-mossad-label="todoGitHub">${LH('todoGitHub')}</button>
               <button id="mossad-todo-export" style="${btnCss}" title="Один HTML-файл: все задачи и фото внутри" data-mossad-label="todoExport">${LH('todoExport')}</button>
               <button id="mossad-todo-clear-done" style="${btnCss}color:#f87171;" data-mossad-label="todoClearDone">${LH('todoClearDone')}</button>
               <span id="mossad-todo-size" style="font-size:11px;color:#9ca3af;margin-left:auto;"></span>
@@ -611,7 +542,7 @@
                 return;
             }
             if (t.id === 'mossad-todo-gh') {
-                if (t.disabled) return;
+                if (!e.isTrusted || t.disabled) return;
                 if (modal._mossadTodosFlush) modal._mossadTodosFlush();
                 t.disabled = true;
                 const lbl = t.textContent;

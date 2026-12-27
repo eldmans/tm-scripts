@@ -1201,12 +1201,9 @@
                 `<label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" data-grok-sound-pref="${key}" ${grokRememberSoundField(key) ? 'checked' : ''}><span data-mossad-label="${label}">${LH(label)}</span></label>`
             ).join('') : ''}
             <div style="background:#1f2937;border:1px solid #374151;border-radius:6px;padding:8px;margin-bottom:8px;">
-              <div style="font-size:11px;color:#9ca3af;margin-bottom:4px;">GitHub Sync Token:</div>
+              <div style="font-size:11px;color:#9ca3af;margin-bottom:4px;">Личная синхронизация через AG Inbox</div>
               <div style="display:flex;gap:6px;">
-                <input id="mossad-gh-token" type="password" placeholder="github_pat_..." 
-                  style="flex:1;background:#111827;border:1px solid #374151;border-radius:4px;color:#e5e7eb;padding:4px 8px;font-size:12px;" 
-                  value="${config.githubToken || ''}">
-                <button id="mossad-gh-save" style="background:#3b82f6;border:none;border-radius:4px;color:#fff;padding:4px 10px;cursor:pointer;font-size:12px;">💾</button>
+                <button id="mossad-gh-save">Подключить мост</button>
                 <button id="mossad-gh-pull" style="background:#374151;border:1px solid #4b5563;border-radius:4px;color:#60a5fa;padding:4px 10px;cursor:pointer;font-size:12px;" title="Получить конфиг с GitHub">⬇</button>
               </div>
             </div>
@@ -2659,11 +2656,7 @@
                     () => showToast('⚠️ Не удалось скопировать — см. консоль', true));
             } catch(err) { showToast('⚠️ Не удалось скопировать — см. консоль', true); }
         };
-        modal.querySelector('#mossad-gh-save').onclick = () => {
-            setGithubToken(modal.querySelector('#mossad-gh-token').value);
-            Settings.save();
-            showToast('✅ Токен сохранён');
-        };
+        modal.querySelector('#mossad-gh-save').onclick = () => GM_openInTab('http://127.0.0.1:5997/connect', {active:true});
         modal.querySelector('#mossad-gh-pull').onclick = async () => {
             showSyncStatus('🔄 Получение конфига...', '#f59e0b');
             try {
@@ -2698,8 +2691,6 @@
             if (typeof modal._mossadTodosFlush === 'function') modal._mossadTodosFlush();   // v1.3.49
             if (typeof modal._mossadBeepsSave === 'function') modal._mossadBeepsSave();     // v1.3.82
             if (typeof modal._mossadQuotaFlush === 'function') modal._mossadQuotaFlush(); // v1.3.87
-            const tokEl = modal.querySelector('#mossad-gh-token');
-            if (tokEl && tokEl.value !== (config.githubToken || '')) setGithubToken(tokEl.value);
             const curPane = modal.querySelector('[data-pane="cursite"]');
             if (curPane && curPane.dataset.initialized === 'true' && typeof mossadSetSiteHome === 'function') {
                 const flushHome = (sel, prof) => {

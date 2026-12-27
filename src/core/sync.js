@@ -1,9 +1,24 @@
     // ============================================
     // GITHUB SYNC
     // ============================================
-    const GITHUB_OWNER = 'eldmans';
-    const GITHUB_REPO = 'tm-scripts';
-    const GITHUB_BRANCH = 'grok';
+    function privateMossadStorage(file, value, sha) {
+        const key = GM_getValue('ag_key_v1', '');
+        if (!key) return Promise.reject(new Error('Подключи MOSSAD через http://127.0.0.1:5997/connect'));
+        return new Promise((resolve, reject) => {
+            const fail = () => reject(new Error('Не удалось связаться с мостом 5997'));
+            GM_xmlhttpRequest({
+                method: 'POST', url: 'http://127.0.0.1:5997/api/mossad/storage',
+                headers: {'X-AG-Key':key, 'Content-Type':'application/json'},
+                anonymous:true, redirect:'error', timeout:60000,
+                data:JSON.stringify({file, value, sha}),
+                onload: r => {
+                    if (r.status < 200 || r.status >= 300) return reject(new Error('HTTP ' + r.status));
+                    try { resolve(JSON.parse(r.responseText)); } catch (_) { fail(); }
+                },
+                onerror:fail, ontimeout:fail
+            });
+        });
+    }
 
     let _syncTimer = null;
     let _syncStatusEl = null;
@@ -27,29 +42,7 @@
     }
 
     async function pushConfigToGitHub() {
-        if (!config.githubToken) return;
-        const token = config.githubToken;
-        const path = config.githubConfigPath || 'mossad-config.json';
-        const apiUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${path}`;
-        
-        // Получаем текущий SHA файла
-        let sha = null;
-        try {
-            const res = await new Promise((resolve, reject) => {
-                GM_xmlhttpRequest({
-                    method: 'GET',
-                    url: apiUrl,
-                    headers: { 'Authorization': `token ${token}`, 'Accept': 'application/vnd.github.v3+json' },
-                    onload: resolve,
-                    onerror: reject
-                });
-            });
-            if (res.status === 200) {
-                const data = JSON.parse(res.responseText);
-                sha = data.sha;
-            }
-        } catch (e) {}
-        
+        const {sha} = await privateMossadStorage("config");
         // Экспортируем конфиг без токена
         const exportCfg = JSON.parse(JSON.stringify(config));
         delete exportCfg.githubToken;
@@ -57,69 +50,19 @@
         delete exportCfg.pinterestHistory;    // v1.3.51: история пинов — локальная, не синхронизируется
         delete exportCfg.pinterestHistoryIdx;
         delete exportCfg.filenameTemplate; // v1.4.15: шаблон сугубо локальный для каждого сайта! Не перезаписывать другие сайты через общий корень.
-        const content = btoa(unescape(encodeURIComponent(JSON.stringify(exportCfg, null, 2))));
-        
-        const body = JSON.stringify({
-            message: `mossad: sync config from ${hostname}`,
-            content,
-            branch: GITHUB_BRANCH,
-            ...(sha ? { sha } : {})
-        });
-        
-        return new Promise((resolve, reject) => {
-            GM_xmlhttpRequest({
-                method: 'PUT',
-                url: apiUrl,
-                headers: { 'Authorization': `token ${token}`, 'Content-Type': 'application/json', 'Accept': 'application/vnd.github.v3+json' },
-                data: body,
-                onload: (res) => {
-                    if (res.status >= 200 && res.status < 300) resolve();
-                    else reject(new Error(`HTTP ${res.status}: ${res.responseText}`));
-                },
-                onerror: reject
-            });
-        });
+        await privateMossadStorage('config', exportCfg, sha);
+        return true;
     }
 
     async function pullConfigFromGitHub() {
-        if (!config.githubToken) return;
-        const token = config.githubToken;
-        const path = config.githubConfigPath || 'mossad-config.json';
-        const apiUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${path}?t=${Date.now()}`;
-        
-        return new Promise((resolve, reject) => {
-            GM_xmlhttpRequest({
-                method: 'GET',
-                url: apiUrl,
-                headers: { 'Authorization': `token ${token}`, 'Accept': 'application/vnd.github.v3+json' },
-                onload: (res) => {
-                    if (res.status === 200) {
-                        try {
-                            const data = JSON.parse(res.responseText);
-                            const decoded = JSON.parse(decodeURIComponent(escape(atob(data.content.replace(/\n/g, '')))));
-                            // Применяем конфиг, сохраняя локальный токен
-                            const token = config.githubToken;
-                            // v1.3.51: локальную историю пинов не затираем (файл общий для всех сайтов)
-                            // v1.4.15: локальный шаблон сайта не затираем из общего облачного корня
-                            if (decoded && typeof decoded === 'object') {
-                                delete decoded.pinterestHistory;
-                                delete decoded.pinterestHistoryIdx;
-                                delete decoded.filenameTemplate;
-                            }
-                            Object.assign(config, decoded);
-                            config.githubToken = token;
-                            try { normalizeAllHotkeys(); } catch (e) {} // v1.3.45: одна привязка на действие
-                            persistLocalConfig();
-                            if (window.updateWidgetUI) window.updateWidgetUI();
-                            resolve(true);
-                        } catch (e) { reject(e); }
-                    } else {
-                        reject(new Error(`HTTP ${res.status}`));
-                    }
-                },
-                onerror: reject
-            });
-        });
+        const {value} = await privateMossadStorage('config');
+        if (!value) throw new Error('В личном репозитории пока нет настроек');
+        for (const k of ['githubToken','pinterestHistory','pinterestHistoryIdx','filenameTemplate','__proto__']) delete value[k];
+        Object.assign(config, value);
+        normalizeAllHotkeys();
+        persistLocalConfig();
+        if (window.updateWidgetUI) window.updateWidgetUI();
+        return true;
     }
 
     // Отложенный батч-пуш (v1.4.22: фоновая синхронизация полностью отключена)

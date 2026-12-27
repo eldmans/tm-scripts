@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.93
+// @version      1.4.94
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -27,6 +27,17 @@
     'use strict';
 
 // ── src/light/editor-keys.js ──
+if (location.origin === 'http://127.0.0.1:5997' && location.pathname === '/connect' && window.top === window.self) {
+GM_registerMenuCommand('Ключ моста · MOSSAD', () => {
+if (location.origin !== 'http://127.0.0.1:5997' || location.pathname !== '/connect') return;
+const key = window.prompt('Вставь ключ из MOSSAD.txt')?.trim();
+if (!key) return;
+if (!/^[a-f0-9]{64}$/.test(key)) return window.alert('Неверный формат ключа');
+GM_setValue('ag_key_v1', key);
+window.alert('MOSSAD подключён. Обнови рабочие вкладки.');
+});
+return;
+}
 let mossadHandleEarlyKey;
 const mossadEditorKeysDown = new Set();
 window.addEventListener('blur', () => mossadEditorKeysDown.clear());
@@ -976,7 +987,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (window.top === window.self && typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.93';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.94';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -1516,18 +1527,10 @@ changed = true;
 }
 return changed;
 }
-function setGithubToken(token) {
-config.githubToken = (token || '').trim();
-if (_hasGmStore) {
-try { GM_setValue(GITHUB_TOKEN_GM_KEY, config.githubToken); } catch(e) {}
-}
-}
+delete config.githubToken;
 if (_hasGmStore) {
 try {
-const legacyToken = config.githubToken || '';
-const gmToken = GM_getValue(GITHUB_TOKEN_GM_KEY, '') || '';
-if (legacyToken && !gmToken) GM_setValue(GITHUB_TOKEN_GM_KEY, legacyToken);
-config.githubToken = gmToken || legacyToken;
+if (GM_getValue(GITHUB_TOKEN_GM_KEY, '')) GM_deleteValue(GITHUB_TOKEN_GM_KEY);
 const rawCfg = localStorage.getItem(STORAGE_KEY);
 if (rawCfg) {
 const parsedCfg = JSON.parse(rawCfg);
@@ -2293,7 +2296,7 @@ mossadApplySiteHotkeys();
 persistLocalConfig();
 }
 }
-config.githubToken = GM_getValue(GITHUB_TOKEN_GM_KEY, '') || '';
+delete config.githubToken;
 const freshSiteCfg = GM_getValue(SITE_CONFIG_GM_KEY, null);
 if (freshSiteCfg) {
 const parsed = typeof freshSiteCfg === 'string' ? JSON.parse(freshSiteCfg) : freshSiteCfg;
@@ -2307,9 +2310,24 @@ siteHasSavedConfig = true;
 });
 
 // ── src/core/sync.js ──
-const GITHUB_OWNER = 'eldmans';
-const GITHUB_REPO = 'tm-scripts';
-const GITHUB_BRANCH = 'grok';
+function privateMossadStorage(file, value, sha) {
+const key = GM_getValue('ag_key_v1', '');
+if (!key) return Promise.reject(new Error('Подключи MOSSAD через http://127.0.0.1:5997/connect'));
+return new Promise((resolve, reject) => {
+const fail = () => reject(new Error('Не удалось связаться с мостом 5997'));
+GM_xmlhttpRequest({
+method: 'POST', url: 'http://127.0.0.1:5997/api/mossad/storage',
+headers: {'X-AG-Key':key, 'Content-Type':'application/json'},
+anonymous:true, redirect:'error', timeout:60000,
+data:JSON.stringify({file, value, sha}),
+onload: r => {
+if (r.status < 200 || r.status >= 300) return reject(new Error('HTTP ' + r.status));
+try { resolve(JSON.parse(r.responseText)); } catch (_) { fail(); }
+},
+onerror:fail, ontimeout:fail
+});
+});
+}
 let _syncTimer = null;
 let _syncStatusEl = null;
 function getSyncStatusEl() {
@@ -2329,88 +2347,25 @@ el.style.opacity = '1';
 if (autoHide) setTimeout(() => { el.style.opacity = '0'; }, 3000);
 }
 async function pushConfigToGitHub() {
-if (!config.githubToken) return;
-const token = config.githubToken;
-const path = config.githubConfigPath || 'mossad-config.json';
-const apiUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${path}`;
-let sha = null;
-try {
-const res = await new Promise((resolve, reject) => {
-GM_xmlhttpRequest({
-method: 'GET',
-url: apiUrl,
-headers: { 'Authorization': `token ${token}`, 'Accept': 'application/vnd.github.v3+json' },
-onload: resolve,
-onerror: reject
-});
-});
-if (res.status === 200) {
-const data = JSON.parse(res.responseText);
-sha = data.sha;
-}
-} catch (e) {}
+const {sha} = await privateMossadStorage("config");
 const exportCfg = JSON.parse(JSON.stringify(config));
 delete exportCfg.githubToken;
 delete exportCfg.allowedDomains;
 delete exportCfg.pinterestHistory;
 delete exportCfg.pinterestHistoryIdx;
 delete exportCfg.filenameTemplate;
-const content = btoa(unescape(encodeURIComponent(JSON.stringify(exportCfg, null, 2))));
-const body = JSON.stringify({
-message: `mossad: sync config from ${hostname}`,
-content,
-branch: GITHUB_BRANCH,
-...(sha ? { sha } : {})
-});
-return new Promise((resolve, reject) => {
-GM_xmlhttpRequest({
-method: 'PUT',
-url: apiUrl,
-headers: { 'Authorization': `token ${token}`, 'Content-Type': 'application/json', 'Accept': 'application/vnd.github.v3+json' },
-data: body,
-onload: (res) => {
-if (res.status >= 200 && res.status < 300) resolve();
-else reject(new Error(`HTTP ${res.status}: ${res.responseText}`));
-},
-onerror: reject
-});
-});
+await privateMossadStorage('config', exportCfg, sha);
+return true;
 }
 async function pullConfigFromGitHub() {
-if (!config.githubToken) return;
-const token = config.githubToken;
-const path = config.githubConfigPath || 'mossad-config.json';
-const apiUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${path}?t=${Date.now()}`;
-return new Promise((resolve, reject) => {
-GM_xmlhttpRequest({
-method: 'GET',
-url: apiUrl,
-headers: { 'Authorization': `token ${token}`, 'Accept': 'application/vnd.github.v3+json' },
-onload: (res) => {
-if (res.status === 200) {
-try {
-const data = JSON.parse(res.responseText);
-const decoded = JSON.parse(decodeURIComponent(escape(atob(data.content.replace(/\n/g, '')))));
-const token = config.githubToken;
-if (decoded && typeof decoded === 'object') {
-delete decoded.pinterestHistory;
-delete decoded.pinterestHistoryIdx;
-delete decoded.filenameTemplate;
-}
-Object.assign(config, decoded);
-config.githubToken = token;
-try { normalizeAllHotkeys(); } catch (e) {}
+const {value} = await privateMossadStorage('config');
+if (!value) throw new Error('В личном репозитории пока нет настроек');
+for (const k of ['githubToken','pinterestHistory','pinterestHistoryIdx','filenameTemplate','__proto__']) delete value[k];
+Object.assign(config, value);
+normalizeAllHotkeys();
 persistLocalConfig();
 if (window.updateWidgetUI) window.updateWidgetUI();
-resolve(true);
-} catch (e) { reject(e); }
-} else {
-reject(new Error(`HTTP ${res.status}`));
-}
-},
-onerror: reject
-});
-});
+return true;
 }
 function scheduleSyncPush() {
 return;
@@ -5613,13 +5568,6 @@ if (typeof showToast === 'function') showToast('❌ Ошибка экспорт�
 }
 window.exportDownloadHistoryJSON = exportDownloadHistoryJSON;
 async function syncHashesWithGitHub() {
-if (!config.githubToken) {
-if (typeof showToast === 'function') showToast('⚠️ GitHub Token не указан в настройках', false, 3000);
-return false;
-}
-const token = config.githubToken;
-const path = 'mossad-hashes.json';
-const apiUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${path}`;
 if (typeof showToast === 'function') showToast('☁️ Синхронизация базы хешей...', false, 2500);
 try {
 const db = await getDownloadDB();
@@ -5630,30 +5578,8 @@ const req = store.getAll();
 req.onsuccess = () => resolve(req.result || []);
 req.onerror = () => resolve([]);
 });
-let remoteRecords = [];
-let sha = null;
-try {
-const res = await new Promise((resolve, reject) => {
-GM_xmlhttpRequest({
-method: 'GET',
-url: `${apiUrl}?t=${Date.now()}`,
-headers: {
-'Authorization': `token ${token}`,
-'Accept': 'application/vnd.github.v3+json'
-},
-onload: resolve,
-onerror: reject
-});
-});
-if (res.status === 200) {
-const data = JSON.parse(res.responseText);
-sha = data.sha;
-const decoded = JSON.parse(decodeURIComponent(escape(atob(data.content.replace(/\n/g, '')))));
-if (Array.isArray(decoded)) remoteRecords = decoded;
-}
-} catch (e1) {
-console.warn('[MOSSAD DB Sync] Remote file not found or empty:', e1);
-}
+const {value, sha} = await privateMossadStorage('hashes');
+const remoteRecords = value || [];
 const map = new Map();
 for (const r of remoteRecords) {
 const key = r.hash || r.url || r.filename;
@@ -5676,30 +5602,7 @@ date: r.date || '',
 url: r.url || '',
 domain: r.domain || ''
 }));
-const content = btoa(unescape(encodeURIComponent(JSON.stringify(exportData, null, 2))));
-const body = JSON.stringify({
-message: `mossad: sync hash database (${merged.length} items)`,
-content,
-branch: GITHUB_BRANCH,
-...(sha ? { sha } : {})
-});
-await new Promise((resolve, reject) => {
-GM_xmlhttpRequest({
-method: 'PUT',
-url: apiUrl,
-headers: {
-'Authorization': `token ${token}`,
-'Content-Type': 'application/json',
-'Accept': 'application/vnd.github.v3+json'
-},
-data: body,
-onload: (res) => {
-if (res.status >= 200 && res.status < 300) resolve();
-else reject(new Error(`HTTP ${res.status}: ${res.responseText}`));
-},
-onerror: reject
-});
-});
+await privateMossadStorage('hashes', exportData, sha);
 if (typeof showToast === 'function') showToast(`✅ База хешей синхронизирована: ${merged.length} записей!`, true, 3500);
 return true;
 } catch (err) {
@@ -22841,93 +22744,44 @@ document.addEventListener('keydown', onKey, true);
 document.body.appendChild(ov);
 return ov;
 }
-const TODO_GH_OWNER = 'eldmans';
-const TODO_GH_REPO = 'tm-scripts';
-const TODO_GH_BRANCH = 'todo-assets';
-const TODO_GH_LABEL = 'mossad-todo';
-function todoGh(token, method, path, body) {
-return new Promise((resolve) => {
-if (typeof GM_xmlhttpRequest !== 'function') { resolve({ status: 0, json: null, headers: '' }); return; }
-GM_xmlhttpRequest({
-method,
-url: `https://api.github.com${path}`,
-headers: Object.assign({ 'Authorization': `token ${token}`, 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }, body ? { 'Content-Type': 'application/json' } : {}),
-data: body ? JSON.stringify(body) : undefined,
-onload: (res) => { let json = null; try { json = JSON.parse(res.responseText || 'null'); } catch (e) {} resolve({ status: res.status, json, headers: res.responseHeaders || '' }); },
-onerror: () => resolve({ status: 0, json: null, headers: '' }),
-ontimeout: () => resolve({ status: 0, json: null, headers: '' }),
-});
-});
-}
-function todoGhError(step, r) {
-const need = (/x-accepted-github-permissions:\s*([^\r\n]+)/i.exec(r.headers || '') || [])[1];
-const msg = (r.json && r.json.message) ? r.json.message : '';
-if (r.status === 0) return `${step}: нет связи с api.github.com`;
-if (r.status === 401) return `${step}: токен недействителен (401) — обновите его в «⚙ Общие»`;
-if (r.status === 403) return `${step}: нет прав (403)${need ? ' — нужно: ' + need : ''}. Fine-grained токен: Contents и Issues — Read and write для ${TODO_GH_OWNER}/${TODO_GH_REPO}${/rate limit/i.test(msg) ? ' (или превышен лимит запросов)' : ''}`;
-if (r.status === 404) return `${step}: не найдено (404) — токену не открыт репозиторий ${TODO_GH_OWNER}/${TODO_GH_REPO} (fine-grained: добавьте его в Repository access)`;
-if (r.status === 422) return `${step}: отклонено (422) ${msg}`;
-return `${step}: HTTP ${r.status} ${msg}`;
-}
-function _todoB64ofDataUrl(u) { const i = String(u).indexOf(','); return i >= 0 ? String(u).slice(i + 1) : ''; }
-function _todoExtOfDataUrl(u) { const m = /^data:image\/(png|jpeg|jpg|gif|webp)/i.exec(String(u)); return m ? (m[1].toLowerCase() === 'jpeg' ? 'jpg' : m[1].toLowerCase()) : 'jpg'; }
 async function mossadSendTodosToGitHub(onProgress) {
-const token = (config && config.githubToken) || (typeof GM_getValue === 'function' ? GM_getValue('mossad_github_token', '') : '');
-if (!token) return { ok: false, error: 'Нет GitHub-токена — укажите его во вкладке «⚙ Общие»' };
+const key = GM_getValue('ag_key_v1', '');
+if (!key) return {ok:false, error:'Подключи MOSSAD через http://127.0.0.1:5997/connect'};
 const list = todoReadList();
 const open = list.filter(t => !t.done && !t.sent && (t.text.trim() || t.imgs.length));
 if (!open.length) return { ok: false, error: 'Нет открытых неотправленных задач' };
-const repo = `/repos/${TODO_GH_OWNER}/${TODO_GH_REPO}`;
-const date = new Date().toISOString().slice(0, 10);
-const say = (m) => { try { onProgress && onProgress(m); } catch (e) {} };
-const imgLinks = {};
-const withImgs = open.filter(t => t.imgs.length);
-if (withImgs.length) {
-say('ветка для фото…');
-let ref = await todoGh(token, 'GET', `${repo}/git/ref/heads/${TODO_GH_BRANCH}`);
-if (ref.status === 404) {
-const info = await todoGh(token, 'GET', repo);
-if (info.status !== 200) return { ok: false, error: todoGhError('Репозиторий', info) };
-const def = (info.json && info.json.default_branch) || 'main';
-const base = await todoGh(token, 'GET', `${repo}/git/ref/heads/${def}`);
-if (base.status !== 200) return { ok: false, error: todoGhError('Ветка по умолчанию', base) };
-ref = await todoGh(token, 'POST', `${repo}/git/refs`, { ref: `refs/heads/${TODO_GH_BRANCH}`, sha: base.json.object.sha });
-if (ref.status !== 201) return { ok: false, error: todoGhError(`Создание ветки ${TODO_GH_BRANCH}`, ref) };
-} else if (ref.status !== 200) {
-return { ok: false, error: todoGhError(`Ветка ${TODO_GH_BRANCH}`, ref) };
+const images = [];
+const lines = [];
+for (const t of open) {
+const start = images.length;
+for (const im of t.imgs) {
+const data = todoReadImg(im.id);
+if (!data) return {ok:false, error:'Не найдено вложение. Проверь тудушки.'};
+images.push({data_url:data});
 }
-let done = 0;
-const total = withImgs.reduce((a, t) => a + t.imgs.length, 0);
-for (const t of withImgs) {
-imgLinks[t.id] = [];
-for (let n = 0; n < t.imgs.length; n++) {
-const u = todoReadImg(t.imgs[n].id);
-if (!u) continue;
-const path = `todo/${date}/${t.id}-${n + 1}.${_todoExtOfDataUrl(u)}`;
-say(`фото ${++done}/${total}…`);
-const put = await todoGh(token, 'PUT', `${repo}/contents/${path}`, { message: `todo: ${path}`, content: _todoB64ofDataUrl(u), branch: TODO_GH_BRANCH });
-if (put.status !== 201 && put.status !== 200) {
-if (put.status !== 422) return { ok: false, error: todoGhError('Загрузка фото', put) };
+const suffix = images.length > start ? ' (вложения ' + (start + 1) + '–' + images.length + ')' : '';
+lines.push((lines.length + 1) + '. ' + t.text + suffix);
 }
-imgLinks[t.id].push(`https://raw.githubusercontent.com/${TODO_GH_OWNER}/${TODO_GH_REPO}/${TODO_GH_BRANCH}/${path}`);
-}
-}
-}
-say('метка…');
-const lab = await todoGh(token, 'POST', `${repo}/labels`, { name: TODO_GH_LABEL, color: 'f59e0b', description: 'Задачи из MOSSAD (вкладка «Тудушки»)' });
-const labelOk = lab.status === 201 || lab.status === 422;
-const body = open.map((t, i) => {
-const text = (t.text.trim() || '(без текста)').replace(/\n/g, '\n   ');
-const pics = (imgLinks[t.id] || []).map((u, k) => `   ![${i + 1}.${k + 1}](${u})`).join('\n');
-return `${i + 1}. ${text}${pics ? '\n' + pics : ''}`;
-}).join('\n') + `\n\n— отправлено из MOSSAD v${SCRIPT_VERSION}`;
-say('issue…');
-let iss = await todoGh(token, 'POST', `${repo}/issues`, Object.assign({ title: `2DO ${date}`, body }, labelOk ? { labels: [TODO_GH_LABEL] } : {}));
-if ((iss.status === 403 || iss.status === 422) && labelOk) {
-iss = await todoGh(token, 'POST', `${repo}/issues`, { title: `2DO ${date}`, body });
-}
-if (iss.status !== 201 || !iss.json || !iss.json.number) return { ok: false, error: todoGhError('Создание issue', iss) };
-const sent = { n: iss.json.number, url: iss.json.html_url || '', ts: Date.now() };
+if (images.length > 20) return {ok:false, error:'Мост принимает до 20 вложений за раз'};
+onProgress('Личная очередь…');
+const result = await new Promise(resolve => {
+const fail = () => resolve(null);
+GM_xmlhttpRequest({
+method:'POST', url:'http://127.0.0.1:5997/api/mossad',
+headers:{'X-AG-Key':key, 'Content-Type':'application/json'},
+anonymous:true, redirect:'error', timeout:360000,
+data:JSON.stringify({title:'2DO ' + new Date().toISOString().slice(0,10), body:lines.join('\n'), images}),
+onload:r => {
+try { resolve(r.status === 201 ? JSON.parse(r.responseText) : null); }
+catch (_) { fail(); }
+},
+onerror:fail, ontimeout:fail
+});
+});
+if (!result?.github?.synced) return {ok:false, error: result?.todo
+? 'Сохранено в AG Inbox #' + result.todo.id + '. Ошибка синхронизации GitHub.'
+: 'Проверь мост 5997 и ключ MOSSAD'};
+const sent = {n:result.github.issue_number, url:result.github.issue_url, ts:Date.now()};
 const ids = new Set(open.map(t => t.id));
 const fresh = todoReadList();
 fresh.forEach(t => { if (ids.has(t.id)) t.sent = sent; });
@@ -22960,7 +22814,7 @@ pane.innerHTML = `
             <div id="mossad-todo-list" style="display:flex;flex-direction:column;gap:6px;overflow-y:auto;max-height:calc(85vh - 330px);padding-right:4px;position:relative;"></div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
               <button id="mossad-todo-copy" style="${btnCss}" title="Открытые задачи — нумерованным текстом в буфер обмена" data-mossad-label="todoCopy">${LH('todoCopy')}</button>
-              <button id="mossad-todo-gh" style="${btnCss}background:#1e3a8a;border-color:#3b82f6;" title="Открытые неотправленные задачи → одно issue в ${TODO_GH_OWNER}/${TODO_GH_REPO} (фото — в ветку ${TODO_GH_BRANCH}). Нужен GitHub-токен (вкладка «⚙ Общие»)" data-mossad-label="todoGitHub">${LH('todoGitHub')}</button>
+              <button id="mossad-todo-gh" style="${btnCss}background:#1e3a8a;border-color:#3b82f6;" title="Задачи и фото через локальный мост в закрытый eldmans/ag-inbox" data-mossad-label="todoGitHub">${LH('todoGitHub')}</button>
               <button id="mossad-todo-export" style="${btnCss}" title="Один HTML-файл: все задачи и фото внутри" data-mossad-label="todoExport">${LH('todoExport')}</button>
               <button id="mossad-todo-clear-done" style="${btnCss}color:#f87171;" data-mossad-label="todoClearDone">${LH('todoClearDone')}</button>
               <span id="mossad-todo-size" style="font-size:11px;color:#9ca3af;margin-left:auto;"></span>
@@ -23250,7 +23104,7 @@ modal._mossadTodoLastCopy = text;
 return;
 }
 if (t.id === 'mossad-todo-gh') {
-if (t.disabled) return;
+if (!e.isTrusted || t.disabled) return;
 if (modal._mossadTodosFlush) modal._mossadTodosFlush();
 t.disabled = true;
 const lbl = t.textContent;
@@ -24928,12 +24782,9 @@ modal.innerHTML = `
 `<label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" data-grok-sound-pref="${key}" ${grokRememberSoundField(key) ? 'checked' : ''}><span data-mossad-label="${label}">${LH(label)}</span></label>`
 ).join('') : ''}
             <div style="background:#1f2937;border:1px solid #374151;border-radius:6px;padding:8px;margin-bottom:8px;">
-              <div style="font-size:11px;color:#9ca3af;margin-bottom:4px;">GitHub Sync Token:</div>
+              <div style="font-size:11px;color:#9ca3af;margin-bottom:4px;">Личная синхронизация через AG Inbox</div>
               <div style="display:flex;gap:6px;">
-                <input id="mossad-gh-token" type="password" placeholder="github_pat_..." 
-                  style="flex:1;background:#111827;border:1px solid #374151;border-radius:4px;color:#e5e7eb;padding:4px 8px;font-size:12px;" 
-                  value="${config.githubToken || ''}">
-                <button id="mossad-gh-save" style="background:#3b82f6;border:none;border-radius:4px;color:#fff;padding:4px 10px;cursor:pointer;font-size:12px;">💾</button>
+                <button id="mossad-gh-save">Подключить мост</button>
                 <button id="mossad-gh-pull" style="background:#374151;border:1px solid #4b5563;border-radius:4px;color:#60a5fa;padding:4px 10px;cursor:pointer;font-size:12px;" title="Получить конфиг с GitHub">⬇</button>
               </div>
             </div>
@@ -26281,11 +26132,7 @@ navigator.clipboard.writeText(text).then(
 () => showToast('⚠️ Не удалось скопировать — см. консоль', true));
 } catch(err) { showToast('⚠️ Не удалось скопировать — см. консоль', true); }
 };
-modal.querySelector('#mossad-gh-save').onclick = () => {
-setGithubToken(modal.querySelector('#mossad-gh-token').value);
-Settings.save();
-showToast('✅ Токен сохранён');
-};
+modal.querySelector('#mossad-gh-save').onclick = () => GM_openInTab('http://127.0.0.1:5997/connect', {active:true});
 modal.querySelector('#mossad-gh-pull').onclick = async () => {
 showSyncStatus('🔄 Получение конфига...', '#f59e0b');
 try {
@@ -26315,8 +26162,6 @@ if (typeof modal._mossadLabelsFlush === 'function') modal._mossadLabelsFlush();
 if (typeof modal._mossadTodosFlush === 'function') modal._mossadTodosFlush();
 if (typeof modal._mossadBeepsSave === 'function') modal._mossadBeepsSave();
 if (typeof modal._mossadQuotaFlush === 'function') modal._mossadQuotaFlush();
-const tokEl = modal.querySelector('#mossad-gh-token');
-if (tokEl && tokEl.value !== (config.githubToken || '')) setGithubToken(tokEl.value);
 const curPane = modal.querySelector('[data-pane="cursite"]');
 if (curPane && curPane.dataset.initialized === 'true' && typeof mossadSetSiteHome === 'function') {
 const flushHome = (sel, prof) => {
