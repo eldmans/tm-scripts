@@ -8,15 +8,82 @@
         let _deepCheckBtn = null;
         let _folderBtn = null;
         let _tagBtn = null;
+        let _starBtn = null;
+        let _starBarEl = null;
         let _photoRouteBtn = null;
         let _infoCardEl = null;
         let _deepCardEl = null;
         let _editPopoverEl = null;
         let _editMode = null; // 'folder' | 'tag' | null
         let _activePopoverSaveFn = null;
+        let _longPressTimer = null;
         let _deepBusy = false;
 
+        const LS_STAR_MODE_KEY = 'mossad_watch_star_mode';
+        const LS_PERSIST_ON_KEY = 'mossad_watch_persist_session';
+        const LS_PERSIST_FOLDER_KEY = 'mossad_watch_persist_folder';
+        const LS_PERSIST_TAG_KEY = 'mossad_watch_persist_tag';
+        const LS_PERSIST_TAG_SEP_KEY = 'mossad_watch_persist_tag_sep';
+        const LS_PERSIST_TAG_ROUTES_KEY = 'mossad_watch_persist_tag_routes';
+
+        let _starMode = false;
+        try { _starMode = localStorage.getItem(LS_STAR_MODE_KEY) === '1'; } catch (_) {}
+
+        function isPersistSessionOn() {
+            try { return localStorage.getItem(LS_PERSIST_ON_KEY) === '1'; } catch (_) { return false; }
+        }
+        function syncPersistedSession() {
+            try {
+                if (!isPersistSessionOn()) {
+                    localStorage.removeItem(LS_PERSIST_FOLDER_KEY);
+                    localStorage.removeItem(LS_PERSIST_TAG_KEY);
+                    localStorage.removeItem(LS_PERSIST_TAG_SEP_KEY);
+                    localStorage.removeItem(LS_PERSIST_TAG_ROUTES_KEY);
+                    return;
+                }
+                localStorage.setItem(LS_PERSIST_FOLDER_KEY, typeof window._mossadSessionSubfolder === 'string' ? window._mossadSessionSubfolder : '');
+                localStorage.setItem(LS_PERSIST_TAG_KEY, typeof window._mossadSessionTag === 'string' ? window._mossadSessionTag : '');
+                localStorage.setItem(LS_PERSIST_TAG_SEP_KEY, typeof window._mossadSessionTagSep === 'string' ? window._mossadSessionTagSep : '');
+                if (window._mossadSessionTagRoutes && typeof window._mossadSessionTagRoutes === 'object') {
+                    localStorage.setItem(LS_PERSIST_TAG_ROUTES_KEY, JSON.stringify(window._mossadSessionTagRoutes));
+                } else {
+                    localStorage.removeItem(LS_PERSIST_TAG_ROUTES_KEY);
+                }
+            } catch (_) {}
+        }
+        function setPersistSessionOn(on) {
+            try { localStorage.setItem(LS_PERSIST_ON_KEY, on ? '1' : '0'); } catch (_) {}
+            syncPersistedSession();
+        }
+        // Восстановление папки и тега при загрузке, если в этом профиле/сайте включено «Хранить постоянно»
+        if (isPersistSessionOn()) {
+            try {
+                if (!window._mossadSessionSubfolder) {
+                    const pf = localStorage.getItem(LS_PERSIST_FOLDER_KEY);
+                    if (pf) window._mossadSessionSubfolder = pf;
+                }
+                if (!window._mossadSessionTag) {
+                    const pt = localStorage.getItem(LS_PERSIST_TAG_KEY);
+                    if (pt) window._mossadSessionTag = pt;
+                    const ps = localStorage.getItem(LS_PERSIST_TAG_SEP_KEY);
+                    if (ps) window._mossadSessionTagSep = ps;
+                }
+                if (!window._mossadSessionTagRoutes) {
+                    const pr = localStorage.getItem(LS_PERSIST_TAG_ROUTES_KEY);
+                    if (pr) window._mossadSessionTagRoutes = JSON.parse(pr);
+                }
+            } catch (_) {}
+        }
+
+        function cancelLongPressTimer() {
+            if (_longPressTimer) {
+                clearTimeout(_longPressTimer);
+                _longPressTimer = null;
+            }
+        }
+
         function closeEditPopover() {
+            cancelLongPressTimer();
             if (!_editPopoverEl) return;
             _editPopoverEl.style.display = 'none';
             _editMode = null;
@@ -34,6 +101,17 @@
         }
         function _wpNormWinFolder(v) {
             return String(v || '').replace(/\//g, '\\').replace(/\\{2,}/g, '\\');
+        }
+        function _wpValidateRelFolder(v) {
+            const raw = String(v || '').trim();
+            if (!raw) return { ok: true, value: '' };
+            if (/^\s*(?:[\\/]|[a-zA-Z]:)/.test(raw) || raw.includes(':')) return { ok: false, value: '' };
+            const normWin = _wpNormWinFolder(raw).replace(/^\\+|\\+$/g, '');
+            const normSlash = normWin.replace(/\\/g, '/');
+            if (!normWin || normSlash.split('/').includes('..') || /[<>:"|?*\x00-\x1f]/.test(normSlash)) {
+                return { ok: false, value: '' };
+            }
+            return { ok: true, value: normWin };
         }
         function _wpGetTagSep() {
             return mossadTplSep();
@@ -148,11 +226,21 @@
                 _deepCardEl.style.display = 'none';
             }
             const sub = (typeof window._mossadSessionSubfolder === 'string') ? _wpNormWinFolder(window._mossadSessionSubfolder).trim() : '';
+            const tr = (window._mossadSessionTagRoutes && typeof window._mossadSessionTagRoutes === 'object') ? window._mossadSessionTagRoutes : null;
+            const trPhoto = tr && tr.photo ? String(tr.photo).trim() : '';
+            const trVideo = tr && tr.video ? String(tr.video).trim() : '';
+            const hasTr = Boolean(trPhoto || trVideo);
+            const trSummary = [trPhoto ? `Фото: ${trPhoto}` : '', trVideo ? `Видео: ${trVideo}` : ''].filter(Boolean).join(' | ');
             const defFolderLbl = (typeof L === 'function' ? L('watchFolder') : '') || '📁…';
-            _folderBtn.textContent = sub ? `📁 ${sub.length > 14 ? sub.slice(0, 13) + '…' : sub}` : defFolderLbl;
-            _folderBtn.style.borderColor = sub ? '#38bdf8' : 'rgba(255,255,255,0.18)';
-            _folderBtn.style.color = sub ? '#7dd3fc' : '#cbd5e1';
-            _folderBtn.title = sub ? `Подпапка вкладки (до F5): ${sub} — клик или Alt+F2` : 'Задать подпапку для этой вкладки (Alt+F2)';
+            _folderBtn.textContent = sub
+                ? `📁 ${sub.length > 14 ? sub.slice(0, 13) + '…' : sub}`
+                : hasTr ? `📁⇄ ${(tr.tag || '').slice(0, 10)}${(tr.tag || '').length > 10 ? '…' : ''}`.trim() : defFolderLbl;
+            _folderBtn.style.borderColor = hasTr ? '#f59e0b' : (sub ? '#38bdf8' : 'rgba(255,255,255,0.18)');
+            _folderBtn.style.color = hasTr ? '#fde68a' : (sub ? '#7dd3fc' : '#cbd5e1');
+            const persistTxt = isPersistSessionOn() ? 'постоянно' : 'до F5';
+            _folderBtn.title = hasTr
+                ? `Маршрут ${tr.tag || ''}: ${trSummary} (приоритет над W\\ и 14Pics_HERE) — клик задать общую папку (Alt+F2)`
+                : sub ? `Подпапка (${persistTxt}): ${sub} — клик или Alt+F2` : 'Задать подпапку для этой вкладки (Alt+F2)';
 
             const rawTag = (typeof window._mossadSessionTag === 'string') ? window._mossadSessionTag.trim() : '';
             const renderedTag = (rawTag && typeof window.mossadRenderSessionTag === 'function')
@@ -163,7 +251,36 @@
             _tagBtn.textContent = tagDisplay ? `🏷 ${tagDisplay.length > 14 ? tagDisplay.slice(0, 13) + '…' : tagDisplay}` : defTagLbl;
             _tagBtn.style.borderColor = rawTag ? '#a78bfa' : 'rgba(255,255,255,0.18)';
             _tagBtn.style.color = rawTag ? '#ddd6fe' : '#cbd5e1';
-            _tagBtn.title = rawTag ? `Тег вкладки (до F5): ${tagDisplay} — клик изменить` : 'Задать временный тег имени файла (до перезагрузки)';
+            _tagBtn.title = rawTag ? `Тег (${persistTxt}): ${tagDisplay} — клик изменить` : 'Задать тег имени файла';
+        }
+
+        function triggerStarDownload(starPrefix) {
+            window._mossadNextStarPrefix = String(starPrefix || '');
+            if (typeof triggerDownload === 'function') {
+                triggerDownload();
+            }
+        }
+
+        function syncStarBar() {
+            if (_starBtn) {
+                _starBtn.style.display = 'inline-flex';
+                _starBtn.textContent = _starMode ? '★' : '☆';
+                _starBtn.style.borderColor = _starMode ? '#f59e0b' : 'rgba(255,255,255,0.18)';
+                _starBtn.style.background = _starMode ? 'rgba(245,158,11,0.22)' : 'rgba(255,255,255,0.07)';
+                _starBtn.style.color = _starMode ? '#fde047' : '#cbd5e1';
+                _starBtn.setAttribute('aria-pressed', String(_starMode));
+                _starBtn.title = _starMode
+                    ? 'Режим звёзд ВКЛ (клик — выключить; клавиши 1–5, `/6/7 без оценки, 8 — ★BAT★)'
+                    : 'Режим звёзд ВЫКЛ (клик — включить быструю оценку и +1 после скачивания)';
+            }
+            if (_starBarEl) {
+                const showBar = _starMode && isCheckHistoryEnabled() && !isPillsHidden() && !window._mossadPaused;
+                _starBarEl.style.display = showBar ? 'inline-flex' : 'none';
+                if (showBar) {
+                    const dlLeft = (_statusEl && _statusEl.style.display !== 'none' && _statusEl.offsetLeft > 0) ? _statusEl.offsetLeft : 0;
+                    _starBarEl.style.left = dlLeft + 'px';
+                }
+            }
         }
 
         function renderDownloadedInfoCard() {
@@ -389,6 +506,7 @@
                 _statusEl.style.cursor = 'pointer';
             }
             syncSessionButtons();
+            syncStarBar();
         }
 
         async function evaluateWatchState(force = false) {
@@ -918,11 +1036,105 @@
             };
             _folderBtn = mkMiniBtn();
             _tagBtn = mkMiniBtn();
+            _starBtn = mkMiniBtn();
+            _starBtn.id = 'mossad-watch-star-btn';
+            _starBtn.onclick = (e) => {
+                e.stopPropagation();
+                _starMode = !_starMode;
+                try { localStorage.setItem(LS_STAR_MODE_KEY, _starMode ? '1' : '0'); } catch (_) {}
+                if (_starMode) {
+                    if (typeof Settings !== 'undefined' && typeof Settings.set === 'function') {
+                        Settings.set('pdAction', 'always');
+                    } else if (typeof config !== 'undefined' && config) {
+                        config.pdAction = 'always';
+                        if (typeof persistLocalConfig === 'function') persistLocalConfig();
+                    }
+                    const selPd = document.getElementById('mossad-sel-pd');
+                    if (selPd) selPd.value = 'always';
+                }
+                syncStarBar();
+                if (typeof showToast === 'function') {
+                    showToast(_starMode ? '★ Режим звёзд включён (+1 после скачивания)' : '☆ Режим звёзд выключен');
+                }
+            };
+
+            _starBarEl = document.createElement('div');
+            _starBarEl.id = 'mossad-watch-star-bar';
+            _starBarEl.style.cssText = [
+                'position:absolute',
+                'top:calc(100% + 4px)',
+                'left:0',
+                'display:none',
+                'align-items:center',
+                'gap:3px',
+                'padding:3px 7px',
+                'background:rgba(17,24,39,0.92)',
+                'backdrop-filter:blur(12px)',
+                '-webkit-backdrop-filter:blur(12px)',
+                'border:1px solid rgba(75,85,99,0.65)',
+                'border-radius:9999px',
+                'box-shadow:0 4px 16px rgba(0,0,0,0.5)',
+                'z-index:2147483645',
+                'white-space:nowrap'
+            ].join(';');
+            _starBarEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+            const _starDefs = [
+                { label: '☆', val: '', title: 'Скачать без оценки (клавиши ` / 6 / 7)', color: '#9ca3af' },
+                { label: '★', val: '★', title: '★ — скачать с оценкой 1 (клавиша 1)', color: '#fde047' },
+                { label: '★★', val: '★★', title: '★★ — скачать с оценкой 2 (клавиша 2)', color: '#fde047' },
+                { label: '★★★', val: '★★★', title: '★★★ — скачать с оценкой 3 (клавиша 3)', color: '#fde047' },
+                { label: '★★★★', val: '★★★★', title: '★★★★ — скачать с оценкой 4 (клавиша 4)', color: '#fde047' },
+                { label: '★★★★★', val: '★★★★★', title: '★★★★★ — скачать с оценкой 5 (клавиша 5)', color: '#fde047' },
+                { label: '★BAT★', val: '★BAT★', title: '★BAT★ — скачать с оценкой ★BAT★ (клавиша 8)', color: '#fbbf24' },
+                { label: '☆', val: '', title: 'Скачать без оценки (клавиши ` / 6 / 7)', color: '#9ca3af' }
+            ];
+            _starDefs.forEach((def, idx) => {
+                if (idx > 0) {
+                    const sep = document.createElement('span');
+                    sep.style.cssText = 'width:1px; height:12px; background:rgba(255,255,255,0.16); flex:none;';
+                    _starBarEl.appendChild(sep);
+                }
+                const sb = document.createElement('button');
+                sb.type = 'button';
+                sb.textContent = def.label;
+                sb.title = def.title;
+                sb.setAttribute('data-mossad-star-val', def.val);
+                sb.style.cssText = `background:transparent; border:1px solid transparent; border-radius:6px; padding:1px 4px; cursor:pointer; font-size:11px; font-weight:700; line-height:1.2; color:${def.color};`;
+                sb.addEventListener('pointerdown', (e) => e.stopPropagation());
+                sb.onclick = (e) => {
+                    e.stopPropagation();
+                    triggerStarDownload(def.val);
+                };
+                _starBarEl.appendChild(sb);
+            });
+
+            window.mossadHandleStarModeKey = (e) => {
+                if (!_starMode || !isCheckHistoryEnabled() || isPillsHidden() || window._mossadPaused || _editMode) return false;
+                if (e.ctrlKey || e.altKey || e.metaKey) return false;
+                const code = e.code || '';
+                const key = e.key || '';
+                let starVal = null;
+                if (code === 'Backquote' || key === '`' || key === '~' || key === 'ё' || key === 'Ё') {
+                    starVal = '';
+                } else if (!e.shiftKey) {
+                    if (code === 'Digit1' || code === 'Numpad1' || key === '1') starVal = '★';
+                    else if (code === 'Digit2' || code === 'Numpad2' || key === '2') starVal = '★★';
+                    else if (code === 'Digit3' || code === 'Numpad3' || key === '3') starVal = '★★★';
+                    else if (code === 'Digit4' || code === 'Numpad4' || key === '4') starVal = '★★★★';
+                    else if (code === 'Digit5' || code === 'Numpad5' || key === '5') starVal = '★★★★★';
+                    else if (code === 'Digit6' || code === 'Numpad6' || key === '6') starVal = '';
+                    else if (code === 'Digit7' || code === 'Numpad7' || key === '7') starVal = '';
+                    else if (code === 'Digit8' || code === 'Numpad8' || key === '8') starVal = '★BAT★';
+                }
+                if (starVal === null) return false;
+                if (!e.repeat) triggerStarDownload(starVal);
+                return true;
+            };
             _photoRouteBtn = mkMiniBtn();
             _photoRouteBtn.id = 'mossad-watch-photo-route';
             _photoRouteBtn.style.display = 'inline-flex';
             _photoRouteBtn.textContent = '📁🖼';
-            _photoRouteBtn.title = L('watchPhotoRoute');
+            _photoRouteBtn.title = L('watchPhotoRoute') + ' · действует при отключённой W (явный маршрут персонажа/тега имеет приоритет)';
             _photoRouteBtn.setAttribute('aria-label', _photoRouteBtn.title);
             const paintPhotoRoute = () => {
                 const on = config.watchPhotoRoute === true;
@@ -938,36 +1150,41 @@
             };
             paintPhotoRoute();
 
-            _editPopoverEl = document.createElement('div');
-            _editPopoverEl.id = 'mossad-watch-editor';
-            _editPopoverEl.style.cssText = [
-                'display:none',
-                'flex-direction:column',
-                'position:absolute',
-                'top:calc(100% + 6px)',
-                'right:0',
-                'width:280px',
-                'height:290px',
-                'min-width:230px',
-                'min-height:140px',
-                'max-width:92vw',
-                'max-height:80vh',
-                'background:rgba(15,23,42,0.97)',
-                'border:1px solid rgba(56,189,248,0.45)',
-                'border-radius:8px',
-                'padding:8px 10px 22px 10px',
-                'box-shadow:0 10px 25px rgba(0,0,0,0.65)',
-                'z-index:2147483647',
-                'color:#e5e7eb',
-                'font-size:11px',
-                'box-sizing:border-box',
-                'overflow:hidden'
-            ].join(';');
-            _editPopoverEl.addEventListener('pointerdown', (e) => e.stopPropagation());
-            // Изолируем ввод в поповере от глобальных хоткеев сайта и MOSSAD (в т.ч. Space и стрелок)
-            _editPopoverEl.addEventListener('keydown', (e) => { e.stopPropagation(); }, false);
-            _editPopoverEl.addEventListener('keyup', (e) => { e.stopPropagation(); }, false);
-            _editPopoverEl.addEventListener('keypress', (e) => { e.stopPropagation(); }, false);
+            const createEditPopoverEl = () => {
+                if (_editPopoverEl && _editPopoverEl.parentElement) _editPopoverEl.remove();
+                const el = document.createElement('div');
+                el.id = 'mossad-watch-editor';
+                el.style.cssText = [
+                    'display:none',
+                    'flex-direction:column',
+                    'position:fixed',
+                    'top:48px',
+                    'right:12px',
+                    'width:280px',
+                    'height:290px',
+                    'min-width:230px',
+                    'min-height:140px',
+                    'max-width:92vw',
+                    'max-height:80vh',
+                    'background:rgba(15,23,42,0.97)',
+                    'border:1px solid rgba(56,189,248,0.45)',
+                    'border-radius:8px',
+                    'padding:8px 10px 22px 10px',
+                    'box-shadow:0 10px 25px rgba(0,0,0,0.65)',
+                    'z-index:2147483647',
+                    'color:#e5e7eb',
+                    'font-size:11px',
+                    'box-sizing:border-box',
+                    'overflow:hidden'
+                ].join(';');
+                el.addEventListener('pointerdown', (e) => e.stopPropagation());
+                // Изолируем ввод в поповере от глобальных хоткеев сайта и MOSSAD (в т.ч. Space и стрелок)
+                el.addEventListener('keydown', (e) => { e.stopPropagation(); }, false);
+                el.addEventListener('keyup', (e) => { e.stopPropagation(); }, false);
+                el.addEventListener('keypress', (e) => { e.stopPropagation(); }, false);
+                return el;
+            };
+            _editPopoverEl = createEditPopoverEl();
 
             const GM_HIST_KEYS = {
                 folder: 'mossad_global_subfolder_history_v1',
@@ -978,6 +1195,97 @@
                 tag: 'mossad_global_tag_pinned_v1'
             };
             const GM_KNOWN_TAGS_KEY = 'mossad_known_tags_cache_v1';
+            const GM_KNOWN_PERSONS_KEY = 'mossad_known_persons_cache_v1';
+            const GM_TAG_ROUTES_KEY = 'mossad_tag_routes_v1';
+            const LONG_PRESS_MS = 1200;
+            const LONG_PRESS_MOVE_PX = 8;
+
+            const _readGmJson = (key, fallback) => {
+                try {
+                    const raw = (typeof GM_getValue === 'function') ? GM_getValue(key, null) : localStorage.getItem(key);
+                    return raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : fallback;
+                } catch (_) { return fallback; }
+            };
+            const _writeGmJson = (key, value) => {
+                try {
+                    const json = JSON.stringify(value);
+                    if (typeof GM_setValue === 'function') GM_setValue(key, json);
+                    else localStorage.setItem(key, json);
+                } catch (_) {}
+            };
+            const loadTagRoutes = () => {
+                const obj = _readGmJson(GM_TAG_ROUTES_KEY, {});
+                if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
+                const out = {};
+                for (const [k, rec] of Object.entries(obj)) {
+                    if (!rec || typeof rec !== 'object') continue;
+                    const pv = _wpValidateRelFolder(rec.photo);
+                    const vv = _wpValidateRelFolder(rec.video);
+                    const photo = pv.ok ? pv.value : '';
+                    const video = vv.ok ? vv.value : '';
+                    if (photo || video) {
+                        out[String(k).toLowerCase()] = { tag: String(rec.tag || k).trim(), photo, video, updatedAt: Number(rec.updatedAt) || 0 };
+                    }
+                }
+                return out;
+            };
+            const getTagRoute = (val) => {
+                const key = String(val || '').trim().toLowerCase();
+                if (!key) return null;
+                return loadTagRoutes()[key] || null;
+            };
+            const setTagRoute = (val, photoRaw, videoRaw) => {
+                const tag = String(val || '').trim();
+                const pv = _wpValidateRelFolder(photoRaw);
+                const vv = _wpValidateRelFolder(videoRaw);
+                if (!pv.ok || !vv.ok) return { ok: false, error: !pv.ok ? 'Фото: недопустимый путь' : 'Видео: недопустимый путь' };
+                const map = loadTagRoutes();
+                const key = tag.toLowerCase();
+                if (!pv.value && !vv.value) {
+                    delete map[key];
+                } else {
+                    map[key] = { tag, photo: pv.value, video: vv.value, updatedAt: Date.now() };
+                }
+                _writeGmJson(GM_TAG_ROUTES_KEY, map);
+                if (window._mossadSessionTagRoutes && String(window._mossadSessionTagRoutes.tag || '').toLowerCase() === key) {
+                    window._mossadSessionTagRoutes = (pv.value || vv.value) ? { tag, photo: pv.value, video: vv.value } : null;
+                }
+                syncPersistedSession();
+                return { ok: true, route: map[key] || null };
+            };
+            const normalizeKnownPersons = (arr) => {
+                if (!Array.isArray(arr)) return [];
+                const out = [];
+                for (const p of arr) {
+                    if (!p || typeof p !== 'object') continue;
+                    const name = String(p.name || '').trim();
+                    if (!name) continue;
+                    const pv = _wpValidateRelFolder(p.photo);
+                    const vv = _wpValidateRelFolder(p.video);
+                    out.push({
+                        name,
+                        category: typeof p.category === 'string' ? p.category.trim() : '',
+                        aliases: Array.isArray(p.aliases) ? p.aliases.map(a => String(a || '').trim()).filter(Boolean) : [],
+                        photo: pv.ok ? pv.value : '',
+                        video: vv.ok ? vv.value : ''
+                    });
+                }
+                return out;
+            };
+            const loadCachedKnownPersons = () => normalizeKnownPersons(_readGmJson(GM_KNOWN_PERSONS_KEY, []));
+            const hasRoutePaths = (r) => Boolean(r && (r.photo || r.video));
+            const effectiveRouteForTag = (val, personInfo) => {
+                const userRoute = getTagRoute(val);
+                if (hasRoutePaths(userRoute)) return { photo: userRoute.photo, video: userRoute.video, source: 'user' };
+                if (hasRoutePaths(personInfo)) return { photo: personInfo.photo || '', video: personInfo.video || '', source: 'registry' };
+                return { photo: '', video: '', source: '' };
+            };
+            const applyTagRoute = (tagName, route) => {
+                if (!hasRoutePaths(route)) return false;
+                window._mossadSessionTagRoutes = { tag: tagName, photo: route.photo || '', video: route.video || '' };
+                syncPersistedSession();
+                return true;
+            };
 
             const loadGlobalList = (modeKey) => {
                 try {
@@ -1077,7 +1385,12 @@
                                 const json = JSON.stringify(data.tags);
                                 if (typeof GM_setValue === 'function') GM_setValue(GM_KNOWN_TAGS_KEY, json);
                                 else localStorage.setItem(GM_KNOWN_TAGS_KEY, json);
-                                if (onUpdate) onUpdate(data.tags);
+                                let persons = loadCachedKnownPersons();
+                                if (Array.isArray(data.persons)) {
+                                    persons = normalizeKnownPersons(data.persons);
+                                    _writeGmJson(GM_KNOWN_PERSONS_KEY, persons);
+                                }
+                                if (onUpdate) onUpdate(data.tags, persons);
                             }
                         } catch (_) {}
                     }
@@ -1111,14 +1424,26 @@
             };
 
             const openEditPopover = (mode) => {
+                _editPopoverEl = createEditPopoverEl();
                 const viewer = rootDomain === 'grok.com' && typeof _grokHasOpenViewer === 'function'
                     ? _grokHasOpenViewer() : null;
                 // Фокус модального окна Grok остаётся внутри его DOM.
                 const host = viewer || _pillEl;
                 if (_editPopoverEl.parentElement !== host) host.appendChild(_editPopoverEl);
-                _editPopoverEl.style.left = 'auto';
-                _editPopoverEl.style.right = viewer ? '12px' : '0';
-                _editPopoverEl.style.top = viewer ? '12px' : 'calc(100% + 6px)';
+                const pillRect = _pillEl && _pillEl.getBoundingClientRect ? _pillEl.getBoundingClientRect() : null;
+                if (pillRect && pillRect.width > 0) {
+                    const vw = window.innerWidth || 1024;
+                    const vh = window.innerHeight || 768;
+                    const topPos = Math.max(8, Math.min(vh - 160, Math.round(pillRect.bottom + 6)));
+                    const leftPos = Math.max(8, Math.min(vw - 290, Math.round(pillRect.right - 280)));
+                    _editPopoverEl.style.top = topPos + 'px';
+                    _editPopoverEl.style.left = leftPos + 'px';
+                    _editPopoverEl.style.right = 'auto';
+                } else {
+                    _editPopoverEl.style.top = '48px';
+                    _editPopoverEl.style.right = '12px';
+                    _editPopoverEl.style.left = 'auto';
+                }
                 _editMode = mode;
                 _infoOpen = false;
                 _infoCardEl.style.display = 'none';
@@ -1132,20 +1457,27 @@
 
                 // Заголовок + компактный переключатель режима поиска (вкл/выкл без подписи, только tooltip)
                 const headerRow = document.createElement('div');
-                headerRow.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:5px;';
+                headerRow.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:5px; cursor:move; user-select:none;';
                 const titleEl = document.createElement('div');
                 titleEl.style.cssText = 'font-weight:700; color:#93c5fd;';
-                titleEl.textContent = isFolder ? '📁 Подпапка для этой вкладки (до F5):' : '🏷 Временный тег файла (до F5):';
+                const paintTitle = () => {
+                    const pLabel = isPersistSessionOn() ? 'постоянно' : 'до F5';
+                    titleEl.textContent = isFolder ? `📁 Подпапка (${pLabel}):` : `🏷 Тег файла (${pLabel}):`;
+                };
+                paintTitle();
 
                 const matchToggle = document.createElement('button');
                 matchToggle.type = 'button';
                 const paintMatchToggle = () => {
                     const any = !!(typeof config !== 'undefined' && config && config.watchTagMatchAny);
+                    const modeLabel = any ? '·аб·' : '^аб';
                     matchToggle.title = any
-                        ? 'Поиск: в любой части слова (клик — с начала)'
-                        : 'Поиск: с начала слова (клик — в любой части)';
-                    matchToggle.style.cssText = `position:relative; width:28px; height:15px; border-radius:9999px; border:1px solid ${any ? '#38bdf8' : '#4b5563'}; background:${any ? 'rgba(56,189,248,0.35)' : 'rgba(55,65,81,0.75)'}; cursor:pointer; padding:0; flex:none; transition:background 0.15s, border-color 0.15s;`;
-                    matchToggle.innerHTML = `<span style="position:absolute; top:1px; left:${any ? '13px' : '1px'}; width:11px; height:11px; border-radius:9999px; background:${any ? '#7dd3fc' : '#9ca3af'}; transition:left 0.15s;"></span>`;
+                        ? 'Поиск подсказок: в любой части слова (НЕ настройка сброса F5; клик — с начала слова)'
+                        : 'Поиск подсказок: с начала слова (НЕ настройка сброса F5; клик — в любой части)';
+                    matchToggle.setAttribute('aria-label', matchToggle.title);
+                    matchToggle.setAttribute('aria-pressed', String(any));
+                    matchToggle.style.cssText = `display:inline-flex; align-items:center; justify-content:center; min-width:34px; height:17px; border-radius:9999px; border:1px solid ${any ? '#38bdf8' : '#4b5563'}; background:${any ? 'rgba(56,189,248,0.28)' : 'rgba(55,65,81,0.75)'}; color:${any ? '#7dd3fc' : '#cbd5e1'}; cursor:pointer; padding:0 5px; flex:none; font:700 9px/1 monospace; transition:background 0.15s, border-color 0.15s;`;
+                    matchToggle.textContent = modeLabel;
                 };
                 paintMatchToggle();
                 headerRow.appendChild(titleEl);
@@ -1163,10 +1495,11 @@
                 const saveVal = (advanceToTag = false) => {
                     const v = inp.value.trim();
                     const finish = (message) => {
-                        closeEditPopover();
+                        // Keep the modal host mounted when switching fields (Grok traps focus).
+                        if (!(isFolder && advanceToTag)) closeEditPopover();
                         syncSessionButtons();
-                        showToast(message);
                         if (isFolder && advanceToTag) openEditPopover('tag');
+                        showToast(message);
                     };
                     if (!isFolder) {
                         const sep = _wpGetTagSep();
@@ -1175,23 +1508,28 @@
                         const normTags = tags.join(sep);
                         window._mossadSessionTag = normTags;
                         tags.forEach(tag => recordGlobalItem('tag', tag));
+                        syncPersistedSession();
                         finish(normTags ? `🏷 Тег вкладки: ${normTags}` : '🏷 Тег вкладки сброшен');
                         return;
                     }
+                    const prevSub = _wpNormWinFolder((typeof window._mossadSessionSubfolder === 'string') ? window._mossadSessionSubfolder : '').replace(/^\\+|\\+$/g, '');
                     if (!v) {
                         window._mossadSessionSubfolder = '';
+                        if (!advanceToTag || prevSub) window._mossadSessionTagRoutes = null;
+                        syncPersistedSession();
                         finish('📁 Подпапка вкладки сброшена');
                         return;
                     }
-                    const normWin = _wpNormWinFolder(v).replace(/^\\+|\\+$/g, '');
-                    const normSlash = normWin.replace(/\\/g, '/');
-                    if (!normWin || normWin.includes(':') || normSlash.split('/').includes('..') || /[<>:"|?*]/.test(normSlash)) {
+                    const check = _wpValidateRelFolder(v);
+                    if (!check.ok || !check.value) {
                         showToast('❌ Недопустимая подпапка (укажите путь внутри «Загрузок» без диска и <>:"|?*)', true, 4000);
                         return;
                     }
-                    window._mossadSessionSubfolder = normWin;
-                    recordGlobalItem('folder', normWin);
-                    finish(`📁 Подпапка: ${normWin}`);
+                    window._mossadSessionSubfolder = check.value;
+                    if (!advanceToTag || check.value !== prevSub) window._mossadSessionTagRoutes = null;
+                    recordGlobalItem('folder', check.value);
+                    syncPersistedSession();
+                    finish(`📁 Подпапка: ${check.value}`);
                 };
 
                 _activePopoverSaveFn = saveVal;
@@ -1211,39 +1549,20 @@
                 const wRoute = document.createElement('button');
                 wRoute.type = 'button';
                 wRoute.textContent = 'W\\';
-                wRoute.title = 'Сохранять в W\\ при заданной подпапке или теге. Без них — в загрузки браузера. До F5.';
+                wRoute.title = 'По умолчанию папка или тег → W\\. Без обоих → корень. Выключи W до F5 для раздельных папок и Pics.';
                 wRoute.style.cssText = 'flex:none;cursor:pointer;background:#162337;color:#7dd3fc;border:1px solid currentColor;border-radius:4px;padding:3px 5px;font:bold 12px monospace;';
                 const paintW = () => {
-                    wRoute.setAttribute('aria-pressed', String(!!window._mossadSessionW));
-                    wRoute.style.opacity = window._mossadSessionW ? '1' : '0.45';
+                    wRoute.setAttribute('aria-pressed', String(window._mossadSessionW !== false));
+                    wRoute.style.opacity = window._mossadSessionW !== false ? '1' : '0.45';
                 };
                 wRoute.onclick = () => {
-                    window._mossadSessionW = !window._mossadSessionW;
+                    window._mossadSessionW = window._mossadSessionW === false;
                     paintW();
                     inp.focus();
                 };
                 paintW();
                 row.appendChild(wRoute);
                 row.appendChild(inp);
-                if (isFolder && navigator.clipboard?.readText) {
-                    const btnPaste = document.createElement('button');
-                    btnPaste.type = 'button';
-                    btnPaste.textContent = '📋';
-                    btnPaste.title = 'Вставить путь из буфера обмена';
-                    btnPaste.style.cssText = 'background:#1f2937; border:1px solid #4b5563; border-radius:4px; padding:3px 6px; cursor:pointer; font-size:11px;';
-                    btnPaste.onclick = async () => {
-                        try {
-                            const clip = (await navigator.clipboard.readText()).trim();
-                            if (_editMode !== 'folder' || !_editPopoverEl.contains(inp)) return;
-                            if (clip && !/[\r\n]/.test(clip)) {
-                                inp.value = _wpNormWinFolder(clip);
-                                inp.focus();
-                                renderHistoryList();
-                            }
-                        } catch (_) {}
-                    };
-                    row.appendChild(btnPaste);
-                }
                 if (isFolder && typeof window.showDirectoryPicker === 'function') {
                     const btnPick = document.createElement('button');
                     btnPick.type = 'button';
@@ -1268,11 +1587,32 @@
                 _editPopoverEl.appendChild(headerRow);
                 _editPopoverEl.appendChild(row);
 
+                const persistRow = document.createElement('label');
+                persistRow.style.cssText = 'display:flex; align-items:center; gap:5px; margin-top:5px; font-size:10px; color:#cbd5e1; cursor:pointer; user-select:none;';
+                const persistCb = document.createElement('input');
+                persistCb.type = 'checkbox';
+                persistCb.setAttribute('data-mossad-persist-cb', '1');
+                persistCb.checked = isPersistSessionOn();
+                persistCb.style.cssText = 'accent-color:#38bdf8; cursor:pointer; margin:0;';
+                persistCb.onchange = () => {
+                    setPersistSessionOn(persistCb.checked);
+                    paintTitle();
+                    syncSessionButtons();
+                    inp.focus({ preventScroll: true });
+                };
+                const persistLbl = document.createElement('span');
+                persistLbl.textContent = 'Хранить постоянно (в этом профиле)';
+                persistRow.appendChild(persistCb);
+                persistRow.appendChild(persistLbl);
+                _editPopoverEl.appendChild(persistRow);
+
                 const listBox = document.createElement('div');
                 listBox.style.cssText = 'margin-top:6px; flex:1 1 auto; min-height:60px; overflow-y:auto; display:flex; flex-direction:column; gap:2px;';
 
                 let knownTags = isFolder ? [] : loadCachedKnownTags();
-                let visibleRows = []; // [{ val, el }]
+                let knownPersons = isFolder ? [] : loadCachedKnownPersons();
+                let routeEditorBox = null;
+                let visibleRows = []; // [{ val, kind, route, personInfo, el }]
                 let activeIdx = -1;
                 const completeFolder = (val) => {
                     inp.value = val.replace(/\\/g, '/').replace(/\/+$/, '') + '/';
@@ -1280,6 +1620,126 @@
                     inp.setSelectionRange(inp.value.length, inp.value.length);
                     activeIdx = -1;
                     renderHistoryList();
+                };
+
+                const closeRouteEditor = () => {
+                    cancelLongPressTimer();
+                    if (routeEditorBox) {
+                        routeEditorBox.remove();
+                        routeEditorBox = null;
+                    }
+                    listBox.style.display = visibleRows.length ? 'flex' : 'none';
+                    row.style.display = 'flex';
+                    headerRow.style.display = 'flex';
+                    if (inp.isConnected) inp.focus({ preventScroll: true });
+                };
+
+                const openRouteEditor = (tagName, personInfo) => {
+                    cancelLongPressTimer();
+                    if (routeEditorBox) routeEditorBox.remove();
+                    const cur = effectiveRouteForTag(tagName, personInfo);
+                    row.style.display = 'none';
+                    headerRow.style.display = 'none';
+                    listBox.style.display = 'none';
+
+                    routeEditorBox = document.createElement('div');
+                    routeEditorBox.setAttribute('data-mossad-route-editor', '1');
+                    routeEditorBox.style.cssText = 'display:flex; flex-direction:column; gap:6px; flex:1 1 auto; overflow-y:auto;';
+
+                    const reTitle = document.createElement('div');
+                    reTitle.style.cssText = 'font-weight:700; color:#fde68a; font-size:11px;';
+                    reTitle.textContent = personInfo
+                        ? `👤 Маршруты: ${tagName}${personInfo.category ? ` (${personInfo.category})` : ''}`
+                        : `📁 Маршруты тега: ${tagName}`;
+                    const reHint = document.createElement('div');
+                    reHint.style.cssText = 'color:#9ca3af; font-size:10px; line-height:1.25;';
+                    reHint.textContent = (personInfo ? 'Персонаж из реестра. ' : 'Обычный тег (не подтверждает личность). ')
+                        + 'Явный маршрут перекрывает W\\ и 14Pics_HERE для своего типа; пустое поле — обычный маршрут. Папки не создаются заранее.';
+
+                    const mkRouteField = (labelText, fieldName, val, ph) => {
+                        const wrapF = document.createElement('label');
+                        wrapF.style.cssText = 'display:flex; flex-direction:column; gap:2px; font-size:10px; color:#cbd5e1;';
+                        wrapF.textContent = labelText;
+                        const finp = document.createElement('input');
+                        finp.type = 'text';
+                        finp.autocomplete = 'off';
+                        finp.value = val || '';
+                        finp.placeholder = ph;
+                        finp.setAttribute('data-mossad-route-field', fieldName);
+                        finp.style.cssText = 'background:#1f2937; border:1px solid #374151; border-radius:4px; color:#fff; padding:4px 6px; font-size:11px;';
+                        wrapF.appendChild(finp);
+                        return { wrapF, finp };
+                    };
+                    const photoF = mkRouteField('Фото/изображения (относит. путь):', 'photo', cur.photo, 'Напр.: 1_known\\Name\\pics');
+                    const videoF = mkRouteField('Видео (относит. путь):', 'video', cur.video, 'Напр.: 1_known\\Name\\vids');
+
+                    const errEl = document.createElement('div');
+                    errEl.setAttribute('data-mossad-route-error', '1');
+                    errEl.style.cssText = 'display:none; color:#fca5a5; font-size:10px;';
+
+                    const btns = document.createElement('div');
+                    btns.style.cssText = 'display:flex; gap:4px; margin-top:2px;';
+                    const btnSave = document.createElement('button');
+                    btnSave.type = 'button';
+                    btnSave.textContent = 'Сохранить';
+                    btnSave.setAttribute('data-mossad-route-save', '1');
+                    btnSave.style.cssText = 'background:#2563eb; border:none; color:#fff; border-radius:4px; padding:4px 8px; cursor:pointer; font-weight:700; font-size:11px;';
+                    const btnClear = document.createElement('button');
+                    btnClear.type = 'button';
+                    btnClear.textContent = 'Очистить';
+                    btnClear.setAttribute('data-mossad-route-clear', '1');
+                    btnClear.style.cssText = 'background:#7f1d1d; border:none; color:#fecaca; border-radius:4px; padding:4px 8px; cursor:pointer; font-weight:700; font-size:11px;';
+                    const btnBack = document.createElement('button');
+                    btnBack.type = 'button';
+                    btnBack.textContent = 'Назад';
+                    btnBack.setAttribute('data-mossad-route-back', '1');
+                    btnBack.style.cssText = 'background:#374151; border:none; color:#e5e7eb; border-radius:4px; padding:4px 8px; cursor:pointer; font-size:11px; margin-left:auto;';
+
+                    btnSave.onclick = (ev) => {
+                        ev.stopPropagation();
+                        const res = setTagRoute(tagName, photoF.finp.value, videoF.finp.value);
+                        if (!res.ok) {
+                            errEl.textContent = `${res.error} (только относительный путь без диска, .. и <>:"|?*)`;
+                            errEl.style.display = 'block';
+                            return;
+                        }
+                        syncSessionButtons();
+                        showToast(res.route ? `📁 Маршруты сохранены: ${tagName}` : `📁 Маршруты очищены: ${tagName}`);
+                        closeRouteEditor();
+                        renderHistoryList();
+                    };
+                    btnClear.onclick = (ev) => {
+                        ev.stopPropagation();
+                        setTagRoute(tagName, '', '');
+                        syncSessionButtons();
+                        showToast(`📁 Маршруты очищены: ${tagName}`);
+                        closeRouteEditor();
+                        renderHistoryList();
+                    };
+                    btnBack.onclick = (ev) => { ev.stopPropagation(); closeRouteEditor(); };
+
+                    btns.append(btnSave, btnClear, btnBack);
+                    routeEditorBox.append(reTitle, reHint, photoF.wrapF, videoF.wrapF, errEl, btns);
+                    _editPopoverEl.appendChild(routeEditorBox);
+                    photoF.finp.focus({ preventScroll: true });
+                };
+
+                const commitTagEntry = (entry) => {
+                    const { prefix } = _wpSplitActiveTag(inp.value);
+                    inp.value = prefix + entry.val;
+                    if (entry.kind === 'person') {
+                        const applied = applyTagRoute(entry.val, entry.route);
+                        saveVal(false);
+                        if (!applied) {
+                            showToast(`🏷 Тег вкладки: ${entry.val} (маршрут не задан — удерживайте 📁)`, false, 3500);
+                        } else {
+                            const parts = [entry.route.photo ? `Фото→${entry.route.photo}` : '', entry.route.video ? `Видео→${entry.route.video}` : ''].filter(Boolean).join(', ');
+                            showToast(`👤 ${entry.val}: ${parts}`, false, 3000);
+                        }
+                        return;
+                    }
+                    // Обычная строка тега: текущую папку и активный маршрут НЕ изменяет.
+                    saveVal(false);
                 };
 
                 const highlightActive = () => {
@@ -1294,12 +1754,23 @@
                 };
 
                 const renderHistoryList = () => {
-                    const selected = visibleRows[activeIdx]?.val;
+                    const prev = visibleRows[activeIdx];
+                    const selectedKey = prev ? `${prev.kind}:${prev.val}` : '';
+                    cancelLongPressTimer();
                     listBox.innerHTML = '';
                     visibleRows = [];
                     const rawQ = isFolder ? _wpNormWinFolder(inp.value) : _wpSplitActiveTag(inp.value).query;
                     const matchAny = !!config.watchTagMatchAny;
                     const pinned = new Map(loadPinnedList(mode).map((val, idx) => [val.toLowerCase(), idx]));
+                    const personMap = new Map();
+                    if (!isFolder) {
+                        for (const p of knownPersons) {
+                            personMap.set(p.name.toLowerCase(), p);
+                            for (const al of p.aliases || []) {
+                                if (!personMap.has(al.toLowerCase())) personMap.set(al.toLowerCase(), p);
+                            }
+                        }
+                    }
                     const items = new Map();
                     for (const entry of loadGlobalList(mode)) {
                         items.set(entry.val.toLowerCase(), { ...entry, isHistory: true });
@@ -1310,6 +1781,12 @@
                         const key = name.toLowerCase();
                         if (!items.has(key)) items.set(key, { val: name, isHistory: false });
                     }
+                    if (!isFolder) {
+                        for (const p of knownPersons) {
+                            const key = p.name.toLowerCase();
+                            if (!items.has(key)) items.set(key, { val: p.name, isHistory: false });
+                        }
+                    }
                     const matches = Array.from(items.values())
                         .filter(it => _itemMatchesQuery(it.val, rawQ, matchAny, isFolder))
                         .map(it => ({ ...it, pinIndex: pinned.get(it.val.toLowerCase()) ?? Infinity }))
@@ -1319,26 +1796,52 @@
                             const recency = (Number(b.lastUsed) || 0) - (Number(a.lastUsed) || 0);
                             return recency || a.val.localeCompare(b.val, undefined, { sensitivity: 'base', numeric: true });
                         });
-                    listBox.style.display = matches.length ? 'flex' : 'none';
+                    const displayEntries = [];
+                    for (const item of matches) {
+                        const personInfo = isFolder ? null : (personMap.get(item.val.toLowerCase()) || null);
+                        if (personInfo) {
+                            displayEntries.push({
+                                ...item,
+                                kind: 'person',
+                                personInfo,
+                                route: effectiveRouteForTag(item.val, personInfo)
+                            });
+                        }
+                        displayEntries.push({
+                            ...item,
+                            kind: 'tag',
+                            personInfo: null,
+                            route: isFolder ? null : (getTagRoute(item.val) || { photo: '', video: '', source: '' })
+                        });
+                    }
+                    listBox.style.display = (!routeEditorBox && displayEntries.length) ? 'flex' : 'none';
 
                     const appendItemRow = (item) => {
+                        const isPersonRow = item.kind === 'person';
                         const r = document.createElement('div');
-                        r.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:4px; padding:3px 5px; border-radius:4px; cursor:pointer; background:rgba(255,255,255,0.03);';
+                        r.setAttribute('data-mossad-row-kind', item.kind);
+                        r.style.cssText = `display:flex; align-items:center; justify-content:space-between; gap:4px; padding:3px 5px; border-radius:4px; cursor:pointer; background:${isPersonRow ? 'rgba(245,158,11,0.08)' : 'rgba(255,255,255,0.03)'};`;
                         // Клик по подсказке или её кнопкам сохраняет фокус в поле.
                         r.onmousedown = (e) => { if (e.button === 0) e.preventDefault(); };
                         const isPinned = Number.isFinite(item.pinIndex);
-                        const rowIdx = visibleRows.length;
-                        visibleRows.push({ val: item.val, el: r });
+                        visibleRows.push({ val: item.val, kind: item.kind, route: item.route, personInfo: item.personInfo, el: r });
 
-                        if (!isFolder) r.onmouseenter = () => { activeIdx = rowIdx; highlightActive(); };
+                        // Hover never commits a suggestion. Use arrows, Tab or a click.
 
                         const lbl = document.createElement('span');
-                        const lblColor = item.isHistory ? (isPinned ? '#fde68a' : '#e5e7eb') : '#c4b5fd';
+                        const lblColor = isPersonRow ? '#fde68a' : (item.isHistory ? (isPinned ? '#fde68a' : '#e5e7eb') : '#c4b5fd');
                         lbl.style.cssText = `flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:${lblColor};`;
-                        lbl.textContent = item.val;
-                        lbl.title = item.isHistory
-                            ? `${item.val} (использований: ${item.count || 1})`
-                            : `${item.val} (ещё не использован)`;
+                        lbl.textContent = isPersonRow ? `👤 ${item.val}` : item.val;
+                        if (isPersonRow) {
+                            const routeInfo = hasRoutePaths(item.route)
+                                ? [item.route.photo ? `Фото: ${item.route.photo}` : '', item.route.video ? `Видео: ${item.route.video}` : ''].filter(Boolean).join(' | ')
+                                : 'маршрут не задан — удерживайте 📁';
+                            lbl.title = `${item.val} (персонаж${item.personInfo?.category ? ' · ' + item.personInfo.category : ''}: тег + папка · ${routeInfo})`;
+                        } else {
+                            lbl.title = item.isHistory
+                                ? `${item.val} (использований: ${item.count || 1})`
+                                : `${item.val} (ещё не использован)`;
+                        }
 
                         const actions = document.createElement('div');
                         actions.style.cssText = 'display:inline-flex; align-items:center; gap:2px; flex:none;';
@@ -1359,6 +1862,53 @@
                                 renderHistoryList();
                             };
                             actions.appendChild(addNextBtn);
+
+                            // Иконка папки маршрута (яркая = назначена, тусклая = нет; long press = редактор Фото/Видео)
+                            const routeBtn = document.createElement('button');
+                            routeBtn.type = 'button';
+                            routeBtn.setAttribute('data-mossad-route-btn', '1');
+                            const hasRt = hasRoutePaths(item.route);
+                            routeBtn.textContent = '📁';
+                            routeBtn.title = hasRt
+                                ? `${[item.route.photo ? `Фото: ${item.route.photo}` : '', item.route.video ? `Видео: ${item.route.video}` : ''].filter(Boolean).join(' | ')} (клик — применить; удержание 1,2 с — редактор)`
+                                : 'Маршрут не задан (удерживайте 1,2 с, чтобы задать пути Фото/Видео)';
+                            routeBtn.style.cssText = `background:transparent; border:none; cursor:pointer; font-size:10px; padding:0 2px; line-height:1; opacity:${hasRt ? '1' : '0.35'}; filter:${hasRt ? 'none' : 'grayscale(1)'};`;
+                            let lpTriggered = false;
+                            let lpX = 0;
+                            let lpY = 0;
+                            routeBtn.addEventListener('pointerdown', (ev) => {
+                                if (ev.button !== 0) return;
+                                ev.stopPropagation();
+                                cancelLongPressTimer();
+                                lpTriggered = false;
+                                lpX = ev.clientX || 0;
+                                lpY = ev.clientY || 0;
+                                _longPressTimer = setTimeout(() => {
+                                    _longPressTimer = null;
+                                    lpTriggered = true;
+                                    openRouteEditor(item.val, item.personInfo);
+                                }, LONG_PRESS_MS);
+                            });
+                            routeBtn.addEventListener('pointermove', (ev) => {
+                                if (!_longPressTimer) return;
+                                if (Math.hypot((ev.clientX || 0) - lpX, (ev.clientY || 0) - lpY) > LONG_PRESS_MOVE_PX) {
+                                    cancelLongPressTimer();
+                                }
+                            });
+                            routeBtn.addEventListener('pointerup', cancelLongPressTimer);
+                            routeBtn.addEventListener('pointercancel', cancelLongPressTimer);
+                            routeBtn.addEventListener('pointerleave', cancelLongPressTimer);
+                            routeBtn.onclick = (ev) => {
+                                ev.stopPropagation();
+                                cancelLongPressTimer();
+                                if (lpTriggered) { lpTriggered = false; return; }
+                                if (hasRoutePaths(item.route)) {
+                                    commitTagEntry({ val: item.val, kind: 'person', route: item.route, personInfo: item.personInfo });
+                                } else {
+                                    showToast('Удерживайте 📁 1,2 с, чтобы задать пути Фото/Видео', false, 2500);
+                                }
+                            };
+                            actions.appendChild(routeBtn);
                         }
 
                         // Кнопка закрепления (слева от крестика)
@@ -1395,19 +1945,16 @@
                             if (isFolder) {
                                 completeFolder(item.val);
                                 return;
-                            } else {
-                                const { prefix } = _wpSplitActiveTag(inp.value);
-                                inp.value = prefix + item.val;
                             }
-                            saveVal();
+                            commitTagEntry({ val: item.val, kind: item.kind, route: item.route, personInfo: item.personInfo });
                         };
                         r.appendChild(lbl);
                         r.appendChild(actions);
                         listBox.appendChild(r);
                     };
 
-                    matches.forEach(appendItemRow);
-                    activeIdx = visibleRows.findIndex(entry => entry.val === selected);
+                    displayEntries.forEach(appendItemRow);
+                    activeIdx = selectedKey ? visibleRows.findIndex(entry => `${entry.kind}:${entry.val}` === selectedKey) : -1;
                     highlightActive();
                 };
 
@@ -1432,7 +1979,7 @@
                 inp.addEventListener('compositionend', renderHistoryList);
                 _editPopoverEl._mossadInputKey = (ke) => {
                     ke.stopPropagation();
-                    if (ke.isComposing) return;
+                    if (ke.isComposing || routeEditorBox) return;
                     if (ke.key === 'ArrowDown') {
                         if (!visibleRows.length) return;
                         ke.preventDefault();
@@ -1466,12 +2013,11 @@
                             if (isFolder) {
                                 completeFolder(visibleRows[activeIdx].val);
                                 return;
-                            } else {
-                                const { prefix } = _wpSplitActiveTag(inp.value);
-                                inp.value = prefix + visibleRows[activeIdx].val;
                             }
+                            commitTagEntry(visibleRows[activeIdx]);
+                            return;
                         }
-                        saveVal(true);
+                        saveVal(false);
                     }
                 };
 
@@ -1480,17 +2026,25 @@
 
                 // Подключаем ресайз за любой край/угол + кнопки S (сайт) и A (все сайты) из win.js
                 if (typeof mossadWinAttach === 'function') {
-                    mossadWinAttach(_editPopoverEl, isFolder ? 'watchpop_folder' : 'watchpop_tag', { resize: true, move: false });
+                    mossadWinAttach(_editPopoverEl, isFolder ? 'watchpop_folder' : 'watchpop_tag', { handle: headerRow, resize: true, move: true });
                 }
 
                 _editPopoverEl.style.display = 'flex';
                 inp.focus({ preventScroll: true });
                 inp.select();
+                window.requestAnimationFrame?.(() => {
+                    if (_editMode === mode && inp.isConnected && document.activeElement !== inp &&
+                        (document.activeElement === document.body || document.activeElement === viewer ||
+                         document.activeElement === _folderBtn || document.activeElement === _tagBtn)) {
+                        inp.focus({ preventScroll: true });
+                    }
+                });
 
                 if (!isFolder) {
-                    fetchKnownTagsFromBridge((tags) => {
+                    fetchKnownTagsFromBridge((tags, persons) => {
                         if (_editMode !== 'tag' || !_editPopoverEl.contains(inp)) return;
                         knownTags = tags;
+                        if (Array.isArray(persons)) knownPersons = persons;
                         renderHistoryList();
                     });
                 }
@@ -1532,6 +2086,8 @@
             _pillEl.appendChild(_folderBtn);
             _pillEl.appendChild(_photoRouteBtn);
             _pillEl.appendChild(_tagBtn);
+            _pillEl.appendChild(_starBtn);
+            _pillEl.appendChild(_starBarEl);
             _pillEl.appendChild(_infoCardEl);
             _pillEl.appendChild(_deepCardEl);
             _pillEl.appendChild(_editPopoverEl);
@@ -1545,6 +2101,7 @@
                     window.checkMossadPillsWrapVisibility();
                 }
                 syncPollTimer();
+                syncStarBar();
                 if (enabled) evaluateWatchState(true);
             };
             applyCheckHistoryVisibility();
@@ -1556,12 +2113,14 @@
             window.addEventListener('mossad:hf-iframe-media', () => evaluateWatchState(false));
             window.addEventListener('mossad:pills-visibility-changed', (ev) => {
                 syncPollTimer();
+                syncStarBar();
                 if (ev?.detail?.hidden) closeEditPopover();
                 else evaluateWatchState(true);
             });
             window.addEventListener('mossad:check-history-changed', applyCheckHistoryVisibility);
             window.addEventListener('mossad:script-paused-changed', (ev) => {
                 syncPollTimer();
+                syncStarBar();
                 if (ev?.detail?.paused) closeEditPopover();
                 else evaluateWatchState(true);
             });

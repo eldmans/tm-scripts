@@ -1,4 +1,10 @@
     function findMediaForDownload() {
+        if (rootDomain === 'tiktok.com') {
+            const video = getActiveVideo();
+            const src = video?.currentSrc || video?.src || video?.querySelector('source[src]')?.src;
+            return src && /^https?:\/\//i.test(src) ? { urls: [src], type: 'video' } : null;
+        }
+
         // v1.4.18: Делегирование активному платформенному движку через MossadEngineRegistry
         if (typeof MossadEngineRegistry !== 'undefined') {
             const active = MossadEngineRegistry.getActiveEngine();
@@ -194,7 +200,10 @@
 
     let _activeDuplicateRecord = null;
 
-    function triggerDownload(bypassDuplicateCheck = false, duplicateRecord = null, onDoneCallback = null, presetMedia = null) {
+    function triggerDownload(bypassDuplicateCheck = false, duplicateRecord = null, onDoneCallback = null, presetMedia = null, starPrefix = null) {
+        const effStarPrefix = (starPrefix !== null) ? String(starPrefix) : String(window._mossadNextStarPrefix || '');
+        if (starPrefix === null) window._mossadNextStarPrefix = '';
+        const keyAction = showToast.keyAction;
         if (typeof window.mossadShowPillsIfHidden === 'function') {
             window.mossadShowPillsIfHidden();
         }
@@ -208,12 +217,12 @@
             pinterestResolveMedia().then(m => {
                 if (location.href !== pinUrlAtStart) return; // ушли на другой пин, пока ждали
                 if (!m || m.error || !m.urls || !m.urls.length) {
-                    showToast(m && m.error === 'video-not-found' ? '❌ Видео не найдено' : '❌ Медиа не найдено', true);
+                    showToast(m && m.error === 'video-not-found' ? '❌ Видео не найдено' : '❌ Медиа не найдено', true, 3500, keyAction);
                     if (onDoneCallback) onDoneCallback(); // слайдшоу не ждёт 8 с
                     return;
                 }
-                triggerDownload(bypassDuplicateCheck, duplicateRecord, onDoneCallback, m);
-            }).catch(e => { console.error('[MOSSAD] Pinterest download resolve error:', e); showToast('❌ Медиа не найдено', true); if (onDoneCallback) onDoneCallback(); });
+                triggerDownload(bypassDuplicateCheck, duplicateRecord, onDoneCallback, m, effStarPrefix);
+            }).catch(e => { console.error('[MOSSAD] Pinterest download resolve error:', e); showToast('❌ Медиа не найдено', true, 3500, keyAction); if (onDoneCallback) onDoneCallback(); });
             return;
         }
         const pendingConfirm = (typeof getPendingDuplicateInfo === 'function') ? getPendingDuplicateInfo() : null;
@@ -226,7 +235,7 @@
         }
 
         if (rootDomain === 'grok.com') {
-            if (triggerGrokDownload(bypassDuplicateCheck, duplicateRecord || _activeDuplicateRecord, onDoneCallback)) return;
+            if (triggerGrokDownload(bypassDuplicateCheck, duplicateRecord || _activeDuplicateRecord, onDoneCallback, effStarPrefix)) return;
         }
 
         const media = presetMedia || findMediaForDownload();
@@ -234,14 +243,14 @@
             if (window.top === window.self && hostname.includes('huggingface.co') && window.MOSSAD_ENGINES?.huggingface?.delegateDownloadToIframe?.(bypassDuplicateCheck, duplicateRecord)) {
                 return;
             }
-            showToast('❌ Медиа не найдено', true);
+            showToast('❌ Медиа не найдено', true, 3500, keyAction);
             return;
         }
 
         // v1.4.36: Запрос/автоопределение аккаунта контейнера перед первым скачиванием (все сайты)
         if (config && config.askAccountIfMissing && typeof mossadEnsureAccountForDownload === 'function' && !mossadGetAccount() && !mossadIsAccountSkipped()) {
             mossadEnsureAccountForDownload().then(ok => {
-                if (ok) triggerDownload(bypassDuplicateCheck, duplicateRecord, onDoneCallback, media);
+                if (ok) triggerDownload(bypassDuplicateCheck, duplicateRecord, onDoneCallback, media, effStarPrefix);
                 else if (onDoneCallback) onDoneCallback();
             });
             return;
@@ -264,13 +273,13 @@
                     type: media.type || 'image'
                 };
                 if (typeof showDuplicateDownloadNotice === 'function') {
-                    showDuplicateDownloadNotice(hfDupRec, () => triggerDownload(true, null, onDoneCallback, media), canonicalPostUrl, primaryUrl);
+                    showDuplicateDownloadNotice(hfDupRec, () => triggerDownload(true, null, onDoneCallback, media, effStarPrefix), canonicalPostUrl, primaryUrl);
                 } else {
                     showToast('⚠️ Этот результат уже скачан в этой вкладке', true, 3000);
                 }
                 return;
             }
-            triggerDownload(true, null, onDoneCallback, media);
+            triggerDownload(true, null, onDoneCallback, media, effStarPrefix);
             return;
         }
 
@@ -280,7 +289,7 @@
                 if (record && record.deletedOnDisk) {
                     showToast(`🗑 Скачивался (${record.date || 'ранее'}), но удалён с диска — качаю заново`, false, 3500);
                     _activeDuplicateRecord = null;
-                    triggerDownload(true, null, onDoneCallback, presetMedia);
+                    triggerDownload(true, null, onDoneCallback, presetMedia, effStarPrefix);
                 } else if (record) {
                     _activeDuplicateRecord = record;
                     // v1.4.22: НЕ перелистывать слайд сразу при дубликате! Даем 6 секунд на повторное скачивание
@@ -292,10 +301,10 @@
                             }
                         }
                     };
-                    showDuplicateDownloadNotice(record, () => triggerDownload(true, record, null, presetMedia), canonicalPostUrl, primaryUrl, onTimeout);
+                    showDuplicateDownloadNotice(record, () => triggerDownload(true, record, null, presetMedia, effStarPrefix), canonicalPostUrl, primaryUrl, onTimeout);
                 } else {
                     _activeDuplicateRecord = null;
-                    triggerDownload(true, null, onDoneCallback, presetMedia);
+                    triggerDownload(true, null, onDoneCallback, presetMedia, effStarPrefix);
                 }
             });
             return;
@@ -317,7 +326,7 @@
             if (typeof showDuplicateDownloadNotice === 'function') {
                 showDuplicateDownloadNotice(rec, () => {
                     _lastDownloadTime = 0;
-                    triggerDownload(true, rec, onDoneCallback, presetMedia);
+                    triggerDownload(true, rec, onDoneCallback, presetMedia, effStarPrefix);
                 }, canonicalPostUrl, primaryUrl);
             } else {
                 showToast(`⚠️ Только что скачано (${Math.max(1, Math.round((now - _lastDownloadTime) / 1000))} с назад)`, false, 2500);
@@ -342,6 +351,7 @@
         // v1.3.53: данные для имени — общий mossadFilenameContext (его же использует окно «?»)
         const fctx = mossadFilenameContext(media);
         const downloadDetails = mossadDownloadDetails(media, fctx);
+        downloadDetails.starPrefix = effStarPrefix;
         const postId = fctx.postId;
         const convId = fctx.convId;
         const shortId = postId.replace(/^grok-video-/, '').slice(0, 8);

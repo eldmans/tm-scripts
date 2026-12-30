@@ -30,7 +30,7 @@
         return oldSep && oldSep !== sep ? tag.split(oldSep).join(sep) : tag;
     }
 
-    function _buildDownloadTargetParts(filename, mediaType, mimeType = '') {
+    function _buildDownloadTargetParts(filename, mediaType, mimeType = '', starPrefix = '') {
         let name = String(filename || 'file');
         const sessTag = mossadRenderSessionTag(mossadSessionTagWithCurrentSeparator());
         let hasTag = false;
@@ -50,15 +50,34 @@
                 name = `${cleanTag}${tagSep}${cleanName}`;
             }
         }
+        const sp = String(starPrefix || '').trim();
+        if (sp) {
+            const starSep = mossadTplSep();
+            const escStarSep = starSep.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const cleanNameForStar = starSep ? name.replace(new RegExp(`^(?:${escStarSep})+`), '') : name;
+            name = `${sp}${starSep}${cleanNameForStar}`;
+        }
         const sessSub = (typeof window._mossadSessionSubfolder === 'string') ? window._mossadSessionSubfolder.trim() : '';
         const isPhoto = mediaType && mediaType !== 'photo' && mediaType !== 'image' ? false
             : mimeType && mimeType !== 'application/octet-stream' ? mimeType.startsWith('image/')
             : !!mediaType || /\.(?:jpe?g|png|gif|webp|avif|bmp|heic|tiff?)$/i.test(name);
         const usualSubfolder = sessSub || (typeof mossadGetSiteSubfolder === 'function' ? mossadGetSiteSubfolder() : '') || (config && config.subfolder) || '';
-        const subfolder = window._mossadSessionW
-            ? (sessSub || hasTag ? ['W', sessSub].filter(Boolean).join('/') : '')
+        const tagRoutes = (window._mossadSessionTagRoutes && typeof window._mossadSessionTagRoutes === 'object')
+            ? window._mossadSessionTagRoutes : null;
+        const rawTagRoute = tagRoutes ? String((isPhoto ? tagRoutes.photo : tagRoutes.video) || '').trim() : '';
+        const safeTagRoute = (rawTagRoute && !rawTagRoute.includes(':') && !/^[\\/]/.test(rawTagRoute) && !/[<>:"|?*\x00-\x1f]/.test(rawTagRoute))
+            ? rawTagRoute.replace(/\\/g, '/').split('/').filter(Boolean) : null;
+        const explicitTagRoute = (safeTagRoute && safeTagRoute.length && !safeTagRoute.includes('..'))
+            ? safeTagRoute.join('/') : '';
+        // A missing session flag means the default route, including after reload.
+        const folder = sessSub.replace(/^W(?:[\\/]+|$)/i, '');
+        const picsFolder = sessSub.replace(/^14Pics_HERE(?:[\\/]+|$)/i, '');
+        const subfolder = explicitTagRoute
+            ? explicitTagRoute
+            : window._mossadSessionW !== false
+            ? (sessSub || hasTag ? ['W', folder].filter(Boolean).join('/') : '')
             : config.watchPhotoRoute === true && isPhoto
-            ? ['14Pics_HERE', sessSub].filter(Boolean).join('/') : usualSubfolder;
+            ? ['14Pics_HERE', picsFolder].filter(Boolean).join('/') : usualSubfolder;
         const cleanSub = subfolder ? subfolder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : '';
         return {
             file: name,
@@ -147,7 +166,7 @@
         // 1. Предпочитаем GM_download (без CORS-проблем, скачивает напрямую в Загрузки)
         if (typeof GM_download === 'function') {
             try {
-                const parts = _buildDownloadTargetParts(filename, details.type);
+                const parts = _buildDownloadTargetParts(filename, details.type, '', details.starPrefix || '');
                 showToast(`⏳ Скачивание: ${parts.full}...`);
                 GM_download({
                     url: url,
@@ -207,7 +226,7 @@
                     if (res.status === 200 && res.response) {
                         const rawBlob = res.response;
                         const finalBlob = await _maybeInjectDownloadMetadata(rawBlob, postUrl, details);
-                        saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob, details.type);
+                        saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob, details.type, details.starPrefix || '');
                         if (onSuccess) { try { onSuccess(); } catch (e) {} }
                     } else {
                         if (onErrorCallback) onErrorCallback();
@@ -235,14 +254,14 @@
             return res.blob();
         }).then(async (rawBlob) => {
             const finalBlob = await _maybeInjectDownloadMetadata(rawBlob, postUrl, details);
-            saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob, details.type);
+            saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob, details.type, details.starPrefix || '');
             if (onSuccess) { try { onSuccess(); } catch (e) {} }
         })
         .catch(err => {
             console.warn('[MOSSAD] fetch blob failed, using <a> download:', err);
             const a = document.createElement('a');
             a.href = url;
-            const parts = _buildDownloadTargetParts(filename, details.type);
+            const parts = _buildDownloadTargetParts(filename, details.type, '', details.starPrefix || '');
             a.download = parts.file;
             a.target = '_self';
             document.body.appendChild(a);
@@ -253,9 +272,9 @@
         });
     }
 
-    function saveBlobToDisk(blob, filename, directUrl = null, postUrl = null, rawBlobForHash = null, mediaType = null) {
+    function saveBlobToDisk(blob, filename, directUrl = null, postUrl = null, rawBlobForHash = null, mediaType = null, starPrefix = '') {
         const activeDom = (typeof canonicalDomain !== 'undefined' ? canonicalDomain : rootDomain);
-        const parts = _buildDownloadTargetParts(filename, mediaType, blob.type);
+        const parts = _buildDownloadTargetParts(filename, mediaType, blob.type, starPrefix);
         const recordDownload = (savedPath) => {
             if (typeof computeSHA256 !== 'function' || typeof saveFileToHistory !== 'function') return;
             // Унификация Fast-Hash среза до 64 КБ (65536 байт).

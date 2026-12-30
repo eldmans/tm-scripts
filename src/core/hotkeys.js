@@ -201,38 +201,82 @@
     /**
      * v1.4.13: Универсальный Большой режим плеера / Large Mode (T или L по умолчанию)
      * Поддерживает: xHamster (Large mode), xVideos / xv-ru (Double size), Faphouse,
-     * а также автопоиск кнопки в тулбаре плеера и универсальный CSS-режим.
+     * а также поиск штатной кнопки в панели плеера.
      */
+    function mossadCheckPrefs() {
+        const key = 'mossad_key_checks_v1:' + rootDomain;
+        try {
+            return JSON.parse(typeof GM_getValue === 'function' ? GM_getValue(key, '{}') : localStorage.getItem(key)) || {};
+        } catch (_) { return {}; }
+    }
+    function mossadCheckSet(patch) {
+        const key = 'mossad_key_checks_v1:' + rootDomain;
+        const value = JSON.stringify({...mossadCheckPrefs(), ...patch});
+        if (typeof GM_setValue === 'function') GM_setValue(key, value);
+        else localStorage.setItem(key, value);
+    }
+    function mossadCheckFailure(action, message) {
+        const hk = config.hk?.[action];
+        const prefs = mossadCheckPrefs();
+        if (!hk?.key || prefs.off || prefs.done?.[action]) return;
+        const label = action === 'xvDoubleSize' && hk.key.toLowerCase() === 't' ? 'T / L' : formatHotkey(hk);
+        const yes = window.confirm(String(message) + '\n\n' + rootDomain + ' · ' + label +
+            '\nОтключить эту команду на этом сайте?\nОК — отключить. Отмена — оставить и больше не проверять эту команду здесь.');
+        mossadCheckSet({done: {...prefs.done, [action]: true}});
+        if (yes) {
+            mossadHkSetSite(action, true);
+            config.hk[action] = normalizeHotkeyBinding(null);
+            mossadHkPersist();
+            if (action === 'xvDoubleSize') mossadCheckSet({large:false});
+            showToast('Клавиша отключена для ' + rootDomain);
+        }
+    }
+    function mossadCheckedAction(action, run) {
+        const previous = showToast.keyAction;
+        showToast.keyAction = action;
+        try {
+            const result = run();
+            if (result?.catch) result.catch(err => mossadCheckFailure(action, err.message || err));
+            return result;
+        } catch (err) {
+            mossadCheckFailure(action, err.message || err);
+        } finally { showToast.keyAction = previous; }
+    }
+    function mossadTryLarge() {
+        const action = 'xvDoubleSize';
+        const video = (typeof getActiveVideo === 'function' && getActiveVideo()) || document.querySelector('video');
+        const signature = () => {
+            const rect = video?.getBoundingClientRect();
+            const wide = document.querySelector('.player-enlarged,.page-container--wide,[data-theater="true"],[aria-pressed="true"][title*="theater" i]');
+            return [Math.round(rect?.width || 0), Math.round(rect?.height || 0), !!wide].join(':');
+        };
+        const before = signature();
+        const fail = text => { showToast(text,true,3500,null); mossadCheckFailure(action,text); };
+        try {
+            if (!mossadToggleLargePlayer()) return fail('Кнопка большого режима не найдена');
+        } catch (err) { return fail(String(err)); }
+        const prefs = mossadCheckPrefs();
+        if (prefs.off || prefs.done?.[action]) return;
+        clearTimeout(mossadTryLarge.timer);
+        const url = location.href;
+        mossadTryLarge.timer = setTimeout(() => {
+            if (url !== location.href || (video && !video.isConnected)) return;
+            if (signature() === before) return fail('Размер плеера после нажатия не изменился');
+            const latest = mossadCheckPrefs();
+            mossadCheckSet({done:{...latest.done,[action]:true}});
+        },800);
+    }
+
+    function mossadLargeEnabled() {
+        const flags = mossadCheckPrefs();
+        if (typeof flags.large === 'boolean') return flags.large;
+        return /^(?:xv-ru\.com|xvideos\d*\.com|xnxx\d*\.com|(?:xhamster\d*|xh\d*)\.(?:com|desi|one|red|tube|gold)|faphouse\.com)$/.test(rootDomain);
+    }
+
     function mossadToggleLargePlayer() {
         let handled = false;
-
-        // 0. Активный движок из реестра
-        if (typeof MossadEngineRegistry !== 'undefined') {
-            const active = MossadEngineRegistry.getActiveEngine();
-            if (active && typeof active.toggleLargeMode === 'function') {
-                handled = active.toggleLargeMode();
-                if (handled) return handled;
-            }
-        }
-
-        // 1. XVideos / XV-RU / XNXX
-        if (window.MOSSAD_ENGINES?.xvideos?.isSupported()) {
-            handled = window.MOSSAD_ENGINES.xvideos.toggleDoubleSize();
-            if (handled) return handled;
-        }
-
-        // 2. xHamster (хомяки)
-        if (window.MOSSAD_ENGINES?.xhamster?.isSupported()) {
-            handled = window.MOSSAD_ENGINES.xhamster.toggleLargeMode();
-            if (handled) return handled;
-        }
-
-        // 3. Faphouse
-        if (window.MOSSAD_ENGINES?.faphouse?.isSupported() && typeof window.MOSSAD_ENGINES.faphouse.toggleLargeMode === 'function') {
-            handled = window.MOSSAD_ENGINES.faphouse.toggleLargeMode();
-            if (handled) return handled;
-        }
-
+        const engine = typeof MossadEngineRegistry !== 'undefined' && MossadEngineRegistry.getActiveEngine();
+        if (engine?.toggleLargeMode?.()) return true;
         // 4. Поиск кнопки в плеере на любом сайте
         const v = (typeof getActiveVideo === 'function' ? getActiveVideo() : null) || document.querySelector('video');
         const container = v ? (v.closest('.video-player, .player-container, .player_wrap, .player, #player, .player-wrap, [data-player]') || v.parentElement) : document;
@@ -246,48 +290,6 @@
                 break;
             }
         }
-
-        // 5. Универсальный CSS-фоллбэк
-        if (!handled && v) {
-            const pCont = v.closest('.video-player, .player-container, .player_wrap, .player, #player, .player-wrap, .video-container') || v.parentElement;
-            if (pCont) {
-                pCont.classList.toggle('mossad-large-player-active');
-                if (!document.getElementById('mossad-large-player-style')) {
-                    const st = document.createElement('style');
-                    st.id = 'mossad-large-player-style';
-                    st.textContent = `
-                        .mossad-large-player-active {
-                            width: 100vw !important;
-                            max-width: 100vw !important;
-                            margin-left: calc(-50vw + 50%) !important;
-                            height: min(85vh, 56.25vw) !important;
-                            z-index: 9999 !important;
-                            position: relative !important;
-                            transition: all 0.3s ease !important;
-                        }
-                        .mossad-large-player-active video {
-                            width: 100% !important;
-                            height: 100% !important;
-                            object-fit: contain !important;
-                        }
-                    `;
-                    document.head.appendChild(st);
-                }
-                const isLg = pCont.classList.contains('mossad-large-player-active');
-                if (isLg) {
-                    try { pCont.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
-                }
-                handled = true;
-                setTimeout(() => {
-                    showToast(isLg ? '🔲 Большой режим (Large Mode)' : '▫️ Обычный размер плеера');
-                }, 50);
-                return handled;
-            }
-        }
-
-        setTimeout(() => {
-            showToast(handled ? '🔲 Большой режим (Large Mode)' : '⚠️ Кнопка «Большой режим» (Large Mode) не найдена', !handled);
-        }, 60);
 
         return handled;
     }
@@ -339,13 +341,13 @@
     }
 
     function mossadLargePlayerMatch(e) {
-        const hk = config.hk && (config.hk.largePlayer || config.hk.xvDoubleSize);
-        if (hk && hk.key) {
-            if (hotkeyMatches(e, hk)) return true;
-            if (!hk.ctrl && !hk.alt && !hk.shift && e.shiftKey && hotkeyMatches(e, Object.assign({}, hk, { shift: true }))) return true;
-        }
-        // Если хоткей дефолтный (key: 't' или не настроен) — поддерживаем и T, и L (Large Mode, буква L)
-        const isDefaultHk = !hk || !hk.key || (hk.key.toLowerCase() === 't' && !hk.ctrl && !hk.alt);
+        if (!mossadLargeEnabled()) return false;
+        const hk = config.hk?.xvDoubleSize;
+        if (!hk?.key) return false;
+        if (hotkeyMatches(e, hk)) return true;
+        if (!hk.ctrl && !hk.alt && !hk.shift && e.shiftKey && hotkeyMatches(e, Object.assign({}, hk, { shift: true }))) return true;
+        // Если хоткей дефолтный (key: 't') — поддерживаем и T, и L (Large Mode, буква L)
+        const isDefaultHk = hk.key.toLowerCase() === 't' && !hk.ctrl && !hk.alt && !hk.shift && !hk.meta;
         if (isDefaultHk && !e.ctrlKey && !e.altKey && !e.metaKey) {
             if (e.code === 'KeyT' || e.code === 'KeyL' ||
                 e.key === 't' || e.key === 'T' || e.key === 'е' || e.key === 'Е' ||
@@ -570,6 +572,49 @@
         }
         return false;
     }
+    function mossadTogglePageMute() {
+        const activeVideo = (typeof getActiveVideo === 'function') ? getActiveVideo() : null;
+        const rgBtn = rootDomain.includes('redgifs.com') ? document.querySelector('button.SoundButton') : null;
+        const allMedia = Array.from(document.querySelectorAll('video, audio'));
+        if (!activeVideo && allMedia.length === 0 && !rgBtn) {
+            mossadCheckedAction('sound', () => showToast('Видео не найдено', true));
+            return false;
+        }
+        const hasUnmuted = allMedia.some(el => !el.muted);
+        const wantMuted = activeVideo ? !activeVideo.muted : hasUnmuted;
+        const toastFn = (typeof showSoundToast === 'function') ? showSoundToast : showToast;
+
+        if (rgBtn) {
+            rgBtn.click();
+        }
+        if (wantMuted) {
+            if (activeVideo) activeVideo.muted = true;
+            for (const el of allMedia) {
+                if (el === activeVideo) continue;
+                if (!el.muted) {
+                    el._mossadMutedByScrollLock = true;
+                    el.muted = true;
+                }
+            }
+        } else {
+            if (activeVideo) {
+                activeVideo.muted = false;
+                if (activeVideo.volume === 0) { try { activeVideo.volume = 1; } catch (_) {} }
+            }
+            for (const el of allMedia) {
+                if (el === activeVideo) continue;
+                if (el._mossadMutedByScrollLock || (!activeVideo && allMedia.length === 1)) {
+                    el._mossadMutedByScrollLock = false;
+                    el.muted = false;
+                    if (el.volume === 0) { try { el.volume = 1; } catch (_) {} }
+                }
+            }
+        }
+        const finalMuted = activeVideo ? !!activeVideo.muted : wantMuted;
+        toastFn(finalMuted ? '🔇 Звук выключен' : '🔊 Звук включен');
+        return true;
+    }
+
     /** v1.3.72: хоткей из списка «работают даже в поле промпта» (config.promptHotkeys, через запятую). */
     function mossadPromptHotkeyPass(e) {
         if (!config.promptHotkeysOn || !config.hk) return false;
@@ -600,6 +645,11 @@
             return true;
         }
         if (!window._mossadPaused) {
+            if (!editor && !isEditableElement(document.activeElement) && window.mossadHandleStarModeKey?.(e)) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                return true;
+            }
             const cycle = config.hk?.watchTagCycle;
             if (window.mossadHandleWatchEditorKey?.(e, cycle && hotkeyMatches(e, cycle))) {
                 e.preventDefault();
@@ -773,7 +823,8 @@
             return;
         }
 
-        if (isEditing && !/^F\d+$/.test(e.key) && !(e.ctrlKey || e.altKey || e.metaKey) && !mossadPromptHotkeyPass(e)) return;
+        const isScrollLockSound = (e.key === 'ScrollLock' || e.code === 'ScrollLock') && !!(config.hk?.sound && hotkeyMatches(e, config.hk.sound));
+        if (isEditing && !isScrollLockSound && !/^F\d+$/.test(e.key) && !(e.ctrlKey || e.altKey || e.metaKey) && !mossadPromptHotkeyPass(e)) return;
 
         // v1.3.47: хоткеи слайдшоу (стоп, перемотка, дубль+слайд) без слайдшоу — не наши: отдаём сайту
         const ssKey = mossadMatchSlideshowHotkey(e);
@@ -870,13 +921,13 @@
                 if (!canGrokDl) return;
             }
             e.preventDefault();
-            triggerDownload();
+            mossadCheckedAction('download', triggerDownload);
         }
 
         if (hotkeyMatches(e, config.hk.upscale)) {
             if (rootDomain === 'grok.com' && isGrokPostPage()) {
                 e.preventDefault();
-                runGrokUpscale();
+                mossadCheckedAction('upscale', runGrokUpscale);
             }
         }
         
@@ -885,7 +936,7 @@
             // сайтах клавиша остаётся сайту (runSmartDelete там ничего не делает — ANTI_PATTERNS §26, §29)
             if (rootDomain === 'grok.com' && isGrokPostPage()) {
                 e.preventDefault();
-                runSmartDelete();
+                mossadCheckedAction('deleteVid', runSmartDelete);
             }
         }
 
@@ -896,14 +947,7 @@
             } else if (rootDomain.includes('pinterest.')) {
                 pinterestToggleSound(); // v1.3.62: видео оверлея/полного экрана, кнопка плеера, тост и в полном экране
             } else {
-                const video = getActiveVideo();
-                if (video) video.muted = !video.muted;
-                // Специфично для RedGifs
-                if (rootDomain.includes('redgifs.com')) {
-                    const btn = document.querySelector('button.SoundButton');
-                    if (btn) btn.click();
-                }
-                showToast(video && video.muted ? '🔇 Звук выключен' : '🔊 Звук включен');
+                mossadTogglePageMute();
             }
         }
 
@@ -911,21 +955,21 @@
         if (rootDomain.includes('pinterest.') && config.hk.pinFullScale && config.hk.pinFullScale.key && hotkeyMatches(e, config.hk.pinFullScale)) {
             e.preventDefault();
             const fsBtn = pinterestFindFullScaleButton();
-            if (fsBtn) clickElementFull(fsBtn); else showToast('⚠️ Кнопка «Показать в полном масштабе» не найдена', true);
+            if (fsBtn) clickElementFull(fsBtn); else mossadCheckedAction('pinFullScale', () => showToast('⚠️ Кнопка «Показать в полном масштабе» не найдена', true));
             return;
         }
 
         // v1.4.13: 🔲 Большой режим плеера / Large Mode (T или L по умолчанию — xHamster, XVideos, Faphouse и др.)
         if (mossadLargePlayerMatch(e)) {
             e.preventDefault();
-            mossadToggleLargePlayer();
+            if (!e.repeat) mossadTryLarge();
             return;
         }
 
         // v1.3.79: ⛶ Развернуть / полный экран (F по умолчанию; Shift не важен) — все сайты
         if (mossadExpandHotkeyMatch(e)) {
             e.preventDefault();
-            mossadToggleExpand();
+            mossadCheckedAction('expand', mossadToggleExpand);
             return;
         }
 
@@ -934,17 +978,17 @@
             const video = getActiveVideo();
             if (video) {
                 // v1.3.43: пауза пользователя — сторож «замёрзшего» видео её не снимает
-                if (video.paused) { video._mossadUserPaused = false; video.play(); }
+                if (video.paused) { video._mossadUserPaused = false; mossadCheckedAction('playPause', () => video.play()); }
                 else { video._mossadUserPaused = true; video.pause(); }
                 showToast(video.paused ? '▶ Проигрывание' : '⏸ Пауза');
-            }
+            } else mossadCheckedAction('playPause', () => showToast('Видео не найдено', true));
         }
 
         // v1.4.12: «📺 Play in Window» — открыть видео в отдельной вкладке
         if (config.hk.playInWindow && config.hk.playInWindow.key && hotkeyMatches(e, config.hk.playInWindow)) {
             e.preventDefault();
             e.stopImmediatePropagation();
-            mossadPlayInWindow();
+            mossadCheckedAction('playInWindow', mossadPlayInWindow);
             return;
         }
 
@@ -952,7 +996,7 @@
         if (config.hk.stickyPlayer && hotkeyMatches(e, config.hk.stickyPlayer)) {
             e.preventDefault();
             e.stopImmediatePropagation();
-            mossadToggleStickyPlayer();
+            mossadCheckedAction('stickyPlayer', mossadToggleStickyPlayer);
             return;
         }
 

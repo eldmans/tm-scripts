@@ -113,8 +113,10 @@
         };
     }
 
-    function triggerGrokDownload(bypassDuplicateCheck = false, duplicateRecord = null, onDoneCallback = null) {
+    function triggerGrokDownload(bypassDuplicateCheck = false, duplicateRecord = null, onDoneCallback = null, starPrefix = null) {
         if (rootDomain !== 'grok.com') return false;
+        const effStarPrefix = (starPrefix !== null) ? String(starPrefix) : String(window._mossadNextStarPrefix || '');
+        if (starPrefix === null) window._mossadNextStarPrefix = '';
         const onPost = isGrokPostPage();
         const onLib = (typeof isGrokLibraryPage === 'function' && isGrokLibraryPage());
         const isNewMode = (typeof grokEffectiveUiMode === 'function' && grokEffectiveUiMode() === 'new');
@@ -135,7 +137,7 @@
         // v1.4.36: Запрос/автоопределение аккаунта контейнера перед первым скачиванием
         if (config && config.askAccountIfMissing && typeof mossadEnsureAccountForDownload === 'function' && !mossadGetAccount() && !mossadIsAccountSkipped()) {
             mossadEnsureAccountForDownload().then(ok => {
-                if (ok) triggerGrokDownload(bypassDuplicateCheck, duplicateRecord, onDoneCallback);
+                if (ok) triggerGrokDownload(bypassDuplicateCheck, duplicateRecord, onDoneCallback, effStarPrefix);
                 else if (onDoneCallback) onDoneCallback();
             });
             return true;
@@ -159,7 +161,7 @@
             checkFileInHistory(null, lockedMediaUrl, currentPostUrl, currentMediaType).then(record => {
                 if (record && record.deletedOnDisk) {
                     showToast(`🗑 Скачивался (${record.date || 'ранее'}), но удалён с диска — качаю заново`, false, 3500);
-                    triggerGrokDownload(true, null, onDoneCallback);
+                    triggerGrokDownload(true, null, onDoneCallback, effStarPrefix);
                 } else if (record) {
                     // v1.4.22: НЕ срывать слайд сразу при обнаружении дубликата!
                     // Даем пользователю 6 секунд на решение. Если не скачал — перелистываем только по таймауту.
@@ -171,9 +173,9 @@
                             }
                         }
                     };
-                    showDuplicateDownloadNotice(record, () => triggerGrokDownload(true, record, onDoneCallback), currentPostUrl, lockedMediaUrl, onTimeout);
+                    showDuplicateDownloadNotice(record, () => triggerGrokDownload(true, record, onDoneCallback, effStarPrefix), currentPostUrl, lockedMediaUrl, onTimeout);
                 } else {
-                    triggerGrokDownload(true, null, onDoneCallback);
+                    triggerGrokDownload(true, null, onDoneCallback, effStarPrefix);
                 }
             });
             return true;
@@ -245,17 +247,17 @@
             const handleBlobResponse = async (rawBlob) => {
                 try {
                     if (typeof config !== 'undefined' && config && config.embedMetadataEnabled === false) {
-                        saveBlobToDisk(rawBlob, grokFilename, media.url, currentPostUrl, rawBlob, media.type);
+                        saveBlobToDisk(rawBlob, grokFilename, media.url, currentPostUrl, rawBlob, media.type, effStarPrefix);
                         onDownloadFinalized();
                         return;
                     }
                     showToast('⏳ Запись метаданных...');
                     const enrichedBlob = await injectGrokMetadataToBlob(rawBlob, prompt, currentPostUrl, model, promptHash);
-                    saveBlobToDisk(enrichedBlob, grokFilename, media.url, currentPostUrl, rawBlob, media.type);
+                    saveBlobToDisk(enrichedBlob, grokFilename, media.url, currentPostUrl, rawBlob, media.type, effStarPrefix);
                     onDownloadFinalized();
                 } catch (err) {
                     console.error('[MOSSAD] Metadata injection failed, saving raw blob:', err);
-                    saveBlobToDisk(rawBlob, grokFilename, media.url, currentPostUrl, rawBlob, media.type);
+                    saveBlobToDisk(rawBlob, grokFilename, media.url, currentPostUrl, rawBlob, media.type, effStarPrefix);
                     onDownloadFinalized();
                 }
             };

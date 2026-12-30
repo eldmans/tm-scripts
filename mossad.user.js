@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         MOSSAD (Media Objects Slideshow and Download)
 // @namespace    http://tampermonkey.net/
-// @version      1.4.94
+// @version      1.4.99
 // @description  Универсальный скрипт для авто-слайдшоу, скачивания медиа и горячих клавиш.
 // @author       Antigravity
 // @match        *://*/*
@@ -987,7 +987,7 @@ mossadLightRenderSettings(p.querySelector('[data-body]'));
 try { if (window.top === window.self && typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('🎬 MOSSAD: видео и DND', mossadLightOpenPanel); } catch (e) {}
 
 // ── src/core/domain.js ──
-const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.94';
+const SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) ? GM_info.script.version : '1.4.99';
 console.log(`%c[MOSSAD v${SCRIPT_VERSION}] Скрипт загружен`, 'color:#10b981; font-weight:bold');
 const hostname = location.hostname.toLowerCase();
 function getRootDomain(host) {
@@ -2441,11 +2441,20 @@ keyMatch = PLUS_CODES.includes(e.code);
 const code = hk.code || mossadCodeForKey(hk.key);
 if (code) keyMatch = e.code === code;
 }
-return keyMatch &&
+const matched = keyMatch &&
 !!e.ctrlKey === !!hk.ctrl &&
 !!e.altKey === !!hk.alt &&
 !!e.shiftKey === !!hk.shift &&
 (hk.meta === undefined ? true : !!e.metaKey === !!hk.meta);
+if (matched && e.type === 'keydown' && typeof showToast === 'function' && typeof config !== 'undefined') {
+const action = Object.keys(config.hk || {}).find(k => config.hk[k] === hk);
+if (action) {
+const hit = { action, event:e };
+showToast.keyHit = hit;
+queueMicrotask(() => { if (showToast.keyHit === hit) delete showToast.keyHit; });
+}
+}
+return matched;
 }
 
 // ── src/core/utils.js ──
@@ -2485,7 +2494,11 @@ if (!document.referrer) return true;
 return false;
 }
 window.mossadSetHfBridgeReady = () => { _mossadHfBridgeReady = true; };
-function showToast(message, isError = false, durationMs = 3500) {
+function showToast(message, isError = false, durationMs = 3500, action = showToast.keyAction) {
+if (action === undefined && isError && showToast.keyHit?.event.defaultPrevented) action = showToast.keyHit.action;
+if (isError && action && typeof mossadCheckFailure === 'function') {
+queueMicrotask(() => mossadCheckFailure(action, message));
+}
 if (mossadIsHfHostedIframe()) {
 try {
 window.top.postMessage({ type: 'MOSSAD_HF_TOAST', message, isError: Boolean(isError), durationMs }, '*');
@@ -4368,7 +4381,7 @@ const oldSep = window._mossadSessionTagSep;
 const sep = mossadTplSep();
 return oldSep && oldSep !== sep ? tag.split(oldSep).join(sep) : tag;
 }
-function _buildDownloadTargetParts(filename, mediaType, mimeType = '') {
+function _buildDownloadTargetParts(filename, mediaType, mimeType = '', starPrefix = '') {
 let name = String(filename || 'file');
 const sessTag = mossadRenderSessionTag(mossadSessionTagWithCurrentSeparator());
 let hasTag = false;
@@ -4388,15 +4401,33 @@ const cleanName = tagSep ? name.replace(new RegExp(`^(?:${escSep})+`), '') : nam
 name = `${cleanTag}${tagSep}${cleanName}`;
 }
 }
+const sp = String(starPrefix || '').trim();
+if (sp) {
+const starSep = mossadTplSep();
+const escStarSep = starSep.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const cleanNameForStar = starSep ? name.replace(new RegExp(`^(?:${escStarSep})+`), '') : name;
+name = `${sp}${starSep}${cleanNameForStar}`;
+}
 const sessSub = (typeof window._mossadSessionSubfolder === 'string') ? window._mossadSessionSubfolder.trim() : '';
 const isPhoto = mediaType && mediaType !== 'photo' && mediaType !== 'image' ? false
 : mimeType && mimeType !== 'application/octet-stream' ? mimeType.startsWith('image/')
 : !!mediaType || /\.(?:jpe?g|png|gif|webp|avif|bmp|heic|tiff?)$/i.test(name);
 const usualSubfolder = sessSub || (typeof mossadGetSiteSubfolder === 'function' ? mossadGetSiteSubfolder() : '') || (config && config.subfolder) || '';
-const subfolder = window._mossadSessionW
-? (sessSub || hasTag ? ['W', sessSub].filter(Boolean).join('/') : '')
+const tagRoutes = (window._mossadSessionTagRoutes && typeof window._mossadSessionTagRoutes === 'object')
+? window._mossadSessionTagRoutes : null;
+const rawTagRoute = tagRoutes ? String((isPhoto ? tagRoutes.photo : tagRoutes.video) || '').trim() : '';
+const safeTagRoute = (rawTagRoute && !rawTagRoute.includes(':') && !/^[\\/]/.test(rawTagRoute) && !/[<>:"|?*\x00-\x1f]/.test(rawTagRoute))
+? rawTagRoute.replace(/\\/g, '/').split('/').filter(Boolean) : null;
+const explicitTagRoute = (safeTagRoute && safeTagRoute.length && !safeTagRoute.includes('..'))
+? safeTagRoute.join('/') : '';
+const folder = sessSub.replace(/^W(?:[\\/]+|$)/i, '');
+const picsFolder = sessSub.replace(/^14Pics_HERE(?:[\\/]+|$)/i, '');
+const subfolder = explicitTagRoute
+? explicitTagRoute
+: window._mossadSessionW !== false
+? (sessSub || hasTag ? ['W', folder].filter(Boolean).join('/') : '')
 : config.watchPhotoRoute === true && isPhoto
-? ['14Pics_HERE', sessSub].filter(Boolean).join('/') : usualSubfolder;
+? ['14Pics_HERE', picsFolder].filter(Boolean).join('/') : usualSubfolder;
 const cleanSub = subfolder ? subfolder.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : '';
 return {
 file: name,
@@ -4470,7 +4501,7 @@ _triggerRawGmDownload(url, filename, onErrorCallback, postUrl, onSuccess, detail
 function _triggerRawGmDownload(url, filename, onErrorCallback, postUrl = null, onSuccess = null, details = {}) {
 if (typeof GM_download === 'function') {
 try {
-const parts = _buildDownloadTargetParts(filename, details.type);
+const parts = _buildDownloadTargetParts(filename, details.type, '', details.starPrefix || '');
 showToast(`⏳ Скачивание: ${parts.full}...`);
 GM_download({
 url: url,
@@ -4529,7 +4560,7 @@ onload: async (res) => {
 if (res.status === 200 && res.response) {
 const rawBlob = res.response;
 const finalBlob = await _maybeInjectDownloadMetadata(rawBlob, postUrl, details);
-saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob, details.type);
+saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob, details.type, details.starPrefix || '');
 if (onSuccess) { try { onSuccess(); } catch (e) {} }
 } else {
 if (onErrorCallback) onErrorCallback();
@@ -4555,14 +4586,14 @@ if (!res.ok) throw new Error('HTTP ' + res.status);
 return res.blob();
 }).then(async (rawBlob) => {
 const finalBlob = await _maybeInjectDownloadMetadata(rawBlob, postUrl, details);
-saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob, details.type);
+saveBlobToDisk(finalBlob, filename, url, postUrl, rawBlob, details.type, details.starPrefix || '');
 if (onSuccess) { try { onSuccess(); } catch (e) {} }
 })
 .catch(err => {
 console.warn('[MOSSAD] fetch blob failed, using <a> download:', err);
 const a = document.createElement('a');
 a.href = url;
-const parts = _buildDownloadTargetParts(filename, details.type);
+const parts = _buildDownloadTargetParts(filename, details.type, '', details.starPrefix || '');
 a.download = parts.file;
 a.target = '_self';
 document.body.appendChild(a);
@@ -4572,9 +4603,9 @@ showToast(parts.subfolder ? `⚠️ Браузер скачивает без п�
 if (onSuccess) { try { onSuccess(); } catch (e) {} }
 });
 }
-function saveBlobToDisk(blob, filename, directUrl = null, postUrl = null, rawBlobForHash = null, mediaType = null) {
+function saveBlobToDisk(blob, filename, directUrl = null, postUrl = null, rawBlobForHash = null, mediaType = null, starPrefix = '') {
 const activeDom = (typeof canonicalDomain !== 'undefined' ? canonicalDomain : rootDomain);
-const parts = _buildDownloadTargetParts(filename, mediaType, blob.type);
+const parts = _buildDownloadTargetParts(filename, mediaType, blob.type, starPrefix);
 const recordDownload = (savedPath) => {
 if (typeof computeSHA256 !== 'function' || typeof saveFileToHistory !== 'function') return;
 const hashSrc = rawBlobForHash || blob;
@@ -6579,28 +6610,78 @@ t.style.opacity = '0';
 setTimeout(() => { if (t.style.opacity === '0') t.remove(); }, 250);
 }, 5000);
 }
+let _grokSoundToggleSeq = 0;
+let _grokPendingMute = null;
+function _grokApplyDirectMute(targetVideo, wantMuted) {
+if (!targetVideo || !targetVideo.isConnected) return;
+_soundApplyingUntil = Date.now() + 600;
+targetVideo.muted = wantMuted;
+if (!wantMuted && targetVideo.volume === 0) {
+try { targetVideo.volume = 1; } catch (e) {}
+}
+}
+function _grokSyncOtherMediaMute(activeVideo, wantMuted) {
+document.querySelectorAll('video, audio').forEach(el => {
+if (el === activeVideo || _isGrokFilmstripVideo(el)) return;
+if (wantMuted) {
+if (!el.muted) {
+el._mossadMutedByScrollLock = true;
+el.muted = true;
+}
+} else if (el._mossadMutedByScrollLock) {
+el._mossadMutedByScrollLock = false;
+el.muted = false;
+if (el.volume === 0) {
+try { el.volume = 1; } catch (e) {}
+}
+}
+});
+}
 function toggleGrokSound() {
 if (rootDomain !== 'grok.com') return;
 blurActiveInput();
+const seq = ++_grokSoundToggleSeq;
 const btn = findGrokSoundToggleButton();
-if (btn) {
 const video = (typeof getActiveVideo === 'function') ? getActiveVideo() : null;
+if (btn) {
 const labelBefore = (btn.getAttribute('aria-label') || btn.getAttribute('title') || btn.textContent || '').toLowerCase();
-if (video && video.isConnected) grokSaveSoundPref({ muted: !video.muted, volume: video.volume });
+const hasVideo = !!(video && video.isConnected);
+const pendingSame = hasVideo && _grokPendingMute && _grokPendingMute.video === video && (Date.now() - _grokPendingMute.at < 500);
+const mutedBefore = pendingSame
+? _grokPendingMute.wantMuted
+: (hasVideo ? !!video.muted : (labelBefore.includes('включить') || labelBefore.includes('unmute')));
+const wantMuted = !mutedBefore;
+_grokPendingMute = hasVideo ? { seq, wantMuted, video, at: Date.now() } : null;
+if (hasVideo) grokSaveSoundPref({ muted: wantMuted, volume: (!wantMuted && video.volume === 0) ? 1 : video.volume });
 _soundGestureAt = Date.now();
-triggerClick(btn, 'Grok Sound Toggle');
+if (typeof mossadPressEl === 'function') mossadPressEl(btn);
+else if (typeof btn.click === 'function') btn.click();
+console.log('%c[MOSSAD] Clicked "Grok Sound Toggle"', 'color:#10b981;', btn);
+_grokSyncOtherMediaMute(video, wantMuted);
 setTimeout(() => {
+if (seq !== _grokSoundToggleSeq) return;
+_grokPendingMute = null;
 let nowMuted;
-if (video && video.isConnected) nowMuted = video.muted;
-else nowMuted = !(labelBefore.includes('включить') || labelBefore.includes('unmute'));
+if (video && video.isConnected) {
+if (video.muted !== wantMuted) _grokApplyDirectMute(video, wantMuted);
+else if (!wantMuted && video.volume === 0) {
+_soundApplyingUntil = Date.now() + 600;
+try { video.volume = 1; } catch (e) {}
+}
+nowMuted = !!video.muted;
+grokSaveSoundPref(video);
+} else {
+nowMuted = wantMuted;
+}
 showSoundToast(nowMuted ? '🔇 Звук выключен' : '🔊 Звук включен');
-if (video && video.isConnected) grokSaveSoundPref(video);
 }, 150);
 return;
 }
-const video = getActiveVideo();
+_grokPendingMute = null;
 if (video) {
-video.muted = !video.muted;
+const wantMuted = !video.muted;
+_grokApplyDirectMute(video, wantMuted);
+_grokSyncOtherMediaMute(video, wantMuted);
 grokSaveSoundPref(video);
 showSoundToast(video.muted ? '🔇 Звук выключен' : '🔊 Звук включен');
 } else {
@@ -6652,7 +6733,10 @@ const btn = (active === v) ? findGrokSoundToggleButton({ includeHidden: true }) 
 if (btn) {
 const lbl = (btn.getAttribute('aria-label') || btn.getAttribute('title') || '').toLowerCase();
 const btnShowsMuted = lbl.includes('unmute') || lbl.includes('включить');
-if (btnShowsMuted !== p.muted) triggerClick(btn);
+if (btnShowsMuted !== p.muted) {
+if (typeof mossadPressEl === 'function') mossadPressEl(btn);
+else if (typeof btn.click === 'function') btn.click();
+}
 }
 const gestureAt = _soundGestureAt;
 [150, 450].forEach(delay => {
@@ -6715,6 +6799,7 @@ grokSaveSoundPref(v);
 
 // ── src/engines/grok/upscale.js ──
 function runGrokUpscale() {
+const keyAction = showToast.keyAction;
 if (rootDomain !== 'grok.com' || !isGrokPostPage()) return;
 blurActiveInput();
 const upscaleKeywords = ['upscale', 'enhance', 'improve quality', 'повысить качество', 'улучшить качество', 'увеличить'];
@@ -6728,7 +6813,7 @@ showToast('✅ Увеличение до 720p запущено');
 return true;
 }
 if (attempt === 3) {
-showToast('ℹ️ Меню 720p не появилось', true);
+showToast('ℹ️ Меню 720p не появилось', true, 3500, keyAction);
 }
 return false;
 }, [100, 300, 500]);
@@ -6752,7 +6837,7 @@ return true;
 return false;
 }, [100, 300, 500]);
 } else {
-showToast('⚠️ Кнопка Upscale не найдена', true);
+showToast('⚠️ Кнопка Upscale не найдена', true, 3500, keyAction);
 }
 }
 
@@ -7189,8 +7274,10 @@ srcname,
 account: grokAccountEmail(),
 };
 }
-function triggerGrokDownload(bypassDuplicateCheck = false, duplicateRecord = null, onDoneCallback = null) {
+function triggerGrokDownload(bypassDuplicateCheck = false, duplicateRecord = null, onDoneCallback = null, starPrefix = null) {
 if (rootDomain !== 'grok.com') return false;
+const effStarPrefix = (starPrefix !== null) ? String(starPrefix) : String(window._mossadNextStarPrefix || '');
+if (starPrefix === null) window._mossadNextStarPrefix = '';
 const onPost = isGrokPostPage();
 const onLib = (typeof isGrokLibraryPage === 'function' && isGrokLibraryPage());
 const isNewMode = (typeof grokEffectiveUiMode === 'function' && grokEffectiveUiMode() === 'new');
@@ -7207,7 +7294,7 @@ return false;
 blurActiveInput();
 if (config && config.askAccountIfMissing && typeof mossadEnsureAccountForDownload === 'function' && !mossadGetAccount() && !mossadIsAccountSkipped()) {
 mossadEnsureAccountForDownload().then(ok => {
-if (ok) triggerGrokDownload(bypassDuplicateCheck, duplicateRecord, onDoneCallback);
+if (ok) triggerGrokDownload(bypassDuplicateCheck, duplicateRecord, onDoneCallback, effStarPrefix);
 else if (onDoneCallback) onDoneCallback();
 });
 return true;
@@ -7226,7 +7313,7 @@ if (!bypassDuplicateCheck && !isDuplicateConfirmed(currentPostUrl) && !isDuplica
 checkFileInHistory(null, lockedMediaUrl, currentPostUrl, currentMediaType).then(record => {
 if (record && record.deletedOnDisk) {
 showToast(`🗑 Скачивался (${record.date || 'ранее'}), но удалён с диска — качаю заново`, false, 3500);
-triggerGrokDownload(true, null, onDoneCallback);
+triggerGrokDownload(true, null, onDoneCallback, effStarPrefix);
 } else if (record) {
 const onTimeout = () => {
 if (!config.allowDuplicates) {
@@ -7236,9 +7323,9 @@ performPostDownloadAction();
 }
 }
 };
-showDuplicateDownloadNotice(record, () => triggerGrokDownload(true, record, onDoneCallback), currentPostUrl, lockedMediaUrl, onTimeout);
+showDuplicateDownloadNotice(record, () => triggerGrokDownload(true, record, onDoneCallback, effStarPrefix), currentPostUrl, lockedMediaUrl, onTimeout);
 } else {
-triggerGrokDownload(true, null, onDoneCallback);
+triggerGrokDownload(true, null, onDoneCallback, effStarPrefix);
 }
 });
 return true;
@@ -7297,17 +7384,17 @@ const isBlobUrl = media.url.startsWith('blob:');
 const handleBlobResponse = async (rawBlob) => {
 try {
 if (typeof config !== 'undefined' && config && config.embedMetadataEnabled === false) {
-saveBlobToDisk(rawBlob, grokFilename, media.url, currentPostUrl, rawBlob, media.type);
+saveBlobToDisk(rawBlob, grokFilename, media.url, currentPostUrl, rawBlob, media.type, effStarPrefix);
 onDownloadFinalized();
 return;
 }
 showToast('⏳ Запись метаданных...');
 const enrichedBlob = await injectGrokMetadataToBlob(rawBlob, prompt, currentPostUrl, model, promptHash);
-saveBlobToDisk(enrichedBlob, grokFilename, media.url, currentPostUrl, rawBlob, media.type);
+saveBlobToDisk(enrichedBlob, grokFilename, media.url, currentPostUrl, rawBlob, media.type, effStarPrefix);
 onDownloadFinalized();
 } catch (err) {
 console.error('[MOSSAD] Metadata injection failed, saving raw blob:', err);
-saveBlobToDisk(rawBlob, grokFilename, media.url, currentPostUrl, rawBlob, media.type);
+saveBlobToDisk(rawBlob, grokFilename, media.url, currentPostUrl, rawBlob, media.type, effStarPrefix);
 onDownloadFinalized();
 }
 };
@@ -8279,6 +8366,7 @@ return _isVisibleEl(dialog) && dialog.getAttribute('data-state') !== 'closed';
 }
 let _grokDeleteInProgress = false;
 async function runSmartDelete() {
+const keyAction = showToast.keyAction;
 if (rootDomain !== 'grok.com' || !isGrokPostPage()) return;
 if (_grokDeleteInProgress) return;
 _grokDeleteInProgress = true;
@@ -8407,7 +8495,7 @@ deleteClicked = true;
 }
 if (!deleteClicked) {
 mossadDebug('delete', 'СТОП: кнопка удаления не найдена');
-showToast('⚠️ Кнопка удаления не найдена', true);
+showToast('⚠️ Кнопка удаления не найдена', true, 3500, keyAction);
 return;
 }
 const filmstripCountBefore = grokGetFilmstripItems().length;
@@ -8427,7 +8515,7 @@ deleteConfirmed = true;
 mossadDebug('delete', 'удалено без диалога (есть признаки удаления)');
 } else {
 console.warn('[MOSSAD] Delete: диалог подтверждения не найден, переход отменён');
-showToast('⚠️ Диалог подтверждения не найден — переход отменён', true);
+showToast('⚠️ Диалог подтверждения не найден — переход отменён', true, 3500, keyAction);
 }
 } else {
 let userChoice = null;
@@ -8467,7 +8555,7 @@ mossadDebug('delete', deleteConfirmed ? 'подтверждено, диалог 
 mossadDebug('delete', 'кнопка подтверждения в диалоге не найдена');
 }
 if (!deleteConfirmed && !isClosed()) {
-showToast('⚠️ Не удалось подтвердить автоматически — подтвердите вручную', true);
+showToast('⚠️ Не удалось подтвердить автоматически — подтвердите вручную', true, 3500, keyAction);
 }
 } else {
 const focusConfirm = () => {
@@ -15289,18 +15377,6 @@ btn.click();
 handled = true;
 }
 }
-if (!handled) {
-const content = document.getElementById('content') || document.getElementById('video-player-bg');
-if (content) {
-content.classList.toggle('player-enlarged');
-handled = true;
-}
-}
-setTimeout(() => {
-try { window.dispatchEvent(new Event('resize')); } catch (_) {}
-const isEnlarged = !!document.querySelector('#content.player-enlarged, .player-enlarged, #video-player-bg.player-enlarged');
-showToast(isEnlarged ? '🔲 Двойной размер плеера' : '▫️ Обычный размер плеера');
-}, 60);
 return handled;
 }
 function findMedia() {
@@ -15445,48 +15521,6 @@ if (btn) {
 btn.click();
 handled = true;
 }
-const playerCont = document.querySelector('.video-player, .player_wrap, .player-container, #player, .player, [data-player]');
-if (playerCont) {
-playerCont.classList.toggle('mossad-theater-active');
-if (!document.getElementById('mossad-fh-theater-style')) {
-const st = document.createElement('style');
-st.id = 'mossad-fh-theater-style';
-st.textContent = `
-                        body:has(.mossad-theater-active) main,
-                        body:has(.mossad-theater-active) .container,
-                        body:has(.mossad-theater-active) [class*="layout"] {
-                            overflow: visible !important;
-                        }
-                        .mossad-theater-active {
-                            width: 98vw !important;
-                            max-width: 98vw !important;
-                            margin-left: calc(-49vw + 50%) !important;
-                            height: min(85vh, 56.25vw) !important;
-                            z-index: 9999 !important;
-                            position: relative !important;
-                            transition: all 0.3s ease !important;
-                        }
-                        .mossad-theater-active video {
-                            width: 100% !important;
-                            height: 100% !important;
-                            object-fit: contain !important;
-                        }
-                    `;
-document.head.appendChild(st);
-}
-const isWide = playerCont.classList.contains('mossad-theater-active');
-if (isWide) {
-try { playerCont.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
-}
-handled = true;
-setTimeout(() => {
-showToast(isWide ? '🔲 Большой режим (Large Mode)' : '▫️ Обычный размер плеера');
-}, 50);
-return handled;
-}
-setTimeout(() => {
-showToast(handled ? '🔲 Большой режим (Large Mode)' : '⚠️ Кнопка «Большой режим» не найдена', !handled);
-}, 60);
 return handled;
 }
 function findMedia() {
@@ -15746,17 +15780,6 @@ btn.click();
 handled = true;
 }
 }
-if (!handled) {
-const cont = document.querySelector('.page-container, #player-container, .player-container, main');
-if (cont) {
-cont.classList.toggle('page-container--wide');
-handled = true;
-}
-}
-setTimeout(() => {
-const isWide = !!document.querySelector('.page-container--wide, [data-theater="true"], .player-enlarged');
-showToast(isWide ? '🔲 Большой режим (Large Mode)' : '▫️ Обычный размер плеера');
-}, 60);
 return handled;
 }
 function findMedia() {
@@ -16010,6 +16033,11 @@ MossadEngineRegistry.register('telegram', window.MOSSAD_ENGINES.telegram);
 
 // ── src/download/router.js ──
 function findMediaForDownload() {
+if (rootDomain === 'tiktok.com') {
+const video = getActiveVideo();
+const src = video?.currentSrc || video?.src || video?.querySelector('source[src]')?.src;
+return src && /^https?:\/\//i.test(src) ? { urls: [src], type: 'video' } : null;
+}
 if (typeof MossadEngineRegistry !== 'undefined') {
 const active = MossadEngineRegistry.getActiveEngine();
 if (active && typeof active.findMedia === 'function') {
@@ -16167,7 +16195,10 @@ title: media.title || document.querySelector('meta[property="og:title"]')?.conte
 };
 }
 let _activeDuplicateRecord = null;
-function triggerDownload(bypassDuplicateCheck = false, duplicateRecord = null, onDoneCallback = null, presetMedia = null) {
+function triggerDownload(bypassDuplicateCheck = false, duplicateRecord = null, onDoneCallback = null, presetMedia = null, starPrefix = null) {
+const effStarPrefix = (starPrefix !== null) ? String(starPrefix) : String(window._mossadNextStarPrefix || '');
+if (starPrefix === null) window._mossadNextStarPrefix = '';
+const keyAction = showToast.keyAction;
 if (typeof window.mossadShowPillsIfHidden === 'function') {
 window.mossadShowPillsIfHidden();
 }
@@ -16179,12 +16210,12 @@ const pinUrlAtStart = location.href;
 pinterestResolveMedia().then(m => {
 if (location.href !== pinUrlAtStart) return;
 if (!m || m.error || !m.urls || !m.urls.length) {
-showToast(m && m.error === 'video-not-found' ? '❌ Видео не найдено' : '❌ Медиа не найдено', true);
+showToast(m && m.error === 'video-not-found' ? '❌ Видео не найдено' : '❌ Медиа не найдено', true, 3500, keyAction);
 if (onDoneCallback) onDoneCallback();
 return;
 }
-triggerDownload(bypassDuplicateCheck, duplicateRecord, onDoneCallback, m);
-}).catch(e => { console.error('[MOSSAD] Pinterest download resolve error:', e); showToast('❌ Медиа не найдено', true); if (onDoneCallback) onDoneCallback(); });
+triggerDownload(bypassDuplicateCheck, duplicateRecord, onDoneCallback, m, effStarPrefix);
+}).catch(e => { console.error('[MOSSAD] Pinterest download resolve error:', e); showToast('❌ Медиа не найдено', true, 3500, keyAction); if (onDoneCallback) onDoneCallback(); });
 return;
 }
 const pendingConfirm = (typeof getPendingDuplicateInfo === 'function') ? getPendingDuplicateInfo() : null;
@@ -16196,19 +16227,19 @@ _activeDuplicateRecord = pendingConfirm.record;
 _activeDuplicateRecord = null;
 }
 if (rootDomain === 'grok.com') {
-if (triggerGrokDownload(bypassDuplicateCheck, duplicateRecord || _activeDuplicateRecord, onDoneCallback)) return;
+if (triggerGrokDownload(bypassDuplicateCheck, duplicateRecord || _activeDuplicateRecord, onDoneCallback, effStarPrefix)) return;
 }
 const media = presetMedia || findMediaForDownload();
 if (!media || !media.urls || media.urls.length === 0) {
 if (window.top === window.self && hostname.includes('huggingface.co') && window.MOSSAD_ENGINES?.huggingface?.delegateDownloadToIframe?.(bypassDuplicateCheck, duplicateRecord)) {
 return;
 }
-showToast('❌ Медиа не найдено', true);
+showToast('❌ Медиа не найдено', true, 3500, keyAction);
 return;
 }
 if (config && config.askAccountIfMissing && typeof mossadEnsureAccountForDownload === 'function' && !mossadGetAccount() && !mossadIsAccountSkipped()) {
 mossadEnsureAccountForDownload().then(ok => {
-if (ok) triggerDownload(bypassDuplicateCheck, duplicateRecord, onDoneCallback, media);
+if (ok) triggerDownload(bypassDuplicateCheck, duplicateRecord, onDoneCallback, media, effStarPrefix);
 else if (onDoneCallback) onDoneCallback();
 });
 return;
@@ -16228,13 +16259,13 @@ hfTabOnly: true,
 type: media.type || 'image'
 };
 if (typeof showDuplicateDownloadNotice === 'function') {
-showDuplicateDownloadNotice(hfDupRec, () => triggerDownload(true, null, onDoneCallback, media), canonicalPostUrl, primaryUrl);
+showDuplicateDownloadNotice(hfDupRec, () => triggerDownload(true, null, onDoneCallback, media, effStarPrefix), canonicalPostUrl, primaryUrl);
 } else {
 showToast('⚠️ Этот результат уже скачан в этой вкладке', true, 3000);
 }
 return;
 }
-triggerDownload(true, null, onDoneCallback, media);
+triggerDownload(true, null, onDoneCallback, media, effStarPrefix);
 return;
 }
 if (!isHfTab && !bypassDuplicateCheck && !isDuplicateConfirmed(primaryUrl) && !isDuplicateConfirmed(canonicalPostUrl)) {
@@ -16242,7 +16273,7 @@ checkFileInHistory(null, primaryUrl, canonicalPostUrl, media.type).then(record =
 if (record && record.deletedOnDisk) {
 showToast(`🗑 Скачивался (${record.date || 'ранее'}), но удалён с диска — качаю заново`, false, 3500);
 _activeDuplicateRecord = null;
-triggerDownload(true, null, onDoneCallback, presetMedia);
+triggerDownload(true, null, onDoneCallback, presetMedia, effStarPrefix);
 } else if (record) {
 _activeDuplicateRecord = record;
 const onTimeout = () => {
@@ -16253,10 +16284,10 @@ performPostDownloadAction();
 }
 }
 };
-showDuplicateDownloadNotice(record, () => triggerDownload(true, record, null, presetMedia), canonicalPostUrl, primaryUrl, onTimeout);
+showDuplicateDownloadNotice(record, () => triggerDownload(true, record, null, presetMedia, effStarPrefix), canonicalPostUrl, primaryUrl, onTimeout);
 } else {
 _activeDuplicateRecord = null;
-triggerDownload(true, null, onDoneCallback, presetMedia);
+triggerDownload(true, null, onDoneCallback, presetMedia, effStarPrefix);
 }
 });
 return;
@@ -16276,7 +16307,7 @@ postUrl: canonicalPostUrl
 if (typeof showDuplicateDownloadNotice === 'function') {
 showDuplicateDownloadNotice(rec, () => {
 _lastDownloadTime = 0;
-triggerDownload(true, rec, onDoneCallback, presetMedia);
+triggerDownload(true, rec, onDoneCallback, presetMedia, effStarPrefix);
 }, canonicalPostUrl, primaryUrl);
 } else {
 showToast(`⚠️ Только что скачано (${Math.max(1, Math.round((now - _lastDownloadTime) / 1000))} с назад)`, false, 2500);
@@ -16298,6 +16329,7 @@ const dblSuffix = isDup ? ` DBL${dupNum}` : '';
 const siteCount = (typeof mossadIncSiteDlCount === 'function') ? mossadIncSiteDlCount(rootDomain) : 1;
 const fctx = mossadFilenameContext(media);
 const downloadDetails = mossadDownloadDetails(media, fctx);
+downloadDetails.starPrefix = effStarPrefix;
 const postId = fctx.postId;
 const convId = fctx.convId;
 const shortId = postId.replace(/^grok-video-/, '').slice(0, 8);
@@ -16526,15 +16558,19 @@ return grokPickBestVideo(videos);
 }
 if (videos.length === 0) return null;
 if (rootDomain.includes('pinterest.')) return pinterestMainVideo();
-if (videos.length === 1) return videos[0];
+const isTikTok = rootDomain === 'tiktok.com';
+if (videos.length === 1 && !isTikTok) return videos[0];
 let maxVisible = 0;
-let bestVideo = videos[0];
+let bestVideo = isTikTok ? null : videos[0];
 for (const v of videos) {
+if (isTikTok && v.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) === false) continue;
 const rect = v.getBoundingClientRect();
 const visibleHeight = Math.max(0, Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, 0));
 const visibleWidth = Math.max(0, Math.min(rect.right, window.innerWidth) - Math.max(rect.left, 0));
 const visibleArea = visibleHeight * visibleWidth;
-if (visibleArea > maxVisible) {
+const playingTie = isTikTok && visibleArea > 0 && visibleArea === maxVisible &&
+bestVideo?.paused && !v.paused && !v.ended;
+if (visibleArea > maxVisible || playingTie) {
 maxVisible = visibleArea;
 bestVideo = v;
 }
@@ -21155,14 +21191,76 @@ let _statusEl = null;
 let _deepCheckBtn = null;
 let _folderBtn = null;
 let _tagBtn = null;
+let _starBtn = null;
+let _starBarEl = null;
 let _photoRouteBtn = null;
 let _infoCardEl = null;
 let _deepCardEl = null;
 let _editPopoverEl = null;
 let _editMode = null;
 let _activePopoverSaveFn = null;
+let _longPressTimer = null;
 let _deepBusy = false;
+const LS_STAR_MODE_KEY = 'mossad_watch_star_mode';
+const LS_PERSIST_ON_KEY = 'mossad_watch_persist_session';
+const LS_PERSIST_FOLDER_KEY = 'mossad_watch_persist_folder';
+const LS_PERSIST_TAG_KEY = 'mossad_watch_persist_tag';
+const LS_PERSIST_TAG_SEP_KEY = 'mossad_watch_persist_tag_sep';
+const LS_PERSIST_TAG_ROUTES_KEY = 'mossad_watch_persist_tag_routes';
+let _starMode = false;
+try { _starMode = localStorage.getItem(LS_STAR_MODE_KEY) === '1'; } catch (_) {}
+function isPersistSessionOn() {
+try { return localStorage.getItem(LS_PERSIST_ON_KEY) === '1'; } catch (_) { return false; }
+}
+function syncPersistedSession() {
+try {
+if (!isPersistSessionOn()) {
+localStorage.removeItem(LS_PERSIST_FOLDER_KEY);
+localStorage.removeItem(LS_PERSIST_TAG_KEY);
+localStorage.removeItem(LS_PERSIST_TAG_SEP_KEY);
+localStorage.removeItem(LS_PERSIST_TAG_ROUTES_KEY);
+return;
+}
+localStorage.setItem(LS_PERSIST_FOLDER_KEY, typeof window._mossadSessionSubfolder === 'string' ? window._mossadSessionSubfolder : '');
+localStorage.setItem(LS_PERSIST_TAG_KEY, typeof window._mossadSessionTag === 'string' ? window._mossadSessionTag : '');
+localStorage.setItem(LS_PERSIST_TAG_SEP_KEY, typeof window._mossadSessionTagSep === 'string' ? window._mossadSessionTagSep : '');
+if (window._mossadSessionTagRoutes && typeof window._mossadSessionTagRoutes === 'object') {
+localStorage.setItem(LS_PERSIST_TAG_ROUTES_KEY, JSON.stringify(window._mossadSessionTagRoutes));
+} else {
+localStorage.removeItem(LS_PERSIST_TAG_ROUTES_KEY);
+}
+} catch (_) {}
+}
+function setPersistSessionOn(on) {
+try { localStorage.setItem(LS_PERSIST_ON_KEY, on ? '1' : '0'); } catch (_) {}
+syncPersistedSession();
+}
+if (isPersistSessionOn()) {
+try {
+if (!window._mossadSessionSubfolder) {
+const pf = localStorage.getItem(LS_PERSIST_FOLDER_KEY);
+if (pf) window._mossadSessionSubfolder = pf;
+}
+if (!window._mossadSessionTag) {
+const pt = localStorage.getItem(LS_PERSIST_TAG_KEY);
+if (pt) window._mossadSessionTag = pt;
+const ps = localStorage.getItem(LS_PERSIST_TAG_SEP_KEY);
+if (ps) window._mossadSessionTagSep = ps;
+}
+if (!window._mossadSessionTagRoutes) {
+const pr = localStorage.getItem(LS_PERSIST_TAG_ROUTES_KEY);
+if (pr) window._mossadSessionTagRoutes = JSON.parse(pr);
+}
+} catch (_) {}
+}
+function cancelLongPressTimer() {
+if (_longPressTimer) {
+clearTimeout(_longPressTimer);
+_longPressTimer = null;
+}
+}
 function closeEditPopover() {
+cancelLongPressTimer();
 if (!_editPopoverEl) return;
 _editPopoverEl.style.display = 'none';
 _editMode = null;
@@ -21179,6 +21277,17 @@ return i !== -1 ? _WP_RU_EN_TO[i] : ch;
 }
 function _wpNormWinFolder(v) {
 return String(v || '').replace(/\//g, '\\').replace(/\\{2,}/g, '\\');
+}
+function _wpValidateRelFolder(v) {
+const raw = String(v || '').trim();
+if (!raw) return { ok: true, value: '' };
+if (/^\s*(?:[\\/]|[a-zA-Z]:)/.test(raw) || raw.includes(':')) return { ok: false, value: '' };
+const normWin = _wpNormWinFolder(raw).replace(/^\\+|\\+$/g, '');
+const normSlash = normWin.replace(/\\/g, '/');
+if (!normWin || normSlash.split('/').includes('..') || /[<>:"|?*\x00-\x1f]/.test(normSlash)) {
+return { ok: false, value: '' };
+}
+return { ok: true, value: normWin };
 }
 function _wpGetTagSep() {
 return mossadTplSep();
@@ -21286,11 +21395,21 @@ if (!show && _deepCardEl) {
 _deepCardEl.style.display = 'none';
 }
 const sub = (typeof window._mossadSessionSubfolder === 'string') ? _wpNormWinFolder(window._mossadSessionSubfolder).trim() : '';
+const tr = (window._mossadSessionTagRoutes && typeof window._mossadSessionTagRoutes === 'object') ? window._mossadSessionTagRoutes : null;
+const trPhoto = tr && tr.photo ? String(tr.photo).trim() : '';
+const trVideo = tr && tr.video ? String(tr.video).trim() : '';
+const hasTr = Boolean(trPhoto || trVideo);
+const trSummary = [trPhoto ? `Фото: ${trPhoto}` : '', trVideo ? `Видео: ${trVideo}` : ''].filter(Boolean).join(' | ');
 const defFolderLbl = (typeof L === 'function' ? L('watchFolder') : '') || '📁…';
-_folderBtn.textContent = sub ? `📁 ${sub.length > 14 ? sub.slice(0, 13) + '…' : sub}` : defFolderLbl;
-_folderBtn.style.borderColor = sub ? '#38bdf8' : 'rgba(255,255,255,0.18)';
-_folderBtn.style.color = sub ? '#7dd3fc' : '#cbd5e1';
-_folderBtn.title = sub ? `Подпапка вкладки (до F5): ${sub} — клик или Alt+F2` : 'Задать подпапку для этой вкладки (Alt+F2)';
+_folderBtn.textContent = sub
+? `📁 ${sub.length > 14 ? sub.slice(0, 13) + '…' : sub}`
+: hasTr ? `📁⇄ ${(tr.tag || '').slice(0, 10)}${(tr.tag || '').length > 10 ? '…' : ''}`.trim() : defFolderLbl;
+_folderBtn.style.borderColor = hasTr ? '#f59e0b' : (sub ? '#38bdf8' : 'rgba(255,255,255,0.18)');
+_folderBtn.style.color = hasTr ? '#fde68a' : (sub ? '#7dd3fc' : '#cbd5e1');
+const persistTxt = isPersistSessionOn() ? 'постоянно' : 'до F5';
+_folderBtn.title = hasTr
+? `Маршрут ${tr.tag || ''}: ${trSummary} (приоритет над W\\ и 14Pics_HERE) — клик задать общую папку (Alt+F2)`
+: sub ? `Подпапка (${persistTxt}): ${sub} — клик или Alt+F2` : 'Задать подпапку для этой вкладки (Alt+F2)';
 const rawTag = (typeof window._mossadSessionTag === 'string') ? window._mossadSessionTag.trim() : '';
 const renderedTag = (rawTag && typeof window.mossadRenderSessionTag === 'function')
 ? window.mossadRenderSessionTag(rawTag).trim()
@@ -21300,7 +21419,34 @@ const defTagLbl = (typeof L === 'function' ? L('watchTag') : '') || '<tag>';
 _tagBtn.textContent = tagDisplay ? `🏷 ${tagDisplay.length > 14 ? tagDisplay.slice(0, 13) + '…' : tagDisplay}` : defTagLbl;
 _tagBtn.style.borderColor = rawTag ? '#a78bfa' : 'rgba(255,255,255,0.18)';
 _tagBtn.style.color = rawTag ? '#ddd6fe' : '#cbd5e1';
-_tagBtn.title = rawTag ? `Тег вкладки (до F5): ${tagDisplay} — клик изменить` : 'Задать временный тег имени файла (до перезагрузки)';
+_tagBtn.title = rawTag ? `Тег (${persistTxt}): ${tagDisplay} — клик изменить` : 'Задать тег имени файла';
+}
+function triggerStarDownload(starPrefix) {
+window._mossadNextStarPrefix = String(starPrefix || '');
+if (typeof triggerDownload === 'function') {
+triggerDownload();
+}
+}
+function syncStarBar() {
+if (_starBtn) {
+_starBtn.style.display = 'inline-flex';
+_starBtn.textContent = _starMode ? '★' : '☆';
+_starBtn.style.borderColor = _starMode ? '#f59e0b' : 'rgba(255,255,255,0.18)';
+_starBtn.style.background = _starMode ? 'rgba(245,158,11,0.22)' : 'rgba(255,255,255,0.07)';
+_starBtn.style.color = _starMode ? '#fde047' : '#cbd5e1';
+_starBtn.setAttribute('aria-pressed', String(_starMode));
+_starBtn.title = _starMode
+? 'Режим звёзд ВКЛ (клик — выключить; клавиши 1–5, `/6/7 без оценки, 8 — ★BAT★)'
+: 'Режим звёзд ВЫКЛ (клик — включить быструю оценку и +1 после скачивания)';
+}
+if (_starBarEl) {
+const showBar = _starMode && isCheckHistoryEnabled() && !isPillsHidden() && !window._mossadPaused;
+_starBarEl.style.display = showBar ? 'inline-flex' : 'none';
+if (showBar) {
+const dlLeft = (_statusEl && _statusEl.style.display !== 'none' && _statusEl.offsetLeft > 0) ? _statusEl.offsetLeft : 0;
+_starBarEl.style.left = dlLeft + 'px';
+}
+}
 }
 function renderDownloadedInfoCard() {
 if (!_infoCardEl || !_currentRecord) return;
@@ -21504,6 +21650,7 @@ _statusEl.innerHTML = `<span style="background:linear-gradient(135deg,#2563eb,#0
 _statusEl.style.cursor = 'pointer';
 }
 syncSessionButtons();
+syncStarBar();
 }
 async function evaluateWatchState(force = false) {
 if (typeof mossadMatchWatchPrefix !== 'function') return;
@@ -21993,11 +22140,103 @@ return b;
 };
 _folderBtn = mkMiniBtn();
 _tagBtn = mkMiniBtn();
+_starBtn = mkMiniBtn();
+_starBtn.id = 'mossad-watch-star-btn';
+_starBtn.onclick = (e) => {
+e.stopPropagation();
+_starMode = !_starMode;
+try { localStorage.setItem(LS_STAR_MODE_KEY, _starMode ? '1' : '0'); } catch (_) {}
+if (_starMode) {
+if (typeof Settings !== 'undefined' && typeof Settings.set === 'function') {
+Settings.set('pdAction', 'always');
+} else if (typeof config !== 'undefined' && config) {
+config.pdAction = 'always';
+if (typeof persistLocalConfig === 'function') persistLocalConfig();
+}
+const selPd = document.getElementById('mossad-sel-pd');
+if (selPd) selPd.value = 'always';
+}
+syncStarBar();
+if (typeof showToast === 'function') {
+showToast(_starMode ? '★ Режим звёзд включён (+1 после скачивания)' : '☆ Режим звёзд выключен');
+}
+};
+_starBarEl = document.createElement('div');
+_starBarEl.id = 'mossad-watch-star-bar';
+_starBarEl.style.cssText = [
+'position:absolute',
+'top:calc(100% + 4px)',
+'left:0',
+'display:none',
+'align-items:center',
+'gap:3px',
+'padding:3px 7px',
+'background:rgba(17,24,39,0.92)',
+'backdrop-filter:blur(12px)',
+'-webkit-backdrop-filter:blur(12px)',
+'border:1px solid rgba(75,85,99,0.65)',
+'border-radius:9999px',
+'box-shadow:0 4px 16px rgba(0,0,0,0.5)',
+'z-index:2147483645',
+'white-space:nowrap'
+].join(';');
+_starBarEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+const _starDefs = [
+{ label: '☆', val: '', title: 'Скачать без оценки (клавиши ` / 6 / 7)', color: '#9ca3af' },
+{ label: '★', val: '★', title: '★ — скачать с оценкой 1 (клавиша 1)', color: '#fde047' },
+{ label: '★★', val: '★★', title: '★★ — скачать с оценкой 2 (клавиша 2)', color: '#fde047' },
+{ label: '★★★', val: '★★★', title: '★★★ — скачать с оценкой 3 (клавиша 3)', color: '#fde047' },
+{ label: '★★★★', val: '★★★★', title: '★★★★ — скачать с оценкой 4 (клавиша 4)', color: '#fde047' },
+{ label: '★★★★★', val: '★★★★★', title: '★★★★★ — скачать с оценкой 5 (клавиша 5)', color: '#fde047' },
+{ label: '★BAT★', val: '★BAT★', title: '★BAT★ — скачать с оценкой ★BAT★ (клавиша 8)', color: '#fbbf24' },
+{ label: '☆', val: '', title: 'Скачать без оценки (клавиши ` / 6 / 7)', color: '#9ca3af' }
+];
+_starDefs.forEach((def, idx) => {
+if (idx > 0) {
+const sep = document.createElement('span');
+sep.style.cssText = 'width:1px; height:12px; background:rgba(255,255,255,0.16); flex:none;';
+_starBarEl.appendChild(sep);
+}
+const sb = document.createElement('button');
+sb.type = 'button';
+sb.textContent = def.label;
+sb.title = def.title;
+sb.setAttribute('data-mossad-star-val', def.val);
+sb.style.cssText = `background:transparent; border:1px solid transparent; border-radius:6px; padding:1px 4px; cursor:pointer; font-size:11px; font-weight:700; line-height:1.2; color:${def.color};`;
+sb.addEventListener('pointerdown', (e) => e.stopPropagation());
+sb.onclick = (e) => {
+e.stopPropagation();
+triggerStarDownload(def.val);
+};
+_starBarEl.appendChild(sb);
+});
+window.mossadHandleStarModeKey = (e) => {
+if (!_starMode || !isCheckHistoryEnabled() || isPillsHidden() || window._mossadPaused || _editMode) return false;
+if (e.ctrlKey || e.altKey || e.metaKey) return false;
+const code = e.code || '';
+const key = e.key || '';
+let starVal = null;
+if (code === 'Backquote' || key === '`' || key === '~' || key === 'ё' || key === 'Ё') {
+starVal = '';
+} else if (!e.shiftKey) {
+if (code === 'Digit1' || code === 'Numpad1' || key === '1') starVal = '★';
+else if (code === 'Digit2' || code === 'Numpad2' || key === '2') starVal = '★★';
+else if (code === 'Digit3' || code === 'Numpad3' || key === '3') starVal = '★★★';
+else if (code === 'Digit4' || code === 'Numpad4' || key === '4') starVal = '★★★★';
+else if (code === 'Digit5' || code === 'Numpad5' || key === '5') starVal = '★★★★★';
+else if (code === 'Digit6' || code === 'Numpad6' || key === '6') starVal = '';
+else if (code === 'Digit7' || code === 'Numpad7' || key === '7') starVal = '';
+else if (code === 'Digit8' || code === 'Numpad8' || key === '8') starVal = '★BAT★';
+}
+if (starVal === null) return false;
+if (!e.repeat) triggerStarDownload(starVal);
+return true;
+};
 _photoRouteBtn = mkMiniBtn();
 _photoRouteBtn.id = 'mossad-watch-photo-route';
 _photoRouteBtn.style.display = 'inline-flex';
 _photoRouteBtn.textContent = '📁🖼';
-_photoRouteBtn.title = L('watchPhotoRoute');
+_photoRouteBtn.title = L('watchPhotoRoute') + ' · действует при отключённой W (явный маршрут персонажа/тега имеет приоритет)';
 _photoRouteBtn.setAttribute('aria-label', _photoRouteBtn.title);
 const paintPhotoRoute = () => {
 const on = config.watchPhotoRoute === true;
@@ -22012,14 +22251,16 @@ Settings.setQuiet('watchPhotoRoute', config.watchPhotoRoute !== true);
 paintPhotoRoute();
 };
 paintPhotoRoute();
-_editPopoverEl = document.createElement('div');
-_editPopoverEl.id = 'mossad-watch-editor';
-_editPopoverEl.style.cssText = [
+const createEditPopoverEl = () => {
+if (_editPopoverEl && _editPopoverEl.parentElement) _editPopoverEl.remove();
+const el = document.createElement('div');
+el.id = 'mossad-watch-editor';
+el.style.cssText = [
 'display:none',
 'flex-direction:column',
-'position:absolute',
-'top:calc(100% + 6px)',
-'right:0',
+'position:fixed',
+'top:48px',
+'right:12px',
 'width:280px',
 'height:290px',
 'min-width:230px',
@@ -22037,10 +22278,13 @@ _editPopoverEl.style.cssText = [
 'box-sizing:border-box',
 'overflow:hidden'
 ].join(';');
-_editPopoverEl.addEventListener('pointerdown', (e) => e.stopPropagation());
-_editPopoverEl.addEventListener('keydown', (e) => { e.stopPropagation(); }, false);
-_editPopoverEl.addEventListener('keyup', (e) => { e.stopPropagation(); }, false);
-_editPopoverEl.addEventListener('keypress', (e) => { e.stopPropagation(); }, false);
+el.addEventListener('pointerdown', (e) => e.stopPropagation());
+el.addEventListener('keydown', (e) => { e.stopPropagation(); }, false);
+el.addEventListener('keyup', (e) => { e.stopPropagation(); }, false);
+el.addEventListener('keypress', (e) => { e.stopPropagation(); }, false);
+return el;
+};
+_editPopoverEl = createEditPopoverEl();
 const GM_HIST_KEYS = {
 folder: 'mossad_global_subfolder_history_v1',
 tag: 'mossad_global_tag_history_v1'
@@ -22050,6 +22294,96 @@ folder: 'mossad_global_subfolder_pinned_v1',
 tag: 'mossad_global_tag_pinned_v1'
 };
 const GM_KNOWN_TAGS_KEY = 'mossad_known_tags_cache_v1';
+const GM_KNOWN_PERSONS_KEY = 'mossad_known_persons_cache_v1';
+const GM_TAG_ROUTES_KEY = 'mossad_tag_routes_v1';
+const LONG_PRESS_MS = 1200;
+const LONG_PRESS_MOVE_PX = 8;
+const _readGmJson = (key, fallback) => {
+try {
+const raw = (typeof GM_getValue === 'function') ? GM_getValue(key, null) : localStorage.getItem(key);
+return raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : fallback;
+} catch (_) { return fallback; }
+};
+const _writeGmJson = (key, value) => {
+try {
+const json = JSON.stringify(value);
+if (typeof GM_setValue === 'function') GM_setValue(key, json);
+else localStorage.setItem(key, json);
+} catch (_) {}
+};
+const loadTagRoutes = () => {
+const obj = _readGmJson(GM_TAG_ROUTES_KEY, {});
+if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
+const out = {};
+for (const [k, rec] of Object.entries(obj)) {
+if (!rec || typeof rec !== 'object') continue;
+const pv = _wpValidateRelFolder(rec.photo);
+const vv = _wpValidateRelFolder(rec.video);
+const photo = pv.ok ? pv.value : '';
+const video = vv.ok ? vv.value : '';
+if (photo || video) {
+out[String(k).toLowerCase()] = { tag: String(rec.tag || k).trim(), photo, video, updatedAt: Number(rec.updatedAt) || 0 };
+}
+}
+return out;
+};
+const getTagRoute = (val) => {
+const key = String(val || '').trim().toLowerCase();
+if (!key) return null;
+return loadTagRoutes()[key] || null;
+};
+const setTagRoute = (val, photoRaw, videoRaw) => {
+const tag = String(val || '').trim();
+const pv = _wpValidateRelFolder(photoRaw);
+const vv = _wpValidateRelFolder(videoRaw);
+if (!pv.ok || !vv.ok) return { ok: false, error: !pv.ok ? 'Фото: недопустимый путь' : 'Видео: недопустимый путь' };
+const map = loadTagRoutes();
+const key = tag.toLowerCase();
+if (!pv.value && !vv.value) {
+delete map[key];
+} else {
+map[key] = { tag, photo: pv.value, video: vv.value, updatedAt: Date.now() };
+}
+_writeGmJson(GM_TAG_ROUTES_KEY, map);
+if (window._mossadSessionTagRoutes && String(window._mossadSessionTagRoutes.tag || '').toLowerCase() === key) {
+window._mossadSessionTagRoutes = (pv.value || vv.value) ? { tag, photo: pv.value, video: vv.value } : null;
+}
+syncPersistedSession();
+return { ok: true, route: map[key] || null };
+};
+const normalizeKnownPersons = (arr) => {
+if (!Array.isArray(arr)) return [];
+const out = [];
+for (const p of arr) {
+if (!p || typeof p !== 'object') continue;
+const name = String(p.name || '').trim();
+if (!name) continue;
+const pv = _wpValidateRelFolder(p.photo);
+const vv = _wpValidateRelFolder(p.video);
+out.push({
+name,
+category: typeof p.category === 'string' ? p.category.trim() : '',
+aliases: Array.isArray(p.aliases) ? p.aliases.map(a => String(a || '').trim()).filter(Boolean) : [],
+photo: pv.ok ? pv.value : '',
+video: vv.ok ? vv.value : ''
+});
+}
+return out;
+};
+const loadCachedKnownPersons = () => normalizeKnownPersons(_readGmJson(GM_KNOWN_PERSONS_KEY, []));
+const hasRoutePaths = (r) => Boolean(r && (r.photo || r.video));
+const effectiveRouteForTag = (val, personInfo) => {
+const userRoute = getTagRoute(val);
+if (hasRoutePaths(userRoute)) return { photo: userRoute.photo, video: userRoute.video, source: 'user' };
+if (hasRoutePaths(personInfo)) return { photo: personInfo.photo || '', video: personInfo.video || '', source: 'registry' };
+return { photo: '', video: '', source: '' };
+};
+const applyTagRoute = (tagName, route) => {
+if (!hasRoutePaths(route)) return false;
+window._mossadSessionTagRoutes = { tag: tagName, photo: route.photo || '', video: route.video || '' };
+syncPersistedSession();
+return true;
+};
 const loadGlobalList = (modeKey) => {
 try {
 const k = GM_HIST_KEYS[modeKey];
@@ -22146,7 +22480,12 @@ if (data && data.ok && Array.isArray(data.tags)) {
 const json = JSON.stringify(data.tags);
 if (typeof GM_setValue === 'function') GM_setValue(GM_KNOWN_TAGS_KEY, json);
 else localStorage.setItem(GM_KNOWN_TAGS_KEY, json);
-if (onUpdate) onUpdate(data.tags);
+let persons = loadCachedKnownPersons();
+if (Array.isArray(data.persons)) {
+persons = normalizeKnownPersons(data.persons);
+_writeGmJson(GM_KNOWN_PERSONS_KEY, persons);
+}
+if (onUpdate) onUpdate(data.tags, persons);
 }
 } catch (_) {}
 }
@@ -22175,13 +22514,25 @@ return false;
 return checkOne(q) || (qFlip !== q && checkOne(qFlip));
 };
 const openEditPopover = (mode) => {
+_editPopoverEl = createEditPopoverEl();
 const viewer = rootDomain === 'grok.com' && typeof _grokHasOpenViewer === 'function'
 ? _grokHasOpenViewer() : null;
 const host = viewer || _pillEl;
 if (_editPopoverEl.parentElement !== host) host.appendChild(_editPopoverEl);
+const pillRect = _pillEl && _pillEl.getBoundingClientRect ? _pillEl.getBoundingClientRect() : null;
+if (pillRect && pillRect.width > 0) {
+const vw = window.innerWidth || 1024;
+const vh = window.innerHeight || 768;
+const topPos = Math.max(8, Math.min(vh - 160, Math.round(pillRect.bottom + 6)));
+const leftPos = Math.max(8, Math.min(vw - 290, Math.round(pillRect.right - 280)));
+_editPopoverEl.style.top = topPos + 'px';
+_editPopoverEl.style.left = leftPos + 'px';
+_editPopoverEl.style.right = 'auto';
+} else {
+_editPopoverEl.style.top = '48px';
+_editPopoverEl.style.right = '12px';
 _editPopoverEl.style.left = 'auto';
-_editPopoverEl.style.right = viewer ? '12px' : '0';
-_editPopoverEl.style.top = viewer ? '12px' : 'calc(100% + 6px)';
+}
 _editMode = mode;
 _infoOpen = false;
 _infoCardEl.style.display = 'none';
@@ -22192,19 +22543,26 @@ const curVal = isFolder
 : mossadSessionTagWithCurrentSeparator();
 _editPopoverEl.innerHTML = '';
 const headerRow = document.createElement('div');
-headerRow.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:5px;';
+headerRow.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:5px; cursor:move; user-select:none;';
 const titleEl = document.createElement('div');
 titleEl.style.cssText = 'font-weight:700; color:#93c5fd;';
-titleEl.textContent = isFolder ? '📁 Подпапка для этой вкладки (до F5):' : '🏷 Временный тег файла (до F5):';
+const paintTitle = () => {
+const pLabel = isPersistSessionOn() ? 'постоянно' : 'до F5';
+titleEl.textContent = isFolder ? `📁 Подпапка (${pLabel}):` : `🏷 Тег файла (${pLabel}):`;
+};
+paintTitle();
 const matchToggle = document.createElement('button');
 matchToggle.type = 'button';
 const paintMatchToggle = () => {
 const any = !!(typeof config !== 'undefined' && config && config.watchTagMatchAny);
+const modeLabel = any ? '·аб·' : '^аб';
 matchToggle.title = any
-? 'Поиск: в любой части слова (клик — с начала)'
-: 'Поиск: с начала слова (клик — в любой части)';
-matchToggle.style.cssText = `position:relative; width:28px; height:15px; border-radius:9999px; border:1px solid ${any ? '#38bdf8' : '#4b5563'}; background:${any ? 'rgba(56,189,248,0.35)' : 'rgba(55,65,81,0.75)'}; cursor:pointer; padding:0; flex:none; transition:background 0.15s, border-color 0.15s;`;
-matchToggle.innerHTML = `<span style="position:absolute; top:1px; left:${any ? '13px' : '1px'}; width:11px; height:11px; border-radius:9999px; background:${any ? '#7dd3fc' : '#9ca3af'}; transition:left 0.15s;"></span>`;
+? 'Поиск подсказок: в любой части слова (НЕ настройка сброса F5; клик — с начала слова)'
+: 'Поиск подсказок: с начала слова (НЕ настройка сброса F5; клик — в любой части)';
+matchToggle.setAttribute('aria-label', matchToggle.title);
+matchToggle.setAttribute('aria-pressed', String(any));
+matchToggle.style.cssText = `display:inline-flex; align-items:center; justify-content:center; min-width:34px; height:17px; border-radius:9999px; border:1px solid ${any ? '#38bdf8' : '#4b5563'}; background:${any ? 'rgba(56,189,248,0.28)' : 'rgba(55,65,81,0.75)'}; color:${any ? '#7dd3fc' : '#cbd5e1'}; cursor:pointer; padding:0 5px; flex:none; font:700 9px/1 monospace; transition:background 0.15s, border-color 0.15s;`;
+matchToggle.textContent = modeLabel;
 };
 paintMatchToggle();
 headerRow.appendChild(titleEl);
@@ -22220,10 +22578,10 @@ inp.style.cssText = 'flex:1; min-width:0; background:#1f2937; border:1px solid #
 const saveVal = (advanceToTag = false) => {
 const v = inp.value.trim();
 const finish = (message) => {
-closeEditPopover();
+if (!(isFolder && advanceToTag)) closeEditPopover();
 syncSessionButtons();
-showToast(message);
 if (isFolder && advanceToTag) openEditPopover('tag');
+showToast(message);
 };
 if (!isFolder) {
 const sep = _wpGetTagSep();
@@ -22232,23 +22590,28 @@ window._mossadSessionTagSep = sep;
 const normTags = tags.join(sep);
 window._mossadSessionTag = normTags;
 tags.forEach(tag => recordGlobalItem('tag', tag));
+syncPersistedSession();
 finish(normTags ? `🏷 Тег вкладки: ${normTags}` : '🏷 Тег вкладки сброшен');
 return;
 }
+const prevSub = _wpNormWinFolder((typeof window._mossadSessionSubfolder === 'string') ? window._mossadSessionSubfolder : '').replace(/^\\+|\\+$/g, '');
 if (!v) {
 window._mossadSessionSubfolder = '';
+if (!advanceToTag || prevSub) window._mossadSessionTagRoutes = null;
+syncPersistedSession();
 finish('📁 Подпапка вкладки сброшена');
 return;
 }
-const normWin = _wpNormWinFolder(v).replace(/^\\+|\\+$/g, '');
-const normSlash = normWin.replace(/\\/g, '/');
-if (!normWin || normWin.includes(':') || normSlash.split('/').includes('..') || /[<>:"|?*]/.test(normSlash)) {
+const check = _wpValidateRelFolder(v);
+if (!check.ok || !check.value) {
 showToast('❌ Недопустимая подпапка (укажите путь внутри «Загрузок» без диска и <>:"|?*)', true, 4000);
 return;
 }
-window._mossadSessionSubfolder = normWin;
-recordGlobalItem('folder', normWin);
-finish(`📁 Подпапка: ${normWin}`);
+window._mossadSessionSubfolder = check.value;
+if (!advanceToTag || check.value !== prevSub) window._mossadSessionTagRoutes = null;
+recordGlobalItem('folder', check.value);
+syncPersistedSession();
+finish(`📁 Подпапка: ${check.value}`);
 };
 _activePopoverSaveFn = saveVal;
 const btnOk = document.createElement('button');
@@ -22265,39 +22628,20 @@ btnClr.onclick = () => { inp.value = ''; saveVal(); };
 const wRoute = document.createElement('button');
 wRoute.type = 'button';
 wRoute.textContent = 'W\\';
-wRoute.title = 'Сохранять в W\\ при заданной подпапке или теге. Без них — в загрузки браузера. До F5.';
+wRoute.title = 'По умолчанию папка или тег → W\\. Без обоих → корень. Выключи W до F5 для раздельных папок и Pics.';
 wRoute.style.cssText = 'flex:none;cursor:pointer;background:#162337;color:#7dd3fc;border:1px solid currentColor;border-radius:4px;padding:3px 5px;font:bold 12px monospace;';
 const paintW = () => {
-wRoute.setAttribute('aria-pressed', String(!!window._mossadSessionW));
-wRoute.style.opacity = window._mossadSessionW ? '1' : '0.45';
+wRoute.setAttribute('aria-pressed', String(window._mossadSessionW !== false));
+wRoute.style.opacity = window._mossadSessionW !== false ? '1' : '0.45';
 };
 wRoute.onclick = () => {
-window._mossadSessionW = !window._mossadSessionW;
+window._mossadSessionW = window._mossadSessionW === false;
 paintW();
 inp.focus();
 };
 paintW();
 row.appendChild(wRoute);
 row.appendChild(inp);
-if (isFolder && navigator.clipboard?.readText) {
-const btnPaste = document.createElement('button');
-btnPaste.type = 'button';
-btnPaste.textContent = '📋';
-btnPaste.title = 'Вставить путь из буфера обмена';
-btnPaste.style.cssText = 'background:#1f2937; border:1px solid #4b5563; border-radius:4px; padding:3px 6px; cursor:pointer; font-size:11px;';
-btnPaste.onclick = async () => {
-try {
-const clip = (await navigator.clipboard.readText()).trim();
-if (_editMode !== 'folder' || !_editPopoverEl.contains(inp)) return;
-if (clip && !/[\r\n]/.test(clip)) {
-inp.value = _wpNormWinFolder(clip);
-inp.focus();
-renderHistoryList();
-}
-} catch (_) {}
-};
-row.appendChild(btnPaste);
-}
 if (isFolder && typeof window.showDirectoryPicker === 'function') {
 const btnPick = document.createElement('button');
 btnPick.type = 'button';
@@ -22320,9 +22664,29 @@ row.appendChild(btnOk);
 row.appendChild(btnClr);
 _editPopoverEl.appendChild(headerRow);
 _editPopoverEl.appendChild(row);
+const persistRow = document.createElement('label');
+persistRow.style.cssText = 'display:flex; align-items:center; gap:5px; margin-top:5px; font-size:10px; color:#cbd5e1; cursor:pointer; user-select:none;';
+const persistCb = document.createElement('input');
+persistCb.type = 'checkbox';
+persistCb.setAttribute('data-mossad-persist-cb', '1');
+persistCb.checked = isPersistSessionOn();
+persistCb.style.cssText = 'accent-color:#38bdf8; cursor:pointer; margin:0;';
+persistCb.onchange = () => {
+setPersistSessionOn(persistCb.checked);
+paintTitle();
+syncSessionButtons();
+inp.focus({ preventScroll: true });
+};
+const persistLbl = document.createElement('span');
+persistLbl.textContent = 'Хранить постоянно (в этом профиле)';
+persistRow.appendChild(persistCb);
+persistRow.appendChild(persistLbl);
+_editPopoverEl.appendChild(persistRow);
 const listBox = document.createElement('div');
 listBox.style.cssText = 'margin-top:6px; flex:1 1 auto; min-height:60px; overflow-y:auto; display:flex; flex-direction:column; gap:2px;';
 let knownTags = isFolder ? [] : loadCachedKnownTags();
+let knownPersons = isFolder ? [] : loadCachedKnownPersons();
+let routeEditorBox = null;
 let visibleRows = [];
 let activeIdx = -1;
 const completeFolder = (val) => {
@@ -22331,6 +22695,115 @@ inp.focus({ preventScroll: true });
 inp.setSelectionRange(inp.value.length, inp.value.length);
 activeIdx = -1;
 renderHistoryList();
+};
+const closeRouteEditor = () => {
+cancelLongPressTimer();
+if (routeEditorBox) {
+routeEditorBox.remove();
+routeEditorBox = null;
+}
+listBox.style.display = visibleRows.length ? 'flex' : 'none';
+row.style.display = 'flex';
+headerRow.style.display = 'flex';
+if (inp.isConnected) inp.focus({ preventScroll: true });
+};
+const openRouteEditor = (tagName, personInfo) => {
+cancelLongPressTimer();
+if (routeEditorBox) routeEditorBox.remove();
+const cur = effectiveRouteForTag(tagName, personInfo);
+row.style.display = 'none';
+headerRow.style.display = 'none';
+listBox.style.display = 'none';
+routeEditorBox = document.createElement('div');
+routeEditorBox.setAttribute('data-mossad-route-editor', '1');
+routeEditorBox.style.cssText = 'display:flex; flex-direction:column; gap:6px; flex:1 1 auto; overflow-y:auto;';
+const reTitle = document.createElement('div');
+reTitle.style.cssText = 'font-weight:700; color:#fde68a; font-size:11px;';
+reTitle.textContent = personInfo
+? `👤 Маршруты: ${tagName}${personInfo.category ? ` (${personInfo.category})` : ''}`
+: `📁 Маршруты тега: ${tagName}`;
+const reHint = document.createElement('div');
+reHint.style.cssText = 'color:#9ca3af; font-size:10px; line-height:1.25;';
+reHint.textContent = (personInfo ? 'Персонаж из реестра. ' : 'Обычный тег (не подтверждает личность). ')
++ 'Явный маршрут перекрывает W\\ и 14Pics_HERE для своего типа; пустое поле — обычный маршрут. Папки не создаются заранее.';
+const mkRouteField = (labelText, fieldName, val, ph) => {
+const wrapF = document.createElement('label');
+wrapF.style.cssText = 'display:flex; flex-direction:column; gap:2px; font-size:10px; color:#cbd5e1;';
+wrapF.textContent = labelText;
+const finp = document.createElement('input');
+finp.type = 'text';
+finp.autocomplete = 'off';
+finp.value = val || '';
+finp.placeholder = ph;
+finp.setAttribute('data-mossad-route-field', fieldName);
+finp.style.cssText = 'background:#1f2937; border:1px solid #374151; border-radius:4px; color:#fff; padding:4px 6px; font-size:11px;';
+wrapF.appendChild(finp);
+return { wrapF, finp };
+};
+const photoF = mkRouteField('Фото/изображения (относит. путь):', 'photo', cur.photo, 'Напр.: 1_known\\Name\\pics');
+const videoF = mkRouteField('Видео (относит. путь):', 'video', cur.video, 'Напр.: 1_known\\Name\\vids');
+const errEl = document.createElement('div');
+errEl.setAttribute('data-mossad-route-error', '1');
+errEl.style.cssText = 'display:none; color:#fca5a5; font-size:10px;';
+const btns = document.createElement('div');
+btns.style.cssText = 'display:flex; gap:4px; margin-top:2px;';
+const btnSave = document.createElement('button');
+btnSave.type = 'button';
+btnSave.textContent = 'Сохранить';
+btnSave.setAttribute('data-mossad-route-save', '1');
+btnSave.style.cssText = 'background:#2563eb; border:none; color:#fff; border-radius:4px; padding:4px 8px; cursor:pointer; font-weight:700; font-size:11px;';
+const btnClear = document.createElement('button');
+btnClear.type = 'button';
+btnClear.textContent = 'Очистить';
+btnClear.setAttribute('data-mossad-route-clear', '1');
+btnClear.style.cssText = 'background:#7f1d1d; border:none; color:#fecaca; border-radius:4px; padding:4px 8px; cursor:pointer; font-weight:700; font-size:11px;';
+const btnBack = document.createElement('button');
+btnBack.type = 'button';
+btnBack.textContent = 'Назад';
+btnBack.setAttribute('data-mossad-route-back', '1');
+btnBack.style.cssText = 'background:#374151; border:none; color:#e5e7eb; border-radius:4px; padding:4px 8px; cursor:pointer; font-size:11px; margin-left:auto;';
+btnSave.onclick = (ev) => {
+ev.stopPropagation();
+const res = setTagRoute(tagName, photoF.finp.value, videoF.finp.value);
+if (!res.ok) {
+errEl.textContent = `${res.error} (только относительный путь без диска, .. и <>:"|?*)`;
+errEl.style.display = 'block';
+return;
+}
+syncSessionButtons();
+showToast(res.route ? `📁 Маршруты сохранены: ${tagName}` : `📁 Маршруты очищены: ${tagName}`);
+closeRouteEditor();
+renderHistoryList();
+};
+btnClear.onclick = (ev) => {
+ev.stopPropagation();
+setTagRoute(tagName, '', '');
+syncSessionButtons();
+showToast(`📁 Маршруты очищены: ${tagName}`);
+closeRouteEditor();
+renderHistoryList();
+};
+btnBack.onclick = (ev) => { ev.stopPropagation(); closeRouteEditor(); };
+btns.append(btnSave, btnClear, btnBack);
+routeEditorBox.append(reTitle, reHint, photoF.wrapF, videoF.wrapF, errEl, btns);
+_editPopoverEl.appendChild(routeEditorBox);
+photoF.finp.focus({ preventScroll: true });
+};
+const commitTagEntry = (entry) => {
+const { prefix } = _wpSplitActiveTag(inp.value);
+inp.value = prefix + entry.val;
+if (entry.kind === 'person') {
+const applied = applyTagRoute(entry.val, entry.route);
+saveVal(false);
+if (!applied) {
+showToast(`🏷 Тег вкладки: ${entry.val} (маршрут не задан — удерживайте 📁)`, false, 3500);
+} else {
+const parts = [entry.route.photo ? `Фото→${entry.route.photo}` : '', entry.route.video ? `Видео→${entry.route.video}` : ''].filter(Boolean).join(', ');
+showToast(`👤 ${entry.val}: ${parts}`, false, 3000);
+}
+return;
+}
+saveVal(false);
 };
 const highlightActive = () => {
 visibleRows.forEach((entry, idx) => {
@@ -22343,12 +22816,23 @@ try { entry.el.scrollIntoView({ block: 'nearest' }); } catch (_) {}
 });
 };
 const renderHistoryList = () => {
-const selected = visibleRows[activeIdx]?.val;
+const prev = visibleRows[activeIdx];
+const selectedKey = prev ? `${prev.kind}:${prev.val}` : '';
+cancelLongPressTimer();
 listBox.innerHTML = '';
 visibleRows = [];
 const rawQ = isFolder ? _wpNormWinFolder(inp.value) : _wpSplitActiveTag(inp.value).query;
 const matchAny = !!config.watchTagMatchAny;
 const pinned = new Map(loadPinnedList(mode).map((val, idx) => [val.toLowerCase(), idx]));
+const personMap = new Map();
+if (!isFolder) {
+for (const p of knownPersons) {
+personMap.set(p.name.toLowerCase(), p);
+for (const al of p.aliases || []) {
+if (!personMap.has(al.toLowerCase())) personMap.set(al.toLowerCase(), p);
+}
+}
+}
 const items = new Map();
 for (const entry of loadGlobalList(mode)) {
 items.set(entry.val.toLowerCase(), { ...entry, isHistory: true });
@@ -22359,6 +22843,12 @@ const name = val.trim();
 const key = name.toLowerCase();
 if (!items.has(key)) items.set(key, { val: name, isHistory: false });
 }
+if (!isFolder) {
+for (const p of knownPersons) {
+const key = p.name.toLowerCase();
+if (!items.has(key)) items.set(key, { val: p.name, isHistory: false });
+}
+}
 const matches = Array.from(items.values())
 .filter(it => _itemMatchesQuery(it.val, rawQ, matchAny, isFolder))
 .map(it => ({ ...it, pinIndex: pinned.get(it.val.toLowerCase()) ?? Infinity }))
@@ -22368,22 +22858,47 @@ if (a.pinIndex !== b.pinIndex) return a.pinIndex - b.pinIndex;
 const recency = (Number(b.lastUsed) || 0) - (Number(a.lastUsed) || 0);
 return recency || a.val.localeCompare(b.val, undefined, { sensitivity: 'base', numeric: true });
 });
-listBox.style.display = matches.length ? 'flex' : 'none';
+const displayEntries = [];
+for (const item of matches) {
+const personInfo = isFolder ? null : (personMap.get(item.val.toLowerCase()) || null);
+if (personInfo) {
+displayEntries.push({
+...item,
+kind: 'person',
+personInfo,
+route: effectiveRouteForTag(item.val, personInfo)
+});
+}
+displayEntries.push({
+...item,
+kind: 'tag',
+personInfo: null,
+route: isFolder ? null : (getTagRoute(item.val) || { photo: '', video: '', source: '' })
+});
+}
+listBox.style.display = (!routeEditorBox && displayEntries.length) ? 'flex' : 'none';
 const appendItemRow = (item) => {
+const isPersonRow = item.kind === 'person';
 const r = document.createElement('div');
-r.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:4px; padding:3px 5px; border-radius:4px; cursor:pointer; background:rgba(255,255,255,0.03);';
+r.setAttribute('data-mossad-row-kind', item.kind);
+r.style.cssText = `display:flex; align-items:center; justify-content:space-between; gap:4px; padding:3px 5px; border-radius:4px; cursor:pointer; background:${isPersonRow ? 'rgba(245,158,11,0.08)' : 'rgba(255,255,255,0.03)'};`;
 r.onmousedown = (e) => { if (e.button === 0) e.preventDefault(); };
 const isPinned = Number.isFinite(item.pinIndex);
-const rowIdx = visibleRows.length;
-visibleRows.push({ val: item.val, el: r });
-if (!isFolder) r.onmouseenter = () => { activeIdx = rowIdx; highlightActive(); };
+visibleRows.push({ val: item.val, kind: item.kind, route: item.route, personInfo: item.personInfo, el: r });
 const lbl = document.createElement('span');
-const lblColor = item.isHistory ? (isPinned ? '#fde68a' : '#e5e7eb') : '#c4b5fd';
+const lblColor = isPersonRow ? '#fde68a' : (item.isHistory ? (isPinned ? '#fde68a' : '#e5e7eb') : '#c4b5fd');
 lbl.style.cssText = `flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:${lblColor};`;
-lbl.textContent = item.val;
+lbl.textContent = isPersonRow ? `👤 ${item.val}` : item.val;
+if (isPersonRow) {
+const routeInfo = hasRoutePaths(item.route)
+? [item.route.photo ? `Фото: ${item.route.photo}` : '', item.route.video ? `Видео: ${item.route.video}` : ''].filter(Boolean).join(' | ')
+: 'маршрут не задан — удерживайте 📁';
+lbl.title = `${item.val} (персонаж${item.personInfo?.category ? ' · ' + item.personInfo.category : ''}: тег + папка · ${routeInfo})`;
+} else {
 lbl.title = item.isHistory
 ? `${item.val} (использований: ${item.count || 1})`
 : `${item.val} (ещё не использован)`;
+}
 const actions = document.createElement('div');
 actions.style.cssText = 'display:inline-flex; align-items:center; gap:2px; flex:none;';
 if (!isFolder) {
@@ -22401,6 +22916,51 @@ activeIdx = -1;
 renderHistoryList();
 };
 actions.appendChild(addNextBtn);
+const routeBtn = document.createElement('button');
+routeBtn.type = 'button';
+routeBtn.setAttribute('data-mossad-route-btn', '1');
+const hasRt = hasRoutePaths(item.route);
+routeBtn.textContent = '📁';
+routeBtn.title = hasRt
+? `${[item.route.photo ? `Фото: ${item.route.photo}` : '', item.route.video ? `Видео: ${item.route.video}` : ''].filter(Boolean).join(' | ')} (клик — применить; удержание 1,2 с — редактор)`
+: 'Маршрут не задан (удерживайте 1,2 с, чтобы задать пути Фото/Видео)';
+routeBtn.style.cssText = `background:transparent; border:none; cursor:pointer; font-size:10px; padding:0 2px; line-height:1; opacity:${hasRt ? '1' : '0.35'}; filter:${hasRt ? 'none' : 'grayscale(1)'};`;
+let lpTriggered = false;
+let lpX = 0;
+let lpY = 0;
+routeBtn.addEventListener('pointerdown', (ev) => {
+if (ev.button !== 0) return;
+ev.stopPropagation();
+cancelLongPressTimer();
+lpTriggered = false;
+lpX = ev.clientX || 0;
+lpY = ev.clientY || 0;
+_longPressTimer = setTimeout(() => {
+_longPressTimer = null;
+lpTriggered = true;
+openRouteEditor(item.val, item.personInfo);
+}, LONG_PRESS_MS);
+});
+routeBtn.addEventListener('pointermove', (ev) => {
+if (!_longPressTimer) return;
+if (Math.hypot((ev.clientX || 0) - lpX, (ev.clientY || 0) - lpY) > LONG_PRESS_MOVE_PX) {
+cancelLongPressTimer();
+}
+});
+routeBtn.addEventListener('pointerup', cancelLongPressTimer);
+routeBtn.addEventListener('pointercancel', cancelLongPressTimer);
+routeBtn.addEventListener('pointerleave', cancelLongPressTimer);
+routeBtn.onclick = (ev) => {
+ev.stopPropagation();
+cancelLongPressTimer();
+if (lpTriggered) { lpTriggered = false; return; }
+if (hasRoutePaths(item.route)) {
+commitTagEntry({ val: item.val, kind: 'person', route: item.route, personInfo: item.personInfo });
+} else {
+showToast('Удерживайте 📁 1,2 с, чтобы задать пути Фото/Видео', false, 2500);
+}
+};
+actions.appendChild(routeBtn);
 }
 const pinBtn = document.createElement('button');
 pinBtn.type = 'button';
@@ -22432,18 +22992,15 @@ r.onclick = () => {
 if (isFolder) {
 completeFolder(item.val);
 return;
-} else {
-const { prefix } = _wpSplitActiveTag(inp.value);
-inp.value = prefix + item.val;
 }
-saveVal();
+commitTagEntry({ val: item.val, kind: item.kind, route: item.route, personInfo: item.personInfo });
 };
 r.appendChild(lbl);
 r.appendChild(actions);
 listBox.appendChild(r);
 };
-matches.forEach(appendItemRow);
-activeIdx = visibleRows.findIndex(entry => entry.val === selected);
+displayEntries.forEach(appendItemRow);
+activeIdx = selectedKey ? visibleRows.findIndex(entry => `${entry.kind}:${entry.val}` === selectedKey) : -1;
 highlightActive();
 };
 matchToggle.onclick = (e) => {
@@ -22465,7 +23022,7 @@ renderHistoryList();
 inp.addEventListener('compositionend', renderHistoryList);
 _editPopoverEl._mossadInputKey = (ke) => {
 ke.stopPropagation();
-if (ke.isComposing) return;
+if (ke.isComposing || routeEditorBox) return;
 if (ke.key === 'ArrowDown') {
 if (!visibleRows.length) return;
 ke.preventDefault();
@@ -22499,26 +23056,33 @@ if (activeIdx >= 0 && visibleRows[activeIdx]) {
 if (isFolder) {
 completeFolder(visibleRows[activeIdx].val);
 return;
-} else {
-const { prefix } = _wpSplitActiveTag(inp.value);
-inp.value = prefix + visibleRows[activeIdx].val;
 }
+commitTagEntry(visibleRows[activeIdx]);
+return;
 }
-saveVal(true);
+saveVal(false);
 }
 };
 renderHistoryList();
 _editPopoverEl.appendChild(listBox);
 if (typeof mossadWinAttach === 'function') {
-mossadWinAttach(_editPopoverEl, isFolder ? 'watchpop_folder' : 'watchpop_tag', { resize: true, move: false });
+mossadWinAttach(_editPopoverEl, isFolder ? 'watchpop_folder' : 'watchpop_tag', { handle: headerRow, resize: true, move: true });
 }
 _editPopoverEl.style.display = 'flex';
 inp.focus({ preventScroll: true });
 inp.select();
+window.requestAnimationFrame?.(() => {
+if (_editMode === mode && inp.isConnected && document.activeElement !== inp &&
+(document.activeElement === document.body || document.activeElement === viewer ||
+document.activeElement === _folderBtn || document.activeElement === _tagBtn)) {
+inp.focus({ preventScroll: true });
+}
+});
 if (!isFolder) {
-fetchKnownTagsFromBridge((tags) => {
+fetchKnownTagsFromBridge((tags, persons) => {
 if (_editMode !== 'tag' || !_editPopoverEl.contains(inp)) return;
 knownTags = tags;
+if (Array.isArray(persons)) knownPersons = persons;
 renderHistoryList();
 });
 }
@@ -22557,6 +23121,8 @@ return true;
 _pillEl.appendChild(_folderBtn);
 _pillEl.appendChild(_photoRouteBtn);
 _pillEl.appendChild(_tagBtn);
+_pillEl.appendChild(_starBtn);
+_pillEl.appendChild(_starBarEl);
 _pillEl.appendChild(_infoCardEl);
 _pillEl.appendChild(_deepCardEl);
 _pillEl.appendChild(_editPopoverEl);
@@ -22569,6 +23135,7 @@ if (typeof window.checkMossadPillsWrapVisibility === 'function') {
 window.checkMossadPillsWrapVisibility();
 }
 syncPollTimer();
+syncStarBar();
 if (enabled) evaluateWatchState(true);
 };
 applyCheckHistoryVisibility();
@@ -22579,12 +23146,14 @@ window.addEventListener('mossad:history-updated', () => evaluateWatchState(true)
 window.addEventListener('mossad:hf-iframe-media', () => evaluateWatchState(false));
 window.addEventListener('mossad:pills-visibility-changed', (ev) => {
 syncPollTimer();
+syncStarBar();
 if (ev?.detail?.hidden) closeEditPopover();
 else evaluateWatchState(true);
 });
 window.addEventListener('mossad:check-history-changed', applyCheckHistoryVisibility);
 window.addEventListener('mossad:script-paused-changed', (ev) => {
 syncPollTimer();
+syncStarBar();
 if (ev?.detail?.paused) closeEditPopover();
 else evaluateWatchState(true);
 });
@@ -24570,7 +25139,7 @@ modal.style.cssText = `
 modal.innerHTML = `
             <div style="display:flex; align-items:center; gap:8px;">
               <h3 style="margin:0; color:#fff; font-size:16px;" data-mossad-label="settingsTitle">${LH('settingsTitle')}</h3>
-              <span style="font-size:10px;color:#9ca3af;white-space:nowrap;">v${SCRIPT_VERSION} · 2026-12-27</span>
+              <span style="font-size:10px;color:#9ca3af;white-space:nowrap;">v${SCRIPT_VERSION} · 2026-12-30</span>
               <a href="https://raw.githubusercontent.com/eldmans/tm-scripts/grok/mossad.user.js"
                  target="_blank" rel="noopener" title="Обновить скрипт в Tampermonkey" aria-label="Обновить скрипт"
                  style="margin-left:auto;color:#60a5fa;text-decoration:none;font-size:13px;line-height:1;">🔄</a>
@@ -24986,6 +25555,33 @@ return `
             </div>
         `;
 const list = modal.querySelector('#mossad-hk-list');
+const checkBar = document.createElement('div');
+checkBar.style.cssText = 'display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:12px;margin:6px;color:#ddd';
+const checkOption = (title, state, change) => {
+const label = document.createElement('label');
+const box = document.createElement('input');
+box.type = 'checkbox';
+box.checked = state;
+box.onchange = () => change(box.checked);
+label.append(box, document.createTextNode(title));
+checkBar.append(label);
+};
+checkOption('Большой режим на ' + rootDomain, mossadLargeEnabled(), large => {
+mossadCheckSet({large,done:{...mossadCheckPrefs().done,xvDoubleSize:false}});
+if (large && !config.hk.xvDoubleSize?.key) {
+mossadHkSetSite('xvDoubleSize',true);
+config.hk.xvDoubleSize = normalizeHotkeyBinding(DEFAULT_CONFIG.hk.xvDoubleSize);
+mossadHkPersist();
+modal._mossadRenderHotkeys?.();
+}
+});
+checkOption('Проверять ошибки клавиш здесь',!mossadCheckPrefs().off, checked => mossadCheckSet({off:!checked}));
+const recheck = document.createElement('button');
+recheck.type = 'button';
+recheck.textContent = 'Сбросить ответы';
+recheck.onclick = () => { mossadCheckSet({done:{}}); showToast('Ответы сброшены для ' + rootDomain); };
+checkBar.append(recheck);
+list.before(checkBar);
 const HOTKEY_CATEGORIES = [
 { id: 'cat-player', title: '🎬 Слайд-шоу и медиаплеер', keys: ['galleryPlayPause', 'slideshowStart', 'galleryStop', 'playPause', 'sound', 'expand', 'xvDoubleSize', 'stickyPlayer', 'playInWindow'] },
 { id: 'cat-nav', title: '🎞 Листание и навигация по кадрам', keys: ['nextSlide', 'prevSlide', 'nextGroup', 'prevGroup', 'rewind', 'grokFirstSlide', 'grokHistBack', 'grokHistFwd', 'grokLastSlide'] },
@@ -24997,7 +25593,7 @@ galleryPlayPause: 'Большое слайдшоу: Плей/Пауза',
 slideshowStart: 'Малое слайдшоу / ракета',
 galleryStop: 'Стоп большого слайдшоу',
 playPause: 'Пауза/Плей видео',
-sound: 'Звук вкл/выкл',
+sound: 'Полный mute (звук вкл/выкл)',
 expand: '⛶ Развернуть / полный экран',
 xvDoubleSize: '🔲 Большой режим плеера / Large Mode',
 stickyPlayer: '📌 Закрепить видео в углу (Sticky Player)',
@@ -25037,7 +25633,11 @@ label.style.cssText = 'font-size:13px; flex:1; cursor:grab; user-select:none; -w
 const slotDiv = document.createElement('div');
 slotDiv.style.cssText = 'display:flex; gap:2px; align-items:center;';
 const cur = () => normalizeHotkeyBinding(config.hk[k]);
-const setHk = (h) => { config.hk[k] = normalizeHotkeyBinding(h); Settings.save(); };
+const setHk = (h) => {
+config.hk[k] = normalizeHotkeyBinding(h);
+mossadCheckSet({done:{...mossadCheckPrefs().done,[k]:false}});
+Settings.save();
+};
 const btn = document.createElement('button');
 btn.className = 'mossad-hk-key';
 btn.style.cssText = `background:#374151; border:none; color:#3b82f6; padding:4px 10px; border-radius:4px; cursor:pointer; min-width:60px; font-weight:bold; font-size:12px; text-align:center;`;
@@ -26466,27 +27066,78 @@ recordGeometry();
 }, 1500);
 showToast('📺 Открыто плавающее окно (позиция сохраняется в ПЗУ/GIT)');
 }
+function mossadCheckPrefs() {
+const key = 'mossad_key_checks_v1:' + rootDomain;
+try {
+return JSON.parse(typeof GM_getValue === 'function' ? GM_getValue(key, '{}') : localStorage.getItem(key)) || {};
+} catch (_) { return {}; }
+}
+function mossadCheckSet(patch) {
+const key = 'mossad_key_checks_v1:' + rootDomain;
+const value = JSON.stringify({...mossadCheckPrefs(), ...patch});
+if (typeof GM_setValue === 'function') GM_setValue(key, value);
+else localStorage.setItem(key, value);
+}
+function mossadCheckFailure(action, message) {
+const hk = config.hk?.[action];
+const prefs = mossadCheckPrefs();
+if (!hk?.key || prefs.off || prefs.done?.[action]) return;
+const label = action === 'xvDoubleSize' && hk.key.toLowerCase() === 't' ? 'T / L' : formatHotkey(hk);
+const yes = window.confirm(String(message) + '\n\n' + rootDomain + ' · ' + label +
+'\nОтключить эту команду на этом сайте?\nОК — отключить. Отмена — оставить и больше не проверять эту команду здесь.');
+mossadCheckSet({done: {...prefs.done, [action]: true}});
+if (yes) {
+mossadHkSetSite(action, true);
+config.hk[action] = normalizeHotkeyBinding(null);
+mossadHkPersist();
+if (action === 'xvDoubleSize') mossadCheckSet({large:false});
+showToast('Клавиша отключена для ' + rootDomain);
+}
+}
+function mossadCheckedAction(action, run) {
+const previous = showToast.keyAction;
+showToast.keyAction = action;
+try {
+const result = run();
+if (result?.catch) result.catch(err => mossadCheckFailure(action, err.message || err));
+return result;
+} catch (err) {
+mossadCheckFailure(action, err.message || err);
+} finally { showToast.keyAction = previous; }
+}
+function mossadTryLarge() {
+const action = 'xvDoubleSize';
+const video = (typeof getActiveVideo === 'function' && getActiveVideo()) || document.querySelector('video');
+const signature = () => {
+const rect = video?.getBoundingClientRect();
+const wide = document.querySelector('.player-enlarged,.page-container--wide,[data-theater="true"],[aria-pressed="true"][title*="theater" i]');
+return [Math.round(rect?.width || 0), Math.round(rect?.height || 0), !!wide].join(':');
+};
+const before = signature();
+const fail = text => { showToast(text,true,3500,null); mossadCheckFailure(action,text); };
+try {
+if (!mossadToggleLargePlayer()) return fail('Кнопка большого режима не найдена');
+} catch (err) { return fail(String(err)); }
+const prefs = mossadCheckPrefs();
+if (prefs.off || prefs.done?.[action]) return;
+clearTimeout(mossadTryLarge.timer);
+const url = location.href;
+mossadTryLarge.timer = setTimeout(() => {
+if (url !== location.href || (video && !video.isConnected)) return;
+if (signature() === before) return fail('Размер плеера после нажатия не изменился');
+const latest = mossadCheckPrefs();
+mossadCheckSet({done:{...latest.done,[action]:true}});
+},800);
+}
+function mossadLargeEnabled() {
+const flags = mossadCheckPrefs();
+if (typeof flags.large === 'boolean') return flags.large;
+return /^(?:xv-ru\.com|xvideos\d*\.com|xnxx\d*\.com|(?:xhamster\d*|xh\d*)\.(?:com|desi|one|red|tube|gold)|faphouse\.com)$/.test(rootDomain);
+}
 function mossadToggleLargePlayer() {
 let handled = false;
-if (typeof MossadEngineRegistry !== 'undefined') {
-const active = MossadEngineRegistry.getActiveEngine();
-if (active && typeof active.toggleLargeMode === 'function') {
-handled = active.toggleLargeMode();
-if (handled) return handled;
-}
-}
-if (window.MOSSAD_ENGINES?.xvideos?.isSupported()) {
-handled = window.MOSSAD_ENGINES.xvideos.toggleDoubleSize();
-if (handled) return handled;
-}
-if (window.MOSSAD_ENGINES?.xhamster?.isSupported()) {
-handled = window.MOSSAD_ENGINES.xhamster.toggleLargeMode();
-if (handled) return handled;
-}
-if (window.MOSSAD_ENGINES?.faphouse?.isSupported() && typeof window.MOSSAD_ENGINES.faphouse.toggleLargeMode === 'function') {
-handled = window.MOSSAD_ENGINES.faphouse.toggleLargeMode();
-if (handled) return handled;
-}
+const engine = typeof MossadEngineRegistry !== 'undefined' && MossadEngineRegistry.getActiveEngine();
+if (engine?.toggleLargeMode?.()) return true;
 const v = (typeof getActiveVideo === 'function' ? getActiveVideo() : null) || document.querySelector('video');
 const container = v ? (v.closest('.video-player, .player-container, .player_wrap, .player, #player, .player-wrap, [data-player]') || v.parentElement) : document;
 const btns = Array.from(container.querySelectorAll('button, [role="button"], span.has-clickable-effect, a'));
@@ -26499,45 +27150,6 @@ handled = true;
 break;
 }
 }
-if (!handled && v) {
-const pCont = v.closest('.video-player, .player-container, .player_wrap, .player, #player, .player-wrap, .video-container') || v.parentElement;
-if (pCont) {
-pCont.classList.toggle('mossad-large-player-active');
-if (!document.getElementById('mossad-large-player-style')) {
-const st = document.createElement('style');
-st.id = 'mossad-large-player-style';
-st.textContent = `
-                        .mossad-large-player-active {
-                            width: 100vw !important;
-                            max-width: 100vw !important;
-                            margin-left: calc(-50vw + 50%) !important;
-                            height: min(85vh, 56.25vw) !important;
-                            z-index: 9999 !important;
-                            position: relative !important;
-                            transition: all 0.3s ease !important;
-                        }
-                        .mossad-large-player-active video {
-                            width: 100% !important;
-                            height: 100% !important;
-                            object-fit: contain !important;
-                        }
-                    `;
-document.head.appendChild(st);
-}
-const isLg = pCont.classList.contains('mossad-large-player-active');
-if (isLg) {
-try { pCont.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
-}
-handled = true;
-setTimeout(() => {
-showToast(isLg ? '🔲 Большой режим (Large Mode)' : '▫️ Обычный размер плеера');
-}, 50);
-return handled;
-}
-}
-setTimeout(() => {
-showToast(handled ? '🔲 Большой режим (Large Mode)' : '⚠️ Кнопка «Большой режим» (Large Mode) не найдена', !handled);
-}, 60);
 return handled;
 }
 function mossadToggleStickyPlayer() {
@@ -26579,12 +27191,12 @@ showToast(isSticky ? '📌 Видео закреплено в углу (Shift+V 
 return true;
 }
 function mossadLargePlayerMatch(e) {
-const hk = config.hk && (config.hk.largePlayer || config.hk.xvDoubleSize);
-if (hk && hk.key) {
+if (!mossadLargeEnabled()) return false;
+const hk = config.hk?.xvDoubleSize;
+if (!hk?.key) return false;
 if (hotkeyMatches(e, hk)) return true;
 if (!hk.ctrl && !hk.alt && !hk.shift && e.shiftKey && hotkeyMatches(e, Object.assign({}, hk, { shift: true }))) return true;
-}
-const isDefaultHk = !hk || !hk.key || (hk.key.toLowerCase() === 't' && !hk.ctrl && !hk.alt);
+const isDefaultHk = hk.key.toLowerCase() === 't' && !hk.ctrl && !hk.alt && !hk.shift && !hk.meta;
 if (isDefaultHk && !e.ctrlKey && !e.altKey && !e.metaKey) {
 if (e.code === 'KeyT' || e.code === 'KeyL' ||
 e.key === 't' || e.key === 'T' || e.key === 'е' || e.key === 'Е' ||
@@ -26762,6 +27374,47 @@ try { return !!grokComposerArrowCtl(e); } catch (err) { return false; }
 }
 return false;
 }
+function mossadTogglePageMute() {
+const activeVideo = (typeof getActiveVideo === 'function') ? getActiveVideo() : null;
+const rgBtn = rootDomain.includes('redgifs.com') ? document.querySelector('button.SoundButton') : null;
+const allMedia = Array.from(document.querySelectorAll('video, audio'));
+if (!activeVideo && allMedia.length === 0 && !rgBtn) {
+mossadCheckedAction('sound', () => showToast('Видео не найдено', true));
+return false;
+}
+const hasUnmuted = allMedia.some(el => !el.muted);
+const wantMuted = activeVideo ? !activeVideo.muted : hasUnmuted;
+const toastFn = (typeof showSoundToast === 'function') ? showSoundToast : showToast;
+if (rgBtn) {
+rgBtn.click();
+}
+if (wantMuted) {
+if (activeVideo) activeVideo.muted = true;
+for (const el of allMedia) {
+if (el === activeVideo) continue;
+if (!el.muted) {
+el._mossadMutedByScrollLock = true;
+el.muted = true;
+}
+}
+} else {
+if (activeVideo) {
+activeVideo.muted = false;
+if (activeVideo.volume === 0) { try { activeVideo.volume = 1; } catch (_) {} }
+}
+for (const el of allMedia) {
+if (el === activeVideo) continue;
+if (el._mossadMutedByScrollLock || (!activeVideo && allMedia.length === 1)) {
+el._mossadMutedByScrollLock = false;
+el.muted = false;
+if (el.volume === 0) { try { el.volume = 1; } catch (_) {} }
+}
+}
+}
+const finalMuted = activeVideo ? !!activeVideo.muted : wantMuted;
+toastFn(finalMuted ? '🔇 Звук выключен' : '🔊 Звук включен');
+return true;
+}
 function mossadPromptHotkeyPass(e) {
 if (!config.promptHotkeysOn || !config.hk) return false;
 return String(config.promptHotkeys || '').split(/[\s,;]+/).some(k => k && config.hk[k] && config.hk[k].key && hotkeyMatches(e, config.hk[k]));
@@ -26791,6 +27444,11 @@ window.top.postMessage({ type: 'MOSSAD_HF_UI_CMD', cmd: 'openSettings' }, '*');
 return true;
 }
 if (!window._mossadPaused) {
+if (!editor && !isEditableElement(document.activeElement) && window.mossadHandleStarModeKey?.(e)) {
+e.preventDefault();
+e.stopImmediatePropagation();
+return true;
+}
 const cycle = config.hk?.watchTagCycle;
 if (window.mossadHandleWatchEditorKey?.(e, cycle && hotkeyMatches(e, cycle))) {
 e.preventDefault();
@@ -26932,7 +27590,8 @@ e.stopImmediatePropagation();
 if (typeof mossadNavigateHome === 'function') mossadNavigateHome();
 return;
 }
-if (isEditing && !/^F\d+$/.test(e.key) && !(e.ctrlKey || e.altKey || e.metaKey) && !mossadPromptHotkeyPass(e)) return;
+const isScrollLockSound = (e.key === 'ScrollLock' || e.code === 'ScrollLock') && !!(config.hk?.sound && hotkeyMatches(e, config.hk.sound));
+if (isEditing && !isScrollLockSound && !/^F\d+$/.test(e.key) && !(e.ctrlKey || e.altKey || e.metaKey) && !mossadPromptHotkeyPass(e)) return;
 const ssKey = mossadMatchSlideshowHotkey(e);
 const isUpdateCombo = hotkeyMatches(e, config.hk.updateScript);
 if (ssKey && !isUpdateCombo && !mossadSlideshowHotkeysEnabled()) {
@@ -27008,18 +27667,18 @@ const canGrokDl = isGrokPostPage()
 if (!canGrokDl) return;
 }
 e.preventDefault();
-triggerDownload();
+mossadCheckedAction('download', triggerDownload);
 }
 if (hotkeyMatches(e, config.hk.upscale)) {
 if (rootDomain === 'grok.com' && isGrokPostPage()) {
 e.preventDefault();
-runGrokUpscale();
+mossadCheckedAction('upscale', runGrokUpscale);
 }
 }
 if (hotkeyMatches(e, config.hk.deleteVid)) {
 if (rootDomain === 'grok.com' && isGrokPostPage()) {
 e.preventDefault();
-runSmartDelete();
+mossadCheckedAction('deleteVid', runSmartDelete);
 }
 }
 if (hotkeyMatches(e, config.hk.sound)) {
@@ -27029,50 +27688,44 @@ toggleGrokSound();
 } else if (rootDomain.includes('pinterest.')) {
 pinterestToggleSound();
 } else {
-const video = getActiveVideo();
-if (video) video.muted = !video.muted;
-if (rootDomain.includes('redgifs.com')) {
-const btn = document.querySelector('button.SoundButton');
-if (btn) btn.click();
-}
-showToast(video && video.muted ? '🔇 Звук выключен' : '🔊 Звук включен');
+mossadTogglePageMute();
 }
 }
 if (rootDomain.includes('pinterest.') && config.hk.pinFullScale && config.hk.pinFullScale.key && hotkeyMatches(e, config.hk.pinFullScale)) {
 e.preventDefault();
 const fsBtn = pinterestFindFullScaleButton();
-if (fsBtn) clickElementFull(fsBtn); else showToast('⚠️ Кнопка «Показать в полном масштабе» не найдена', true);
+if (fsBtn) clickElementFull(fsBtn); else mossadCheckedAction('pinFullScale', () => showToast('⚠️ Кнопка «Показать в полном масштабе» не найдена', true));
 return;
 }
 if (mossadLargePlayerMatch(e)) {
 e.preventDefault();
-mossadToggleLargePlayer();
+if (!e.repeat) mossadTryLarge();
 return;
 }
 if (mossadExpandHotkeyMatch(e)) {
 e.preventDefault();
-mossadToggleExpand();
+mossadCheckedAction('expand', mossadToggleExpand);
 return;
 }
 if (hotkeyMatches(e, config.hk.playPause)) {
 e.preventDefault();
 const video = getActiveVideo();
 if (video) {
-if (video.paused) { video._mossadUserPaused = false; video.play(); }
+if (video.paused) { video._mossadUserPaused = false; mossadCheckedAction('playPause', () => video.play()); }
 else { video._mossadUserPaused = true; video.pause(); }
 showToast(video.paused ? '▶ Проигрывание' : '⏸ Пауза');
-}
+} else mossadCheckedAction('playPause', () => showToast('Видео не найдено', true));
 }
 if (config.hk.playInWindow && config.hk.playInWindow.key && hotkeyMatches(e, config.hk.playInWindow)) {
 e.preventDefault();
 e.stopImmediatePropagation();
-mossadPlayInWindow();
+mossadCheckedAction('playInWindow', mossadPlayInWindow);
 return;
 }
 if (config.hk.stickyPlayer && hotkeyMatches(e, config.hk.stickyPlayer)) {
 e.preventDefault();
 e.stopImmediatePropagation();
-mossadToggleStickyPlayer();
+mossadCheckedAction('stickyPlayer', mossadToggleStickyPlayer);
 return;
 }
 if (hotkeyMatches(e, config.hk.snapWidget)) {
